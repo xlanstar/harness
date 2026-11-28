@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // EmbeddingResponse produces the result of an embedding request. With an

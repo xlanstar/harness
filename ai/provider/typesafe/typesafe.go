@@ -7,7 +7,7 @@ import (
 	"cmp"
 	"os"
 
-	"github.com/futurenestit/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/api/systemone"
 )
 
 // Provider is the provider name reported on results.

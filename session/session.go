@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
 )
 
 var (

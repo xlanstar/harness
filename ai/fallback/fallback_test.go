@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/fallback"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/fallback"
 )
 
 // fake answers every call with chunks, then err if set, and records the

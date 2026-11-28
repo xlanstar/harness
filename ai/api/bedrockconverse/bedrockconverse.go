@@ -30,9 +30,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/smithy-go/auth/bearer"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/claude"
 )
 
 // Model is a model served by the Bedrock Converse API. It is safe for

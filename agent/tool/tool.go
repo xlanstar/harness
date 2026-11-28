@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/futurenestit/harness/agent"
+	"github.com/xlanstar/harness/agent"
 )
 
 // Func is the typed body of a tool. in holds the decoded arguments.

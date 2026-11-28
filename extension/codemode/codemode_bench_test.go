@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"testing"
 
-	. "github.com/futurenestit/harness/ai/aitest"
-	"github.com/futurenestit/harness/extension/codemode"
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/memstore"
+	. "github.com/xlanstar/harness/ai/aitest"
+	"github.com/xlanstar/harness/extension/codemode"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/memstore"
 )
 
 // BenchmarkStoredValues folds the store writes of a Path, as every script

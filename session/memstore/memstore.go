@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/session"
 )
 
 // Store keeps steps in memory. It is safe for concurrent use.

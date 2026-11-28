@@ -16,7 +16,7 @@ import (
 
 	"google.golang.org/genai"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Model is a model served by the Gemini API.

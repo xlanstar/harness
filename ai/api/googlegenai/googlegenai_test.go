@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // testProvider is the provider name the tests serve the API as.

@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/openaicompletions"
 )
 
 // env clears the variables the package reads, then sets kv.

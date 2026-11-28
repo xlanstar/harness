@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futurenestit/harness/agent"
+	"github.com/xlanstar/harness/agent"
 )
 
 // maxTypeChars is the longest rendered argument type; longer ones become

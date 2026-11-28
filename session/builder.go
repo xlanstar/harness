@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Extension installs capabilities and hooks into a Builder. Install only

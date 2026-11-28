@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	. "github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/aitest"
+	. "github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/aitest"
 )
 
 func TestValidateArgs(t *testing.T) {

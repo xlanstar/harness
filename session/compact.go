@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
 )
 
 // The kernel only checks and records compactions (the Compact command).

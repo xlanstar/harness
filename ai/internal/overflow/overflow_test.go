@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 func TestIs(t *testing.T) {

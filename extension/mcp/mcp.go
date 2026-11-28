@@ -65,9 +65,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/session"
 )
 
 // DefaultTimeout is the Tools.Timeout used when it is zero.

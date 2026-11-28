@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Hooks are the safe points the loop calls back into. session implements

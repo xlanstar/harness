@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/extension/web"
+	"github.com/xlanstar/harness/extension/web"
 )
 
 func serveSearch(t *testing.T, handler http.HandlerFunc) *httptest.Server {

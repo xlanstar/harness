@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // TestModels checks the table for slips when it is edited by hand.

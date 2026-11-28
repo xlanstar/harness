@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/memstore"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/memstore"
 )
 
 // ErrCrash is returned by CrashStore once its limit is reached.

@@ -3,7 +3,7 @@ package skill_test
 import (
 	"testing"
 
-	"github.com/futurenestit/harness/extension/skill"
+	"github.com/xlanstar/harness/extension/skill"
 )
 
 func TestParse(t *testing.T) {

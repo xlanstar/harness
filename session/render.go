@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
 )
 
 func renderSections(sections []Section) string {

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/agent"
+	"github.com/xlanstar/harness/agent"
 )
 
 func ending(s string) string {

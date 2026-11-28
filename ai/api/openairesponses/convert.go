@@ -9,11 +9,11 @@ import (
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/gpt"
-	"github.com/futurenestit/harness/ai/internal/openaiwire"
-	"github.com/futurenestit/harness/ai/internal/transcript"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/gpt"
+	"github.com/xlanstar/harness/ai/internal/openaiwire"
+	"github.com/xlanstar/harness/ai/internal/transcript"
 )
 
 // minOutputTokens is the smallest max_output_tokens the API accepts.

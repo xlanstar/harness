@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/futurenestit/harness/agent"
+	"github.com/xlanstar/harness/agent"
 )
 
 // BenchmarkValidateArgs validates one call against a schema with a pattern

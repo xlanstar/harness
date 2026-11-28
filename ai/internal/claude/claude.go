@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/effort"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/effort"
 )
 
 // ThinkingMode is how a request configures thinking.

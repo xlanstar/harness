@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 const testProvider = "openai"

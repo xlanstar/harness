@@ -13,7 +13,7 @@ import (
 	"iter"
 	"slices"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Tool is a capability the model can call. Call must never panic; failures
@@ -22,7 +22,7 @@ import (
 // Implement it directly when the schema is only known at run time (for
 // example tools proxied from an MCP server). To build a Tool from a typed Go
 // function, with the schema inferred from its argument type, use package
-// github.com/futurenestit/harness/agent/tool.
+// github.com/xlanstar/harness/agent/tool.
 type Tool interface {
 	Spec() ToolSpec
 	Call(ctx context.Context, args json.RawMessage) Result

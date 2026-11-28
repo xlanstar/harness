@@ -119,15 +119,15 @@ import (
 	xterm "golang.org/x/term"
 	"golang.org/x/text/width"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/fallback"
-	"github.com/futurenestit/harness/ai/provider"
-	"github.com/futurenestit/harness/ai/proxy"
-	"github.com/futurenestit/harness/extension/compact"
-	"github.com/futurenestit/harness/extension/llmproxy"
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/filestore"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/fallback"
+	"github.com/xlanstar/harness/ai/provider"
+	"github.com/xlanstar/harness/ai/proxy"
+	"github.com/xlanstar/harness/extension/compact"
+	"github.com/xlanstar/harness/extension/llmproxy"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/filestore"
 )
 
 const usage = `usage:

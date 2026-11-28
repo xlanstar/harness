@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // ClassifierResponse produces the result of a classifier request. With an

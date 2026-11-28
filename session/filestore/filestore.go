@@ -15,7 +15,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/session"
 )
 
 const fileName = "steps.jsonl"

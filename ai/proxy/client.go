@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/transient"
 )
 
 // DefaultResponseHeaderTimeout is how long the default HTTP client waits for

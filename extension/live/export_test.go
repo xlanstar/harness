@@ -3,7 +3,7 @@ package live
 import (
 	"time"
 
-	"github.com/futurenestit/harness/agent"
+	"github.com/xlanstar/harness/agent"
 )
 
 // Observer returns the observer Install registers, timing with after.

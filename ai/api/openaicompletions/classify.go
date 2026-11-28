@@ -15,9 +15,9 @@ import (
 	sdk "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/openaiwire"
-	"github.com/futurenestit/harness/ai/internal/usage"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/openaiwire"
+	"github.com/xlanstar/harness/ai/internal/usage"
 )
 
 // Classifier is a classifier answered by a Chat Completions model, the way

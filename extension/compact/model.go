@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Prompt is the system prompt of Model.

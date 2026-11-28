@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/aitest"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/aitest"
 )
 
 var embeddingReq = ai.EmbeddingRequest{Input: []string{"a cat"}}

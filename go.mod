@@ -1,11 +1,11 @@
-module github.com/futurenestit/harness
+module github.com/xlanstar/harness
 
 go 1.27.3
 
 require (
 	github.com/dop251/goja v0.0.0-20261027234916-5f913d1693d9
-	github.com/futurenestit/harness/ai v0.0.0-00010101000000-000000000000
 	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/xlanstar/harness/ai v0.1.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/net v0.62.0
@@ -77,4 +77,4 @@ require (
 	google.golang.org/protobuf v1.36.11 // indirect
 )
 
-replace github.com/futurenestit/harness/ai => ./ai
+replace github.com/xlanstar/harness/ai => ./ai

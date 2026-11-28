@@ -3,7 +3,7 @@ package session
 import (
 	"encoding/json"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Command is one operation on a Session. The set is closed: commands outside

@@ -52,9 +52,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/agent/tool"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/tool"
+	"github.com/xlanstar/harness/session"
 )
 
 // Section is the name of the instruction section listing the skills.

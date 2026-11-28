@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Executor runs tool calls: validation → gates (in order) → ToolStarted →

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/gpt"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/gpt"
 )
 
 // testProvider is the provider name the tests serve the API as.

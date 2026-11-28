@@ -43,9 +43,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/agent/tool"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/tool"
+	"github.com/xlanstar/harness/session"
 )
 
 // Tool names.

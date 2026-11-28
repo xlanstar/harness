@@ -6,6 +6,22 @@
 - **其他一切都是 Extension**：模型、工具、Prompt、壓縮、權限、觀測都可以替換或疊加。
 - **狀態都寫在紀錄裡**：每一步都先寫入 Store 再往下走。crash、暫停、分支之後，都從紀錄精確恢復。
 
+## 安裝
+
+需要 Go 1.27.3 以上。
+
+```sh
+go get github.com/xlanstar/harness@latest
+```
+
+只需要模型層（例如 LLM Proxy 服務）時，可以只依賴獨立的 `ai` module：
+
+```sh
+go get github.com/xlanstar/harness/ai@latest
+```
+
+兩個 module 分開打 tag：根 module 用 `vX.Y.Z`，`ai` 用 `ai/vX.Y.Z`。
+
 ## 功能
 
 ### 四種模型

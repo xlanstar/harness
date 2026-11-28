@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/effort"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/effort"
 )
 
 // reasoningModel matches the ids of OpenAI reasoning models, which take a

@@ -11,7 +11,7 @@ package attempt
 import (
 	"iter"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Result is how an attempt ended.

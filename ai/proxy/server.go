@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // WriteError replies with status and an error Frame: the reply to a call

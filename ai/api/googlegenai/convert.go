@@ -7,9 +7,9 @@ import (
 
 	"google.golang.org/genai"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/claude"
-	"github.com/futurenestit/harness/ai/internal/transcript"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai/internal/transcript"
 )
 
 // Gemini's roles.

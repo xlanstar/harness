@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/aitest"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/aitest"
 )
 
 var classifierReq = ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{

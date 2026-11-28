@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/filestore"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/filestore"
 )
 
 func step(id, parent string) session.Step {

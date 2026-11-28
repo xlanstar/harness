@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // toolCallPart returns a call of tool "t" with id.

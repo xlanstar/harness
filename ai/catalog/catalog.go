@@ -8,7 +8,7 @@
 // fields after construction.
 package catalog
 
-import "github.com/futurenestit/harness/ai"
+import "github.com/xlanstar/harness/ai"
 
 // Lookup returns the ModelInfo of model id of type typ served by provider
 // (a provider package's Provider name, e.g. "anthropic", "bedrock"), and

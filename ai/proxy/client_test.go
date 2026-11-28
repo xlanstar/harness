@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/proxy"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/proxy"
 )
 
 const token = "secret"

@@ -13,7 +13,7 @@ import (
 	"iter"
 	"sync"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Response produces the assistant message for a request. With an error,

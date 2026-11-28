@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/extension/web"
+	"github.com/xlanstar/harness/extension/web"
 )
 
 func TestHTTP_Fetch(t *testing.T) {

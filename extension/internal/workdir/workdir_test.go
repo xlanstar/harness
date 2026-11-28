@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/futurenestit/harness/extension/internal/workdir"
+	"github.com/xlanstar/harness/extension/internal/workdir"
 )
 
 func TestResolve(t *testing.T) {

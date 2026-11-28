@@ -16,7 +16,7 @@ import (
 
 	sdk "github.com/openai/openai-go/v3"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 const testProvider = "openai"

@@ -7,10 +7,10 @@ import (
 	sdk "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/openaiwire"
-	"github.com/futurenestit/harness/ai/internal/transient"
-	"github.com/futurenestit/harness/ai/internal/usage"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/openaiwire"
+	"github.com/xlanstar/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai/internal/usage"
 )
 
 // readStream converts the chunks of a streamed completion to ai chunks,

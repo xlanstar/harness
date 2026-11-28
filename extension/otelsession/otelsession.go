@@ -39,17 +39,17 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/otelmodel"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/otelmodel"
+	"github.com/xlanstar/harness/session"
 )
 
 // Name is the extension name.
 const Name = "otelsession"
 
 // scope is the instrumentation scope of the tool and run spans.
-const scope = "github.com/futurenestit/harness/extension/otelsession"
+const scope = "github.com/xlanstar/harness/extension/otelsession"
 
 // Attribute keys and values of semantic conventions v1.41 (gen_ai.*), and
 // the keys this package adds (agent.*).

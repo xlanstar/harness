@@ -23,10 +23,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/agent/tool"
-	"github.com/futurenestit/harness/extension/internal/workdir"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/tool"
+	"github.com/xlanstar/harness/extension/internal/workdir"
+	"github.com/xlanstar/harness/session"
 )
 
 // Env is where files are read and written. Implement it to edit in a

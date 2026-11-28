@@ -53,15 +53,15 @@ import (
 	"os"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/openaicompletions"
-	"github.com/futurenestit/harness/ai/provider/anthropic"
-	"github.com/futurenestit/harness/ai/provider/azure"
-	"github.com/futurenestit/harness/ai/provider/bedrock"
-	"github.com/futurenestit/harness/ai/provider/google"
-	"github.com/futurenestit/harness/ai/provider/openai"
-	"github.com/futurenestit/harness/ai/provider/openrouter"
-	"github.com/futurenestit/harness/ai/provider/typesafe"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/provider/anthropic"
+	"github.com/xlanstar/harness/ai/provider/azure"
+	"github.com/xlanstar/harness/ai/provider/bedrock"
+	"github.com/xlanstar/harness/ai/provider/google"
+	"github.com/xlanstar/harness/ai/provider/openai"
+	"github.com/xlanstar/harness/ai/provider/openrouter"
+	"github.com/xlanstar/harness/ai/provider/typesafe"
 )
 
 // Provider names accepted by FromEnv, ClassifierFromEnv, ImageFromEnv and

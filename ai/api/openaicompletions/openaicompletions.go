@@ -17,9 +17,9 @@ import (
 	sdk "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/openaiwire"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/openaiwire"
 )
 
 // Model is a model served by the Chat Completions API.

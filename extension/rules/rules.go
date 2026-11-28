@@ -18,7 +18,7 @@ package rules
 import (
 	"strings"
 
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/session"
 )
 
 // Section is the name of the instruction section the rules are written to.

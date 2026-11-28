@@ -7,8 +7,8 @@ import (
 
 	"google.golang.org/genai"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/effort"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/effort"
 )
 
 // The model rules below follow pi's catalog (the models' thinking levels)

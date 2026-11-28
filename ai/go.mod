@@ -1,4 +1,4 @@
-module github.com/futurenestit/harness/ai
+module github.com/xlanstar/harness/ai
 
 go 1.27.3
 

@@ -38,8 +38,8 @@ import (
 	"errors"
 	"iter"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/attempt"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/attempt"
 )
 
 // Model is an ai.ChatModel that tries Models in order.

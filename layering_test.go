@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/futurenestit/harness/"
+const module = "github.com/xlanstar/harness/"
 
 // forbidden maps a package prefix (relative to the module) to import
 // prefixes it must not use. Only non-test imports are checked.

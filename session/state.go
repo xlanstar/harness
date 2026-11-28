@@ -5,8 +5,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Defaults are the settings provided by the Builder; Config steps override

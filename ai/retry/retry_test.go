@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/retry"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/retry"
 )
 
 // reply is one scripted call: chunks, then err if set.

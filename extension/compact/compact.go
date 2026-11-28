@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/session"
 )
 
 // Request is what to summarize.

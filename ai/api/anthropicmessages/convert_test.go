@@ -11,8 +11,8 @@ import (
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
 )
 
 // requestParams returns the SDK request for req, served as testProvider

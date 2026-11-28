@@ -11,10 +11,10 @@ import (
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/claude"
-	"github.com/futurenestit/harness/ai/internal/overflow"
-	"github.com/futurenestit/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai/internal/overflow"
+	"github.com/xlanstar/harness/ai/internal/transient"
 )
 
 // readStream converts stream events to chunks, ending with the final chunk

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
 )
 
 // sampleStream is a reply with thinking, text and a tool call.

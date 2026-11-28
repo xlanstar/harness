@@ -1,17 +1,17 @@
 package provider
 
 import (
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/anthropicmessages"
-	"github.com/futurenestit/harness/ai/api/bedrockconverse"
-	"github.com/futurenestit/harness/ai/api/googlegenai"
-	"github.com/futurenestit/harness/ai/api/openaicompletions"
-	"github.com/futurenestit/harness/ai/api/openaidecisions"
-	"github.com/futurenestit/harness/ai/api/openaiembeddings"
-	"github.com/futurenestit/harness/ai/api/openaiimages"
-	"github.com/futurenestit/harness/ai/api/openairesponses"
-	"github.com/futurenestit/harness/ai/api/systemone"
-	"github.com/futurenestit/harness/ai/provider/openrouter"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/anthropicmessages"
+	"github.com/xlanstar/harness/ai/api/bedrockconverse"
+	"github.com/xlanstar/harness/ai/api/googlegenai"
+	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/api/openaidecisions"
+	"github.com/xlanstar/harness/ai/api/openaiembeddings"
+	"github.com/xlanstar/harness/ai/api/openaiimages"
+	"github.com/xlanstar/harness/ai/api/openairesponses"
+	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/provider/openrouter"
 )
 
 // editedInfo returns m's info after edit, keeping what names the model.

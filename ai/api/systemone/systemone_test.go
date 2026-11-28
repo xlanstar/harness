@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/systemone"
 )
 
 const testProvider = "typesafe"

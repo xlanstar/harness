@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/session"
 )
 
 // DefaultMax is the number of records a Recorder keeps when Max is zero.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // BenchmarkConvert converts a 50-turn history whose answers carry 8 KB

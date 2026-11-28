@@ -5,7 +5,7 @@ package effort
 import (
 	"slices"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // order is the thinking levels from the least effort to the most. Off and

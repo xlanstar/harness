@@ -24,9 +24,9 @@ import (
 	"iter"
 	"time"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/session"
 )
 
 // DefaultLabel labels the calls recorded by an Analyzer without a Label.

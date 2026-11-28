@@ -25,8 +25,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/session"
 )
 
 // DefaultType is the type of the CustomMessage steps when Inject.Type is

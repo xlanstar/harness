@@ -18,12 +18,12 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/provider"
-	"github.com/futurenestit/harness/extension/web"
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/memstore"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/provider"
+	"github.com/xlanstar/harness/extension/web"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/memstore"
 )
 
 // jina is a web.Fetcher: one method that turns a URL into a page of text.

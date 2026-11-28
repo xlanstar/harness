@@ -18,12 +18,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	smithydoc "github.com/aws/smithy-go/document"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/claude"
-	"github.com/futurenestit/harness/ai/internal/effort"
-	"github.com/futurenestit/harness/ai/internal/gpt"
-	"github.com/futurenestit/harness/ai/internal/transcript"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai/internal/effort"
+	"github.com/xlanstar/harness/ai/internal/gpt"
+	"github.com/xlanstar/harness/ai/internal/transcript"
 )
 
 func (m *Model) convert(req ai.ChatRequest) *bedrockruntime.ConverseStreamInput {

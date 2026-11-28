@@ -1,6 +1,6 @@
 package catalog
 
-import "github.com/futurenestit/harness/ai"
+import "github.com/xlanstar/harness/ai"
 
 // models is read-only: Go has no constant composite literals, and nothing
 // registers or changes models at run time (Lookup returns copies).

@@ -58,7 +58,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Paths of the protocol, relative to the proxy's base URL.

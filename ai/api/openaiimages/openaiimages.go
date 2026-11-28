@@ -21,8 +21,8 @@ import (
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/openaiwire"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/openaiwire"
 )
 
 var _ ai.ImageModel = (*Model)(nil)

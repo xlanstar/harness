@@ -15,9 +15,9 @@ import (
 
 	"github.com/openai/openai-go/v3/option"
 
-	"github.com/futurenestit/harness/ai/api/openaicompletions"
-	"github.com/futurenestit/harness/ai/api/openairesponses"
-	"github.com/futurenestit/harness/ai/internal/gpt"
+	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/api/openairesponses"
+	"github.com/xlanstar/harness/ai/internal/gpt"
 )
 
 // Provider is the provider name reported on messages.

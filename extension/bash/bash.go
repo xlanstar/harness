@@ -24,10 +24,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/agent/tool"
-	"github.com/futurenestit/harness/extension/internal/workdir"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/tool"
+	"github.com/xlanstar/harness/extension/internal/workdir"
+	"github.com/xlanstar/harness/session"
 )
 
 // The output keeps the last MaxLines lines or MaxBytes bytes, whichever is

@@ -3,7 +3,7 @@ package size_test
 import (
 	"testing"
 
-	"github.com/futurenestit/harness/extension/internal/size"
+	"github.com/xlanstar/harness/extension/internal/size"
 )
 
 func TestFormat(t *testing.T) {

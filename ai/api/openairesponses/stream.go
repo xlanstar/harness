@@ -11,10 +11,10 @@ import (
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/openaiwire"
-	"github.com/futurenestit/harness/ai/internal/overflow"
-	"github.com/futurenestit/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/openaiwire"
+	"github.com/xlanstar/harness/ai/internal/overflow"
+	"github.com/xlanstar/harness/ai/internal/transient"
 )
 
 // readStream converts the events of a streamed response to chunks, ending

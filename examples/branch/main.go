@@ -49,14 +49,14 @@ import (
 	xterm "golang.org/x/term"
 	"golang.org/x/text/width"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/provider"
-	"github.com/futurenestit/harness/ai/retry"
-	"github.com/futurenestit/harness/extension/compact"
-	"github.com/futurenestit/harness/extension/inject"
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/filestore"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/provider"
+	"github.com/xlanstar/harness/ai/retry"
+	"github.com/xlanstar/harness/extension/compact"
+	"github.com/xlanstar/harness/extension/inject"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/filestore"
 )
 
 const defaultSystem = "You are a concise, friendly assistant."

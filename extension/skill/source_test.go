@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/futurenestit/harness/extension/skill"
+	"github.com/xlanstar/harness/extension/skill"
 )
 
 func skillFile(name, desc string) *fstest.MapFile {

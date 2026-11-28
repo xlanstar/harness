@@ -8,13 +8,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/ai"
-	. "github.com/futurenestit/harness/ai/aitest"
-	"github.com/futurenestit/harness/extension/approval"
-	"github.com/futurenestit/harness/session"
-	"github.com/futurenestit/harness/session/memstore"
-	. "github.com/futurenestit/harness/session/sessiontest"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/ai"
+	. "github.com/xlanstar/harness/ai/aitest"
+	"github.com/xlanstar/harness/extension/approval"
+	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/memstore"
+	. "github.com/xlanstar/harness/session/sessiontest"
 )
 
 type ext func(b *session.Builder) error

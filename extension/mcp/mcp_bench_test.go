@@ -7,7 +7,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/futurenestit/harness/extension/mcp"
+	"github.com/xlanstar/harness/extension/mcp"
 )
 
 // BenchmarkToResult joins many 100-byte text blocks. It must grow linearly:

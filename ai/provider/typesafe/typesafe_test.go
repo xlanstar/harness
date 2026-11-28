@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/futurenestit/harness/ai/api/systemone"
-	"github.com/futurenestit/harness/ai/provider/typesafe"
+	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/provider/typesafe"
 )
 
 func TestNew(t *testing.T) {

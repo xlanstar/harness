@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/futurenestit/harness/extension/internal/walk"
-	"github.com/futurenestit/harness/extension/internal/workdir"
+	"github.com/xlanstar/harness/extension/internal/walk"
+	"github.com/xlanstar/harness/extension/internal/workdir"
 )
 
 type local struct {

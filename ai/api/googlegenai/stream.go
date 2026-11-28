@@ -11,9 +11,9 @@ import (
 
 	"google.golang.org/genai"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/overflow"
-	"github.com/futurenestit/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/overflow"
+	"github.com/xlanstar/harness/ai/internal/transient"
 )
 
 // streamReader converts the SDK's stream of responses to chunks.

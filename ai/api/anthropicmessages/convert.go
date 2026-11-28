@@ -10,10 +10,10 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/claude"
-	"github.com/futurenestit/harness/ai/internal/transcript"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai/internal/transcript"
 )
 
 // convert builds the SDK request and the betas it needs.

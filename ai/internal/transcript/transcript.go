@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // Placeholders for content the target cannot take.

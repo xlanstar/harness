@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // requestBody returns the JSON request body for req, served as

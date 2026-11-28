@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/extension/codemode"
-	"github.com/futurenestit/harness/session"
-	. "github.com/futurenestit/harness/session/sessiontest"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/extension/codemode"
+	"github.com/xlanstar/harness/session"
+	. "github.com/xlanstar/harness/session/sessiontest"
 )
 
 // concurrency tracks how many callers are inside at once.

@@ -16,8 +16,8 @@ import (
 	"go.opentelemetry.io/otel/trace/embedded"
 	"go.opentelemetry.io/otel/trace/noop"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/otelmodel"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/otelmodel"
 )
 
 // provider records the spans its tracers start. It stands in for the SDK,

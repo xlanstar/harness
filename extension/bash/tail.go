@@ -7,7 +7,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/futurenestit/harness/extension/internal/size"
+	"github.com/xlanstar/harness/extension/internal/size"
 )
 
 // tail keeps the end of a stream in bounded memory: at least the last max

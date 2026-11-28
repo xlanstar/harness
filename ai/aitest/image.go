@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // ImageResponse produces the result of an image request. With an error,

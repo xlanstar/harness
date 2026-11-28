@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/openaicompletions"
 )
 
 // request is what the fake server received.

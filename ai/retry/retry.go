@@ -34,8 +34,8 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/attempt"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/attempt"
 )
 
 // Defaults, from pi.

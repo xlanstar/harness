@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/futurenestit/harness/session/filestore"
+	"github.com/xlanstar/harness/session/filestore"
 )
 
 // BenchmarkOpen loads a file of steps, as every Open of a session does.

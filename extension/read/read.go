@@ -16,13 +16,13 @@ import (
 	"os"
 	"strings"
 
-	"github.com/futurenestit/harness/extension/internal/size"
+	"github.com/xlanstar/harness/extension/internal/size"
 
-	"github.com/futurenestit/harness/agent"
-	"github.com/futurenestit/harness/agent/tool"
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/extension/internal/workdir"
-	"github.com/futurenestit/harness/session"
+	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/tool"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/extension/internal/workdir"
+	"github.com/xlanstar/harness/session"
 )
 
 // Limits of one read. Text is cut at MaxLines lines or MaxBytes bytes,

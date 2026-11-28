@@ -24,12 +24,12 @@ import (
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	openaioption "github.com/openai/openai-go/v3/option"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/anthropicmessages"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/api/openaicompletions"
-	"github.com/futurenestit/harness/ai/api/systemone"
-	"github.com/futurenestit/harness/ai/catalog"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/anthropicmessages"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/catalog"
 )
 
 // Provider is the provider name reported on messages.

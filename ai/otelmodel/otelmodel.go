@@ -50,11 +50,11 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 // scope is the instrumentation scope of the spans.
-const scope = "github.com/futurenestit/harness/ai/otelmodel"
+const scope = "github.com/xlanstar/harness/ai/otelmodel"
 
 // DefaultMaxContentBytes is the default Config.MaxContentBytes.
 const DefaultMaxContentBytes = 32 << 10

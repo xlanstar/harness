@@ -24,8 +24,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/transient"
 )
 
 // imagesOptInHeader is TypeSafe's opt-in header for its experimental image

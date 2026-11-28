@@ -3,8 +3,8 @@ package catalog_test
 import (
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/catalog"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/catalog"
 )
 
 func TestLookup(t *testing.T) {

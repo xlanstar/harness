@@ -4,7 +4,8 @@ A Go Agent Framework. Code is the source of truth for APIs; `docs/design.md` exp
 
 ## Commands
 
-- `ai/` is a separate module (`github.com/futurenestit/harness/ai`, root `go.mod` replaces it with `./ai`). Root `./...` does not include it; run `go` commands in both modules. `prek` covers both on its own (`ai/prek.toml`).
+- `ai/` is a separate module (`github.com/xlanstar/harness/ai`, root `go.mod` replaces it with `./ai`). Root `./...` does not include it; run `go` commands in both modules. `prek` covers both on its own (`ai/prek.toml`).
+- Release: both modules are published from this repo. Tag `ai/vX.Y.Z` and `vX.Y.Z`; the root `go.mod` must `require` the `ai` version whose tag exists, because consumers ignore `replace`. Bump the `ai` requirement in the same commit that gets tagged.
 - Check: `prek run --all-files` (format, lint incl. Windows build, `go mod tidy`, govulncheck, file hygiene). It fixes files in place; review the diff.
 - Test: `go test -race ./... && go -C ai test -race ./...` (single test: `go test ./session -run TestName`)
 - Recovery equivalence: `go test ./session -run RecoveryEquivalence`

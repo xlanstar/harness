@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 func TestAPIError_Error(t *testing.T) {

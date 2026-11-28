@@ -3,7 +3,7 @@ package ai_test
 import (
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 func TestImageRequest_Validate(t *testing.T) {

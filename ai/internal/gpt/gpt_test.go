@@ -3,7 +3,7 @@ package gpt
 import (
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 func TestIsReasoning(t *testing.T) {

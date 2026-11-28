@@ -3,7 +3,7 @@ package effort
 import (
 	"testing"
 
-	"github.com/futurenestit/harness/ai"
+	"github.com/xlanstar/harness/ai"
 )
 
 func TestClamp(t *testing.T) {

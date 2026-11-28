@@ -9,11 +9,11 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream"
 
-	"github.com/futurenestit/harness/ai"
-	"github.com/futurenestit/harness/ai/api/cache"
-	"github.com/futurenestit/harness/ai/internal/overflow"
-	"github.com/futurenestit/harness/ai/internal/transient"
-	"github.com/futurenestit/harness/ai/internal/usage"
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/internal/overflow"
+	"github.com/xlanstar/harness/ai/internal/transient"
+	"github.com/xlanstar/harness/ai/internal/usage"
 )
 
 // readStream converts SDK stream events to chunks, ending with the final
