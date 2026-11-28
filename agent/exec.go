@@ -1,0 +1,714 @@
+package agent
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/futurenestit/harness/ai"
+)
+
+// Executor runs tool calls: validation → gates (in order) → ToolStarted →
+// WrapTool → Tool, and records results in the original order.
+type Executor struct {
+	tools    map[string]Tool
+	specs    map[string]ToolSpec
+	order    []string
+	gates    []NamedGate
+	wraps    []ToolMiddleware
+	callTool ToolFunc // the tools behind wraps
+	// nestedGates runs the gates of concurrent nested calls one at a time,
+	// so approvals never pop up together (design doc chapter 8).
+	nestedGates sync.Mutex
+}
+
+// NewExecutor fails if a tool name is empty or repeated, or a gate name is
+// repeated or LayerTool: gate names identify the layer a call suspended in.
+func NewExecutor(tools []Tool, gates []NamedGate, wraps []ToolMiddleware) (*Executor, error) {
+	e := &Executor{
+		tools: map[string]Tool{},
+		specs: map[string]ToolSpec{},
+		gates: append([]NamedGate(nil), gates...),
+		wraps: append([]ToolMiddleware(nil), wraps...),
+	}
+	for _, t := range tools {
+		spec := t.Spec()
+		if spec.Name == "" {
+			return nil, errors.New("agent: tool with empty name")
+		}
+		if _, dup := e.tools[spec.Name]; dup {
+			return nil, fmt.Errorf("agent: duplicate tool %q", spec.Name)
+		}
+		e.tools[spec.Name] = t
+		e.specs[spec.Name] = spec
+		e.order = append(e.order, spec.Name)
+	}
+	seen := map[string]bool{LayerTool: true}
+	for _, g := range gates {
+		if seen[g.Name] {
+			return nil, fmt.Errorf("agent: duplicate gate name %q", g.Name)
+		}
+		seen[g.Name] = true
+	}
+	e.callTool = ChainTool(func(ctx context.Context, call Call) Result {
+		t, ok := e.tools[call.Name]
+		if !ok {
+			return unknownToolResult(call.Name)
+		}
+		return t.Call(ctx, call.Args)
+	}, e.wraps...)
+	return e, nil
+}
+
+// Spec returns the spec of a registered tool.
+func (e *Executor) Spec(name string) (ToolSpec, bool) {
+	s, ok := e.specs[name]
+	return s, ok
+}
+
+// Specs returns all tool specs in registration order.
+func (e *Executor) Specs() []ToolSpec {
+	out := make([]ToolSpec, 0, len(e.order))
+	for _, name := range e.order {
+		out = append(out, e.specs[name])
+	}
+	return out
+}
+
+// Gates returns a copy of the gates in registration order.
+func (e *Executor) Gates() []NamedGate { return append([]NamedGate(nil), e.gates...) }
+
+// Wrappers returns a copy of the tool middleware in registration order.
+func (e *Executor) Wrappers() []ToolMiddleware { return append([]ToolMiddleware(nil), e.wraps...) }
+
+// CallStatus is the recorded progress of one call of a batch.
+type CallStatus int
+
+// Call statuses, in the order a call goes through them.
+const (
+	CallNew       CallStatus = iota // nothing recorded yet
+	CallStarted                     // ToolStarted recorded, no result
+	CallSuspended                   // Suspend recorded, no Resume
+	CallResumed                     // Resume recorded, not started again
+	CallDone                        // result recorded
+)
+
+// BatchCall is one call of a batch with its recorded progress.
+type BatchCall struct {
+	Call      ai.ToolCall
+	Status    CallStatus
+	Args      json.RawMessage // effective arguments recorded with ToolStarted / Suspend
+	Layer     string          // layer of the latest suspension
+	Payload   json.RawMessage // payload of the latest Resume
+	Resumed   bool            // the latest suspension was resumed
+	StartedID string          // latest ToolStarted step
+	Result    *ToolResult     // set when CallDone
+}
+
+// Batch is the set of tool calls of one assistant message.
+type Batch struct {
+	Assistant   ai.Message
+	AssistantID string
+	Calls       []BatchCall
+}
+
+// NewBatch returns a batch of fresh calls for an assistant message.
+func NewBatch(msg ai.Message, id string) *Batch {
+	b := &Batch{Assistant: msg, AssistantID: id}
+	for _, c := range msg.ToolCalls() {
+		b.Calls = append(b.Calls, BatchCall{Call: c})
+	}
+	return b
+}
+
+// ToolResult is a tool result as recorded on the Path.
+type ToolResult struct {
+	StepID, CallID, Name string
+	Args                 json.RawMessage
+	Result               Result
+}
+
+// Text concatenates the text parts of the result.
+func (r ToolResult) Text() string { return r.Result.Text() }
+
+// Iteration is one model call and the tool calls it produced.
+type Iteration struct {
+	Assistant   ai.Message
+	AssistantID string
+	Results     []ToolResult // in the original order
+	Pending     []string     // calls still suspended
+}
+
+// Called reports whether the model called the named tool.
+func (it Iteration) Called(name string) bool {
+	return slices.ContainsFunc(it.Assistant.ToolCalls(), func(c ai.ToolCall) bool { return c.Name == name })
+}
+
+// Terminated reports whether there are results and all of them terminate.
+func (it Iteration) Terminated() bool {
+	return len(it.Results) > 0 &&
+		!slices.ContainsFunc(it.Results, func(r ToolResult) bool { return !r.Result.Terminate })
+}
+
+// FactKind identifies a fact to record.
+type FactKind int
+
+// Fact kinds.
+const (
+	FactAssistant FactKind = iota + 1
+	FactToolStarted
+	FactToolResult
+	FactSuspend
+)
+
+// Fact is something the loop needs recorded before it advances.
+type Fact struct {
+	Kind      FactKind
+	Message   ai.Message // assistant message or tool result
+	Err       error      // assistant message cut short by this model error (StopError)
+	CallID    string
+	Name      string
+	Args      json.RawMessage // ToolStarted, Suspend
+	Layer     string          // Suspend
+	Suspend   *Suspend        // Suspend
+	Detail    json.RawMessage // tool result
+	Usage     *ai.Usage       // tool result
+	Terminate bool            // tool result
+}
+
+// CommitFunc records a fact and returns the ID of the step written.
+type CommitFunc func(ctx context.Context, f Fact) (string, error)
+
+// BatchEnv is what RunBatch needs from its caller.
+type BatchEnv struct {
+	Commit    CommitFunc
+	Emit      func(Event)       // must be safe for concurrent use
+	Active    func(string) bool // tools the model may call; nil = all non-hidden
+	Iteration int
+	// MaxParallel limits the calls running at once, separately for the batch
+	// and for the nested calls of each call; 0 = unlimited.
+	MaxParallel int
+}
+
+// AbortedResult is recorded for calls that did not finish because the run
+// was cancelled.
+func AbortedResult() Result { return ErrorResult("aborted: the tool call was cancelled") }
+
+// AmbiguousResult is recorded for calls that started but whose outcome is
+// unknown and cannot be replayed. IsAmbiguous reports true for it.
+func AmbiguousResult() Result {
+	return ambiguousResult("interrupted: the tool call started but its outcome is unknown; it was not run again")
+}
+
+// slot is the working state of one call while its batch runs.
+type slot struct {
+	bc      BatchCall
+	spec    ToolSpec
+	args    json.RawMessage
+	decided *Result        // decided without running the tool
+	output  *Result        // returned by the tool
+	resume  *resumePayload // for the tool layer; nil = none
+	isReady bool
+	// hasStarted: ToolStarted is already on the Path (a ReplaySafe call
+	// recovered), so it is not recorded again.
+	hasStarted  bool
+	startedID   string
+	isSuspended bool
+}
+
+// newSlots prefers the arguments recorded with ToolStarted or Suspend: a gate
+// may have rewritten them.
+func newSlots(calls []BatchCall) []*slot {
+	slots := make([]*slot, len(calls))
+	for i, bc := range calls {
+		slots[i] = &slot{bc: bc, args: bc.Call.Args}
+		if len(bc.Args) > 0 {
+			slots[i].args = bc.Args
+		}
+	}
+	return slots
+}
+
+func (s *slot) call() Call {
+	return Call{ID: s.bc.Call.ID, Name: s.bc.Call.Name, Args: s.args, Spec: s.spec}
+}
+
+// result is what to record for the call: the tool's output, the result
+// decided without running it, or aborted when it never ran.
+func (s *slot) result() Result {
+	if res := cmp.Or(s.output, s.decided); res != nil {
+		return *res
+	}
+	return AbortedResult()
+}
+
+func (e *Executor) callable(name string, active func(string) bool) (ToolSpec, bool) {
+	spec, ok := e.specs[name]
+	if !ok || spec.Exposure == Hidden {
+		return spec, false
+	}
+	if active != nil && !active(name) {
+		return spec, false
+	}
+	return spec, true
+}
+
+// specFor looks up the tool of a call. Active only applies to new calls: a
+// call that started or resumed was already accepted.
+func (e *Executor) specFor(bc BatchCall, active func(string) bool) (ToolSpec, bool) {
+	if bc.Status == CallStarted || bc.Status == CallResumed {
+		spec, ok := e.specs[bc.Call.Name]
+		return spec, ok
+	}
+	return e.callable(bc.Call.Name, active)
+}
+
+func (e *Executor) gateIndex(name string) int {
+	return slices.IndexFunc(e.gates, func(g NamedGate) bool { return g.Name == name })
+}
+
+// RunBatch runs the unfinished calls of a batch. Results are committed in
+// the original order. it holds all results of the batch, including earlier
+// ones; isAborted reports that ctx was cancelled, so calls that did not
+// finish have aborted results. A non-nil err means a commit failed and the
+// caller must stop.
+func (e *Executor) RunBatch(ctx context.Context, b Batch, env BatchEnv) (it Iteration, isAborted bool, err error) {
+	slots := newSlots(b.Calls)
+	emit := func(ev Event) {
+		ev.Iteration = env.Iteration
+		env.Emit(ev)
+	}
+
+	// Gates always run one call at a time, in the original order (design doc chapter 8).
+	for _, s := range slots {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := e.prepare(ctx, s, env); err != nil {
+			return Iteration{}, false, err
+		}
+	}
+
+	// One call that may not run in parallel makes the whole batch sequential.
+	var ready []*slot
+	for _, s := range slots {
+		if s.isReady {
+			ready = append(ready, s)
+		}
+	}
+	isParallel := len(ready) > 1 &&
+		!slices.ContainsFunc(ready, func(s *slot) bool { return !s.spec.canRunInParallel() })
+	if isParallel {
+		if err := e.runParallel(ctx, ready, env, emit); err != nil {
+			return Iteration{}, false, err
+		}
+	}
+
+	// Results are recorded in the original order; sequential calls run here.
+	it = Iteration{Assistant: b.Assistant, AssistantID: b.AssistantID}
+	for _, s := range slots {
+		if s.bc.Status == CallDone {
+			if s.bc.Result != nil {
+				it.Results = append(it.Results, *s.bc.Result)
+			}
+			continue
+		}
+		if s.isSuspended {
+			it.Pending = append(it.Pending, s.bc.Call.ID)
+			continue
+		}
+		if !isParallel && s.isReady && ctx.Err() == nil { // isReady implies no decided result
+			if err := e.recordStarted(ctx, s, env); err != nil {
+				return Iteration{}, false, err
+			}
+			s.output = new(e.invoke(ctx, s, emit, env.MaxParallel))
+		}
+		res := s.result()
+		if res.Suspend != nil {
+			if err := e.suspend(ctx, s, env, LayerTool, res.Suspend); err != nil {
+				return Iteration{}, false, err
+			}
+			it.Pending = append(it.Pending, s.bc.Call.ID)
+			continue
+		}
+		recorded, err := e.recordResult(ctx, s, res, env, emit)
+		if err != nil {
+			return Iteration{}, false, err
+		}
+		it.Results = append(it.Results, recorded)
+	}
+	return it, ctx.Err() != nil, nil
+}
+
+func (e *Executor) recordResult(
+	ctx context.Context,
+	s *slot,
+	res Result,
+	env BatchEnv,
+	emit func(Event),
+) (ToolResult, error) {
+	callID, name := s.bc.Call.ID, s.bc.Call.Name
+	// invoke emits ToolDone for calls that ran; observers must see the others too.
+	if s.output == nil {
+		emit(Event{Kind: ToolDone, Tool: name, CallID: callID, Args: s.args, Result: new(res)})
+	}
+	id, err := env.Commit(ctx, toolResultFact(callID, name, res))
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{StepID: id, CallID: callID, Name: name, Args: s.args, Result: res}, nil
+}
+
+func toolResultFact(callID, name string, res Result) Fact {
+	return Fact{
+		Kind:   FactToolResult,
+		CallID: callID,
+		Name:   name,
+		Message: ai.Message{
+			Role:       ai.RoleTool,
+			ToolCallID: callID,
+			ToolName:   name,
+			Content:    res.Content,
+			IsError:    res.IsError,
+		},
+		Detail:    res.Detail,
+		Usage:     res.Usage,
+		Terminate: res.Terminate,
+	}
+}
+
+// runParallel runs the ready calls concurrently, at most env.MaxParallel at
+// a time. ToolStarted is committed in the original order right before each
+// call starts, so a call still waiting for its turn has not started.
+func (e *Executor) runParallel(ctx context.Context, ready []*slot, env BatchEnv, emit func(Event)) error {
+	limit := newLimiter(env.MaxParallel)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for _, s := range ready {
+		if !limit.acquire(ctx) {
+			break // cancelled: calls not started get an aborted result
+		}
+		if err := e.recordStarted(ctx, s, env); err != nil {
+			limit.release()
+			return err
+		}
+		wg.Go(func() {
+			defer limit.release()
+			s.output = new(e.invoke(ctx, s, emit, env.MaxParallel))
+		})
+	}
+	return nil
+}
+
+// limiter bounds how many calls run at once; nil means unlimited.
+type limiter chan struct{}
+
+func newLimiter(n int) limiter {
+	if n <= 0 {
+		return nil
+	}
+	return make(limiter, n)
+}
+
+// acquire waits for a free slot; false means ctx was cancelled.
+func (l limiter) acquire(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if l == nil {
+		return true
+	}
+	select {
+	case l <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (l limiter) release() {
+	if l != nil {
+		<-l
+	}
+}
+
+// prepare decides what to do with a call: a result without running it,
+// suspension, or ready to run.
+func (e *Executor) prepare(ctx context.Context, s *slot, env BatchEnv) error {
+	bc := s.bc
+	switch bc.Status {
+	case CallDone:
+		return nil
+	case CallSuspended:
+		s.isSuspended = true
+		return nil
+	}
+	spec, ok := e.specFor(bc, env.Active)
+	if !ok {
+		s.decided = new(unknownToolResult(bc.Call.Name))
+		return nil
+	}
+	s.spec = spec
+
+	switch bc.Status {
+	case CallStarted:
+		if spec.Replay != ReplaySafe {
+			s.decided = new(AmbiguousResult())
+			return nil
+		}
+		s.isReady, s.hasStarted, s.startedID = true, true, bc.StartedID
+		if bc.Resumed && bc.Layer == LayerTool {
+			s.resume = &resumePayload{bc.Payload}
+		}
+		return nil
+	case CallResumed:
+		if bc.Layer == LayerTool {
+			s.isReady, s.resume = true, &resumePayload{bc.Payload}
+			return nil
+		}
+		if i := e.gateIndex(bc.Layer); i >= 0 {
+			return e.runGates(ctx, s, i, &resumePayload{bc.Payload}, env)
+		}
+		// The gate that suspended was removed since: no layer can take the
+		// payload, so the call goes through every gate again.
+		return e.runGates(ctx, s, 0, nil, env)
+	default:
+		if err := ValidateArgs(spec.Schema, s.args); err != nil {
+			s.decided = new(invalidArgsResult(bc.Call.Name, err))
+			return nil
+		}
+		return e.runGates(ctx, s, 0, nil, env)
+	}
+}
+
+// runGates runs the gates from index from on. Only gate from sees resume:
+// the gates before it are not run again (design doc 6.2).
+func (e *Executor) runGates(ctx context.Context, s *slot, from int, resume *resumePayload, env BatchEnv) error {
+	for i := from; i < len(e.gates); i++ {
+		gate := e.gates[i]
+		gateResume := resume
+		if i != from {
+			gateResume = nil
+		}
+		verdict := safeGate(withResume(ctx, gateResume), gate, s.call())
+		if verdict.Block != "" {
+			s.decided = new(ErrorResult(verdict.Block))
+			return nil
+		}
+		if verdict.Suspend != nil {
+			return e.suspend(ctx, s, env, gate.Name, verdict.Suspend)
+		}
+		args, err := gatedArgs(s.spec, gate.Name, verdict, s.args)
+		if err != nil {
+			s.decided = new(ErrorResult(err.Error()))
+			return nil
+		}
+		s.args = args
+	}
+	s.isReady = true
+	return nil
+}
+
+// gatedArgs returns the arguments a gate replaced, validated again, or args
+// unchanged.
+func gatedArgs(spec ToolSpec, gate string, verdict Verdict, args json.RawMessage) (json.RawMessage, error) {
+	if verdict.Args == nil {
+		return args, nil
+	}
+	if err := ValidateArgs(spec.Schema, verdict.Args); err != nil {
+		return nil, fmt.Errorf("invalid arguments for %s after gate %s: %w", spec.Name, gate, err)
+	}
+	return verdict.Args, nil
+}
+
+func unknownToolResult(name string) Result { return ErrorResult("unknown tool: " + name) }
+
+func invalidArgsResult(name string, err error) Result {
+	return ErrorResult("invalid arguments for " + name + ": " + err.Error())
+}
+
+func (e *Executor) suspend(ctx context.Context, s *slot, env BatchEnv, layer string, suspension *Suspend) error {
+	_, err := env.Commit(ctx, Fact{
+		Kind: FactSuspend, CallID: s.bc.Call.ID, Name: s.bc.Call.Name,
+		Args: s.args, Layer: layer, Suspend: suspension,
+	})
+	if err != nil {
+		return err
+	}
+	s.isSuspended = true
+	return nil
+}
+
+func (e *Executor) recordStarted(ctx context.Context, s *slot, env BatchEnv) error {
+	if s.hasStarted {
+		return nil
+	}
+	id, err := env.Commit(ctx, Fact{Kind: FactToolStarted, CallID: s.bc.Call.ID, Name: s.bc.Call.Name, Args: s.args})
+	if err != nil {
+		return err
+	}
+	s.startedID = id
+	return nil
+}
+
+// emitGuard drops events emitted after the call returned (for example from
+// goroutines a tool forgot to stop).
+type emitGuard struct {
+	mu       sync.Mutex
+	isClosed bool
+	sink     func(Event)
+}
+
+func (g *emitGuard) emit(ev Event) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.isClosed {
+		g.sink(ev)
+	}
+}
+
+func (g *emitGuard) close() {
+	g.mu.Lock()
+	g.isClosed = true
+	g.mu.Unlock()
+}
+
+// invoke runs a call; maxParallel limits its concurrent nested calls.
+func (e *Executor) invoke(ctx context.Context, s *slot, emit func(Event), maxParallel int) Result {
+	guard := &emitGuard{sink: emit}
+	defer guard.close()
+	scope := newCallScope(e, s.bc.Call.Name, s.bc.Call.ID, "", maxParallel)
+	callCtx := WithStep(ctx, StepInfo{StepID: s.startedID, CallID: s.bc.Call.ID})
+	callCtx = withResume(callCtx, s.resume)
+	callCtx = context.WithValue(callCtx, scopeKey{}, scope)
+	callCtx = WithEmitter(callCtx, guard.emit)
+
+	guard.emit(Event{Kind: ToolStart, Tool: scope.name, CallID: scope.callID, Args: s.args})
+	startedAt := time.Now()
+	res := e.safeRun(callCtx, s.call())
+	res = withNestedUsage(res, scope)
+	guard.emit(Event{
+		Kind:     ToolDone,
+		Tool:     scope.name,
+		CallID:   scope.callID,
+		Args:     s.args,
+		Result:   new(res),
+		Duration: time.Since(startedAt),
+	})
+	return res
+}
+
+func withNestedUsage(res Result, scope *callScope) Result {
+	scope.mu.Lock()
+	usage := scope.usage
+	scope.mu.Unlock()
+	if usage.IsZero() {
+		return res
+	}
+	if res.Usage != nil {
+		usage = res.Usage.Add(usage)
+	}
+	res.Usage = &usage
+	return res
+}
+
+// runNested implements ExecuteTool for a call made inside parent.
+func (e *Executor) runNested(ctx context.Context, parent *callScope, name string, args json.RawMessage) Result {
+	emit := emitterFrom(ctx)
+	callID := parent.nextID()
+	finishEarly := func(r Result) Result {
+		emit(Event{Kind: ToolDone, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args, Result: &r})
+		return r
+	}
+	spec, ok := e.callable(name, nil)
+	if !ok {
+		return finishEarly(unknownToolResult(name))
+	}
+	if len(args) == 0 {
+		args = json.RawMessage("{}")
+	}
+	if err := ValidateArgs(spec.Schema, args); err != nil {
+		return finishEarly(invalidArgsResult(name, err))
+	}
+	ctx = withResume(ctx, nil) // the payload belongs to the outer layer only
+	args, blocked := e.nestedGate(ctx, Call{ID: callID, Name: name, Args: args, Spec: spec})
+	if blocked != "" {
+		return finishEarly(ErrorResult(blocked))
+	}
+	release, ok := parent.admit(ctx, spec.canRunInParallel())
+	if !ok {
+		return finishEarly(AbortedResult())
+	}
+	defer release()
+	scope := newCallScope(e, name, callID, parent.callID, parent.maxParallel)
+	nestedCtx := WithStep(ctx, StepInfo{StepID: StepFrom(ctx).StepID, CallID: callID})
+	nestedCtx = context.WithValue(nestedCtx, scopeKey{}, scope)
+	emit(Event{Kind: ToolStart, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args})
+	startedAt := time.Now()
+	res := e.safeRun(nestedCtx, Call{ID: callID, Name: name, Args: args, Spec: spec})
+	if res.Suspend != nil {
+		res = ErrorResult("nested tool call cannot suspend: " + name)
+	}
+	res = withNestedUsage(res, scope)
+	if res.Usage != nil {
+		parent.addUsage(*res.Usage)
+	}
+	emit(Event{
+		Kind:         ToolDone,
+		Tool:         name,
+		CallID:       callID,
+		ParentCallID: parent.callID,
+		Args:         args,
+		Result:       new(res),
+		Duration:     time.Since(startedAt),
+	})
+	return res
+}
+
+// nestedGate runs the gates of a nested call, holding nestedGates. It
+// returns the gated arguments, or why the call does not run.
+func (e *Executor) nestedGate(ctx context.Context, call Call) (json.RawMessage, string) {
+	e.nestedGates.Lock()
+	defer e.nestedGates.Unlock()
+	args := call.Args
+	for _, gate := range e.gates {
+		call.Args = args
+		verdict := safeGate(ctx, gate, call)
+		if verdict.Block != "" {
+			return nil, verdict.Block
+		}
+		if verdict.Suspend != nil {
+			return nil, "nested tool call cannot suspend: " + call.Name
+		}
+		var err error
+		if args, err = gatedArgs(call.Spec, gate.Name, verdict, args); err != nil {
+			return nil, err.Error()
+		}
+	}
+	return args, ""
+}
+
+// safeRun and safeGate turn a panic (a contract violation) into an error
+// result instead of crashing the process.
+func (e *Executor) safeRun(ctx context.Context, call Call) (res Result) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = ErrorResult(fmt.Sprintf("tool %s panicked: %v", call.Name, r))
+		}
+	}()
+	return e.callTool(ctx, call)
+}
+
+func safeGate(ctx context.Context, gate NamedGate, call Call) (verdict Verdict) {
+	defer func() {
+		if r := recover(); r != nil {
+			verdict = Block(fmt.Sprintf("gate %s panicked: %v", gate.Name, r))
+		}
+	}()
+	return gate.Fn(ctx, call)
+}

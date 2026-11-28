@@ -1,0 +1,341 @@
+package agent
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/futurenestit/harness/ai"
+)
+
+// Hooks are the safe points the loop calls back into. session implements
+// them: applying queued Commands, Loadout and extension hooks.
+type Hooks interface {
+	// PrepareModel is safe point ①. overflow is non-nil when the previous
+	// call failed with ai.ErrContextOverflow: the hooks get one chance to
+	// shrink the context before the call is retried once. PrepareModel
+	// fails the turn (FailTurn) when they did not.
+	PrepareModel(ctx context.Context, overflow error) (Prepared, error)
+	// AfterIteration runs after all results of an iteration are recorded,
+	// followed by safe point ②.
+	AfterIteration(ctx context.Context, it Iteration) (Control, error)
+	// BeforeSettle is safe point ③ followed by the BeforeSettle hooks.
+	BeforeSettle(ctx context.Context) (Control, error)
+}
+
+// Prepared is a model call ready to stream.
+type Prepared struct {
+	Request ai.ChatRequest
+	Model   ModelFunc // wrapped with model middleware
+}
+
+// Control is what a safe point decided.
+type Control struct {
+	Continue bool   // call the model again
+	End      bool   // end the turn
+	Reason   string // End only; empty means ReasonEnd
+	Batch    *Batch // calls resumed while running: execute them
+}
+
+// Start tells the loop where to begin, derived from the end of the Path.
+type Start struct {
+	Batch     *Batch     // unfinished tool calls
+	Iteration *Iteration // finished iteration whose AfterIteration has not run
+	Settle    bool       // go straight to safe point ③
+}
+
+// Status is how a run ended.
+type Status int
+
+// Statuses of an Outcome.
+const (
+	StatusSettled Status = iota
+	StatusSuspended
+	StatusAborted
+	StatusFailed
+)
+
+// Outcome is how Loop.Run ended; each field after Status belongs to one status.
+type Outcome struct {
+	Status  Status
+	Reason  string   // StatusSettled
+	Pending []string // StatusSuspended
+	Err     error    // StatusFailed: the model error that ended the turn
+}
+
+type failTurn struct{ err error }
+
+func (f failTurn) Error() string { return f.err.Error() }
+func (f failTurn) Unwrap() error { return f.err }
+
+// FailTurn marks a hook error as ending the turn (like a model error)
+// rather than aborting the run as a failure to record.
+func FailTurn(err error) error { return failTurn{err} }
+
+// Loop is the agent loop. It records facts through Commit and only advances
+// once they are recorded.
+type Loop struct {
+	Exec          *Executor
+	Hooks         Hooks
+	Commit        CommitFunc
+	Emit          func(Event)                           // must be safe for concurrent use
+	Active        func(string) bool                     // tools the model may call
+	ToolContext   func(context.Context) context.Context // nil: tools get the run context
+	MaxIterations int                                   // model calls per run; 0 = unlimited
+	// MaxParallelTools limits tool calls running at once (see
+	// BatchEnv.MaxParallel); 0 = unlimited.
+	MaxParallelTools int
+}
+
+// Reasons for StatusSettled.
+const (
+	ReasonStop          = "stop"
+	ReasonEnd           = "end"
+	ReasonTerminate     = "terminate"
+	ReasonMaxIterations = "max_iterations"
+)
+
+type phase int
+
+const (
+	phaseModel phase = iota
+	phaseTools
+	phaseAfter
+	phaseSettle
+)
+
+// Run runs until the turn settles, suspends, is aborted or fails. A non-nil
+// error means a fact could not be recorded; the caller must stop without
+// recording anything else (recovery resumes from the Path).
+func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
+	var (
+		next       = phaseModel
+		batch      *Batch
+		it         Iteration
+		iterations int
+		overflow   error // the context overflow being recovered from
+		// Each model call is retried once after an overflow: a second
+		// overflow of the same call fails the turn.
+		hasRetriedOverflow bool
+	)
+	switch {
+	case start.Batch != nil:
+		batch, next = start.Batch, phaseTools
+	case start.Iteration != nil:
+		it, next = *start.Iteration, phaseAfter
+	case start.Settle:
+		next = phaseSettle
+	}
+	emit := func(ev Event) {
+		ev.Iteration = iterations
+		l.Emit(ev)
+	}
+	aborted := Outcome{Status: StatusAborted}
+
+	for {
+		if ctx.Err() != nil {
+			return aborted, nil
+		}
+		switch next {
+		case phaseModel:
+			if overflow == nil {
+				iterations++
+				if l.MaxIterations > 0 && iterations > l.MaxIterations {
+					return Outcome{Status: StatusSettled, Reason: ReasonMaxIterations}, nil
+				}
+				emit(Event{Kind: IterationStart})
+			}
+			prepared, err := l.Hooks.PrepareModel(ctx, overflow)
+			overflow = nil
+			if err != nil {
+				return l.outcomeOfHookError(ctx, err)
+			}
+			msg, err := l.stream(ctx, prepared, emit)
+			if ctx.Err() != nil {
+				return l.abortModel(ctx, msg)
+			}
+			if err != nil {
+				if errors.Is(err, ai.ErrContextOverflow) && !hasRetriedOverflow {
+					hasRetriedOverflow, overflow = true, err
+					continue
+				}
+				return l.failModel(ctx, msg, err)
+			}
+			hasRetriedOverflow = false
+			id, err := l.Commit(ctx, Fact{Kind: FactAssistant, Message: msg})
+			if err != nil {
+				return Outcome{}, err
+			}
+			emit(Event{Kind: ModelDone, Message: new(msg)})
+			if len(msg.ToolCalls()) == 0 {
+				it, next = Iteration{Assistant: msg, AssistantID: id}, phaseAfter
+				continue
+			}
+			batch, next = NewBatch(msg, id), phaseTools
+
+		case phaseTools:
+			batchIt, wasAborted, err := l.runBatch(ctx, batch, iterations)
+			if err != nil {
+				return Outcome{}, err
+			}
+			if wasAborted {
+				return aborted, nil
+			}
+			it, next = batchIt, phaseAfter
+
+		case phaseAfter:
+			ctrl, err := l.Hooks.AfterIteration(ctx, it)
+			if err != nil {
+				return l.outcomeOfHookError(ctx, err)
+			}
+			if ctx.Err() != nil {
+				return aborted, nil
+			}
+			switch {
+			case ctrl.Batch != nil:
+				batch, next = ctrl.Batch, phaseTools
+			case len(it.Pending) > 0:
+				return Outcome{Status: StatusSuspended, Pending: it.Pending}, nil
+			case ctrl.End:
+				return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
+			case ctrl.Continue || (len(it.Results) > 0 && !it.Terminated()):
+				next = phaseModel
+			default:
+				next = phaseSettle
+			}
+
+		case phaseSettle:
+			ctrl, err := l.Hooks.BeforeSettle(ctx)
+			if err != nil {
+				return l.outcomeOfHookError(ctx, err)
+			}
+			if ctx.Err() != nil {
+				return aborted, nil
+			}
+			if ctrl.End {
+				return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
+			}
+			if ctrl.Continue {
+				next = phaseModel
+				continue
+			}
+			reason := ReasonStop
+			if it.Terminated() {
+				reason = ReasonTerminate
+			}
+			return Outcome{Status: StatusSettled, Reason: reason}, nil
+		}
+	}
+}
+
+func (l *Loop) outcomeOfHookError(ctx context.Context, err error) (Outcome, error) {
+	if ft, ok := errors.AsType[failTurn](err); ok {
+		if ctx.Err() != nil {
+			return Outcome{Status: StatusAborted}, nil
+		}
+		return Outcome{Status: StatusFailed, Err: ft.err}, nil
+	}
+	return Outcome{}, err
+}
+
+func (l *Loop) runBatch(ctx context.Context, batch *Batch, iteration int) (it Iteration, isAborted bool, err error) {
+	if l.ToolContext != nil {
+		ctx = l.ToolContext(ctx)
+	}
+	return l.Exec.RunBatch(ctx, *batch, BatchEnv{
+		Commit:      l.Commit,
+		Emit:        l.Emit,
+		Active:      l.Active,
+		Iteration:   iteration,
+		MaxParallel: l.MaxParallelTools,
+	})
+}
+
+// stream returns what the model produced even when it fails, so the caller
+// can record it.
+func (l *Loop) stream(ctx context.Context, prepared Prepared, emit func(Event)) (ai.Message, error) {
+	var acc ai.Accumulator
+	err := accumulate(ctx, prepared, &acc, emit)
+	if err == nil && !acc.IsComplete() {
+		err = ai.ErrIncomplete
+	}
+	return acc.Message(), err
+}
+
+// accumulate turns a panic, which breaks the Model contract, into an error:
+// it fails the turn instead of the process.
+func accumulate(ctx context.Context, prepared Prepared, acc *ai.Accumulator, emit func(Event)) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("model panicked: %v", r)
+		}
+	}()
+	for chunk, streamErr := range prepared.Model(ctx, prepared.Request) {
+		if streamErr != nil {
+			return streamErr
+		}
+		acc.Add(chunk)
+		if chunk.Text == "" {
+			continue
+		}
+		switch partType := acc.TypeAt(chunk.Index); partType {
+		case ai.PartText, ai.PartThinking:
+			emit(Event{Kind: TextDelta, Text: chunk.Text, Thinking: partType == ai.PartThinking})
+		}
+	}
+	return nil
+}
+
+// failModel ends the turn after a model error. The text the model already
+// produced is recorded with StopError, so what the user saw is kept.
+func (l *Loop) failModel(ctx context.Context, msg ai.Message, err error) (Outcome, error) {
+	failed := Outcome{Status: StatusFailed, Err: err}
+	partial, ok := partialReply(msg)
+	if !ok {
+		return failed, nil
+	}
+	if _, cerr := l.Commit(ctx, Fact{Kind: FactAssistant, Message: partial, Err: err}); cerr != nil {
+		return Outcome{}, cerr
+	}
+	return failed, nil
+}
+
+// partialReply keeps only the non-blank text of a reply cut short by an
+// error. Tool calls are dropped so they never run (their arguments may be
+// truncated), and so is thinking, which may lack the signature providers
+// require to replay it. Text signatures (provider item IDs) are dropped
+// too: the item never completed. It reports false when no text is left.
+func partialReply(msg ai.Message) (ai.Message, bool) {
+	var text []ai.Part
+	for _, p := range msg.Content {
+		if p.Type == ai.PartText && strings.TrimSpace(p.Text) != "" {
+			text = append(text, ai.TextPart(p.Text))
+		}
+	}
+	if len(text) == 0 {
+		return ai.Message{}, false
+	}
+	msg.Content = text
+	msg.StopReason = ai.StopError
+	return msg, true
+}
+
+// abortModel records what the model produced before the cancellation and
+// gives each of its tool calls an aborted result.
+func (l *Loop) abortModel(ctx context.Context, msg ai.Message) (Outcome, error) {
+	if len(msg.Content) == 0 {
+		return Outcome{Status: StatusAborted}, nil
+	}
+	msg.StopReason = ai.StopAborted
+	if _, err := l.Commit(ctx, Fact{Kind: FactAssistant, Message: msg}); err != nil {
+		return Outcome{}, err
+	}
+	for _, call := range msg.ToolCalls() {
+		if _, err := l.Commit(ctx, toolResultFact(call.ID, call.Name, AbortedResult())); err != nil {
+			return Outcome{}, err
+		}
+	}
+	return Outcome{Status: StatusAborted}, nil
+}

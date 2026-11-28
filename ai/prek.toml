@@ -1,0 +1,33 @@
+# ai/ is its own module, so the root's `./...` hooks never reach it. In
+# prek's workspace mode these hooks run inside ai/ on ai/'s files (patterns
+# are relative to ai/); the root project still checks them too (builtin
+# hooks, formatting, and the root lint that builds against ai/ via `replace`).
+
+# Pinned to the root's version; golangci-lint finds ../.golangci.yml itself.
+[[repos]]
+repo = "https://github.com/golangci/golangci-lint"
+rev = "v2.15.0"
+hooks = [
+  # prek's Go may be older than go.mod requires; let Go fetch the right toolchain.
+  { id = "golangci-lint-full", name = "Go lint (ai)", env = { GOTOOLCHAIN = "auto" }, types = ["file"], files = '(\.go|^go\.(mod|sum))$' },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "go-mod-tidy"
+name = "ai go.mod and go.sum are tidy"
+language = "system"
+entry = "go mod tidy -diff"
+files = '(\.go|^go\.mod|^go\.sum)$'
+pass_filenames = false
+
+# ai/'s go.sum can pin versions the root's does not, so it is scanned on its own.
+[[repos.hooks]]
+id = "govulncheck"
+name = "ai Go vulnerabilities (govulncheck)"
+language = "system"
+entry = "go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./..."
+files = '^go\.(mod|sum)$'
+pass_filenames = false

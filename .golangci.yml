@@ -1,0 +1,92 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - forbidigo
+    - gochecknoglobals
+    # Exhaustive type switches over closed interfaces marked //sumtype:decl
+    # (session.Command): a new command must be handled everywhere.
+    - gochecksumtype
+    - gocritic
+    - gosec
+    - misspell
+    - modernize
+    - noctx
+    - nolintlint
+    - perfsprint
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    gochecksumtype:
+      # A default case does not make a switch exhaustive.
+      default-signifies-exhaustive: false
+    forbidigo:
+      # By type, so that an alias or a method value is caught too.
+      analyze-types: true
+      forbid:
+        # docs/design.md: errors are data. Model and Tool never panic, and
+        # the kernel only recovers their panics defensively.
+        - pattern: ^panic$
+          msg: errors are data; return an error instead (docs/design.md)
+    modernize:
+      disable:
+        # omitempty -> omitzero changes the JSON a type encodes to. Step bodies
+        # are hashed into Step IDs, so wire formats change deliberately only.
+        - omitzero
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+    staticcheck:
+      checks:
+        - all
+        # S1016 suggests converting a Command to its Step body (ResumeBody(c)).
+        # Step bodies are a persisted format whose JSON is hashed into Step IDs;
+        # they must change deliberately, not follow the public Command types.
+        - -S1016
+        # Defaults that "all" would otherwise turn on.
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+  exclusions:
+    rules:
+      # The kernel (agent, session) holds no global state or registries
+      # (docs/design.md); elsewhere package-level values are fine.
+      - path-except: ^(agent|session)/[^/]+\.go$
+        linters:
+          - gochecknoglobals
+      # Must* constructors panic by convention, for package-level values.
+      - path: ^agent/tool/tool\.go$
+        linters:
+          - forbidigo
+        text: "`panic`"
+      # Tests and examples may panic: a test fake simulating a crash, a main
+      # with nothing to return to.
+      - path: (_test\.go$|^examples/)
+        linters:
+          - forbidigo
+      # External tests dot-import the package under test, and fakes implement
+      # interfaces without using every parameter.
+      - path: _test\.go$
+        linters:
+          - revive
+        text: "^(dot-imports|unused-parameter):"
+      # Tests and the testing kit read testdata and write into TempDir, never
+      # user input; there gosec flags only paths, file modes and table indexes.
+      - path: (_test\.go$|^session/sessiontest/)
+        linters:
+          - gochecknoglobals
+          - gosec
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports

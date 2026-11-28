@@ -1,0 +1,499 @@
+package session_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/session"
+	"github.com/futurenestit/harness/session/memstore"
+	. "github.com/futurenestit/harness/session/sessiontest"
+)
+
+func TestContextEditAndCustom(t *testing.T) {
+	m := Script(Calls("", Call("c1", "echo", `{"text":"secret=42"}`)), Reply("ok"), Reply("ok2"))
+	redact := ext(func(b *session.Builder) error {
+		b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
+			var cmds []session.Command
+			for _, r := range it.Results {
+				if strings.Contains(r.Text(), "secret") {
+					cmds = append(cmds, session.EditContext{Target: r.StepID, Replace: agent.Text("[secret]")})
+				}
+			}
+			return cmds
+		})
+		return nil
+	})
+	sess := open(t, memstore.New(), model(m), tools(Echo("echo")), redact)
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	req := m.Requests()[1]
+	if got := req.Messages[3].Text(); got != "[secret]" {
+		t.Fatalf("redacted = %q", got)
+	}
+	do(t, sess,
+		session.AppendCustom{Type: "note", Data: json.RawMessage(`{"n":1}`)},
+		session.AppendCustom{Type: "note", Data: json.RawMessage(`{"n":2}`), Content: agent.Text("remember this")},
+	)
+	if got := sess.State().Custom("note"); len(got) != 2 || string(got[1]) != `{"n":2}` {
+		t.Fatalf("custom = %s", got)
+	}
+	msgs := sess.State().Messages
+	if msgs[len(msgs)-1].Text() != "remember this" {
+		t.Fatalf("custom message missing: %s", roles(msgs))
+	}
+	// Omit the custom message.
+	head := sess.State().Head
+	do(t, sess, session.EditContext{Target: head, Omit: true})
+	msgs = sess.State().Messages
+	if msgs[len(msgs)-1].Text() == "remember this" {
+		t.Fatal("omit not applied")
+	}
+}
+
+func TestToolResults(t *testing.T) {
+	// note records its argument in Detail, as tools that keep state do.
+	note := Echo("note")
+	note.Fn = func(_ context.Context, args json.RawMessage) agent.Result {
+		return agent.Result{Content: agent.Text("noted"), Detail: args}
+	}
+	m := Script(
+		Calls("", Call("c1", "note", `{"text":"a"}`), Call("c2", "echo", `{"text":"hi"}`)), Reply("ok1"),
+		Calls("", Call("c3", "note", `{"text":"b"}`)), Reply("ok2"),
+	)
+	sess := open(t, memstore.New(), model(m), tools(note, Echo("echo")))
+	do(t, sess, send("u1", "one"))
+	drain(t, sess)
+	firstEnd := sess.State().Head
+	do(t, sess, send("u2", "two"))
+	drain(t, sess)
+
+	details := func(st session.State, names ...string) string {
+		var out []string
+		for _, r := range st.ToolResults(names...) {
+			out = append(out, r.CallID+"="+string(r.Result.Detail))
+		}
+		return strings.Join(out, " ")
+	}
+	st := sess.State()
+	if got := details(st, "note"); got != `c1={"text":"a"} c3={"text":"b"}` {
+		t.Fatalf("note results = %s", got)
+	}
+	if got := st.ToolResults(); len(got) != 3 || got[1].Name != "echo" || got[1].Text() != "hi" || string(got[1].Args) != `{"text":"hi"}` {
+		t.Fatalf("all results = %+v", got)
+	}
+	if got := st.ToolResults("echo", "note"); len(got) != 3 {
+		t.Fatalf("two names = %d results", len(got))
+	}
+	if got := st.ToolResults("missing"); len(got) != 0 {
+		t.Fatalf("missing = %+v", got)
+	}
+
+	// ContextEdit and compaction change what the model sees, not the record.
+	do(t, sess, session.EditContext{Target: st.ToolResults("note")[0].StepID, Omit: true})
+	do(t, sess, compactKeepLast(sess.State(), "summary"))
+	st = sess.State()
+	if slices.ContainsFunc(st.Messages, func(msg ai.Message) bool { return msg.Role == ai.RoleTool }) {
+		t.Fatalf("tool results still in context: %s", roles(st.Messages))
+	}
+	if got := details(st, "note"); got != `c1={"text":"a"} c3={"text":"b"}` {
+		t.Fatalf("after compaction = %s", got)
+	}
+	if got := st.ToolResults("note")[0].Text(); got != "noted" {
+		t.Fatalf("omitted content = %q", got)
+	}
+
+	// The results follow the branch.
+	checkout(t, sess, firstEnd)
+	if got := details(sess.State(), "note"); got != `c1={"text":"a"}` {
+		t.Fatalf("on the first branch = %s", got)
+	}
+}
+
+func TestToolResultsInWriteOrder(t *testing.T) {
+	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
+	sess := open(t, memstore.New(), model(m), tools(ask, Echo("echo")))
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	if got := sess.State().ToolResults(); len(got) != 1 || got[0].CallID != "c2" {
+		t.Fatalf("while suspended = %+v", got)
+	}
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)})
+	drain(t, sess)
+	st := sess.State()
+	// The context keeps the call order; ToolResults keeps the write order.
+	if st.Messages[3].ToolCallID != "c1" {
+		t.Fatalf("context order = %s", st.Messages[3].ToolCallID)
+	}
+	if got := st.ToolResults(); len(got) != 2 || got[0].CallID != "c2" || got[1].CallID != "c1" || got[1].Text() != `"answer"` {
+		t.Fatalf("write order = %+v", got)
+	}
+}
+
+func TestConfigAndLoadoutDiff(t *testing.T) {
+	small, big := Script(Reply("small 1"), Reply("small 2"), Reply("small 3")), Script(Reply("big 1"), Reply("big 2"), Reply("big 3"))
+	big.ModelInfo.Provider, big.ModelInfo.ID = "other", "big-1"
+	deferred := Echo("search")
+	deferred.ToolSpec.Exposure = agent.Deferred
+	exts := ext(func(b *session.Builder) error {
+		b.AddModel("small", small)
+		b.AddModel("big", big)
+		b.AddSection("a", "Section A")
+		b.AddTool(Echo("echo"))
+		b.AddTool(deferred)
+		return nil
+	})
+	st := memstore.New()
+	sess := open(t, st, exts)
+	do(t, sess, send("u1", "one"))
+	drain(t, sess)
+	do(t, sess,
+		session.SetModel{Ref: "big", Thinking: ai.ThinkingHigh},
+		session.SetSection{Name: "b", Text: "Section B"},
+		session.SetTools{Enable: []string{"search"}, Disable: []string{"echo"}},
+		send("u2", "two"),
+	)
+	drain(t, sess)
+	if len(small.Requests()) != 1 || len(big.Requests()) != 1 {
+		t.Fatalf("requests: small=%d big=%d", len(small.Requests()), len(big.Requests()))
+	}
+	req := big.Requests()[0]
+	// The disabled declaration stays (cache prefix); the new one is appended.
+	if req.Thinking != ai.ThinkingHigh || toolNames(req.Tools) != "echo,search" {
+		t.Fatalf("request = %+v", req)
+	}
+	// Prefix unchanged; the diff is appended at the end.
+	wantDiff := "Section B\n\n[tool \"echo\" is disabled; do not call it]"
+	if roles(req.Messages) != "system,user,assistant,user,system" || req.Messages[4].Text() != wantDiff {
+		t.Fatalf("messages = %s %q", roles(req.Messages), req.Messages[4].Text())
+	}
+	s := sess.State()
+	if s.Model != "big" || len(s.Sections) != 2 || !slices.Equal(s.Tools, []string{"search"}) {
+		t.Fatalf("state = %+v", s)
+	}
+	if err := sess.Do(context.Background(), session.SetModel{Ref: "nope"}); err == nil {
+		t.Fatal("unknown model accepted")
+	}
+	if err := sess.Do(context.Background(), session.SetModel{Thinking: "maximum"}); err == nil {
+		t.Fatal("unknown thinking effort accepted")
+	}
+
+	// Config follows the branch: reopening at the first answer brings back the defaults.
+	firstHead := ""
+	for _, step := range st.Steps() {
+		if step.Kind == session.KindSettled {
+			firstHead = step.ID
+			break
+		}
+	}
+	old, err := session.Open(context.Background(), st, firstHead, exts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := old.State(); s.Model != "small" || len(s.Sections) != 1 || !slices.Equal(s.Tools, []string{"echo"}) {
+		t.Fatalf("branch state = %+v", s)
+	}
+	do(t, old, send("u3", "three"))
+	drain(t, old)
+	if got := old.State().Messages; got[len(got)-1].Text() != "small 2" {
+		t.Fatalf("branch answer = %q", got[len(got)-1].Text())
+	}
+}
+
+func toolNames(decls []ai.ToolDecl) string {
+	var names []string
+	for _, decl := range decls {
+		names = append(names, decl.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+// Disabling a tool keeps its declaration so the cached prefix stays valid;
+// calls to it are rejected, and compaction drops the declaration.
+func TestDisabledToolKeepsDeclaration(t *testing.T) {
+	m := Script(
+		Reply("r1"),
+		Calls("", Call("c1", "echo", `{"text":"x"}`)), Reply("r2"),
+		Reply("r3"),
+		Reply("r4"),
+	)
+	sess := open(t, memstore.New(), model(m), tools(Echo("echo"), Echo("other")))
+	do(t, sess, send("u1", "one"))
+	drain(t, sess)
+
+	do(t, sess, session.SetTools{Disable: []string{"echo"}}, send("u2", "two"))
+	drain(t, sess)
+	reqs := m.Requests()
+	if toolNames(reqs[1].Tools) != toolNames(reqs[0].Tools) {
+		t.Fatalf("tools changed: %s -> %s", toolNames(reqs[0].Tools), toolNames(reqs[1].Tools))
+	}
+	if loadout := sess.State().Loadout(); loadout.Callable("echo") || !loadout.Callable("other") {
+		t.Fatalf("loadout = %+v", loadout)
+	}
+	// The call to the disabled tool is rejected.
+	result := reqs[2].Messages[len(reqs[2].Messages)-1]
+	if result.Role != ai.RoleTool || !result.IsError || !strings.Contains(result.Text(), "unknown tool") {
+		t.Fatalf("result = %+v", result)
+	}
+
+	// Enabling it again only appends a note.
+	do(t, sess, session.SetTools{Enable: []string{"echo"}}, send("u3", "three"))
+	drain(t, sess)
+	req := m.Requests()[3]
+	if toolNames(req.Tools) != "echo,other" || !sess.State().Loadout().Callable("echo") {
+		t.Fatalf("tools = %s", toolNames(req.Tools))
+	}
+	if got := req.Messages[len(req.Messages)-1].Text(); got != `[tool "echo" is available again]` {
+		t.Fatalf("note = %q", got)
+	}
+
+	// Compaction drops disabled declarations.
+	do(t, sess, session.SetTools{Disable: []string{"echo"}})
+	do(t, sess, compactKeepLast(sess.State(), "summary"), send("u4", "four"))
+	drain(t, sess)
+	req = m.Requests()[4]
+	if toolNames(req.Tools) != "other" || len(sess.State().Loadout().Disabled) != 0 {
+		t.Fatalf("after compaction: tools = %s, loadout = %+v", toolNames(req.Tools), sess.State().Loadout())
+	}
+}
+
+func TestRecoveryEquivalence(t *testing.T) {
+	sc := Scenario{
+		Extensions: func() []session.Extension {
+			m := Script(
+				Calls("thinking...", Call("c1", "echo", `{"text":"a"}`), Call("c2", "echo", `{"text":"b"}`)),
+				Calls("", Call("c3", "write", `{"text":"c"}`), Call("c4", "echo", `{"text":"d"}`)),
+				Reply("all done"),
+			)
+			m.Usage = ai.Usage{Input: 10, Output: 5}
+			write := Echo("write")
+			write.ToolSpec.Annotations = agent.Annotations{Destructive: true}
+			lint := ext(func(b *session.Builder) error {
+				b.AddSection("persona", "be brief")
+				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
+					if it.Called("write") {
+						return []session.Command{session.AppendCustom{Type: "lint", Content: agent.Text("lint ok")}}
+					}
+					return nil
+				})
+				return nil
+			})
+			return []session.Extension{model(m), tools(Echo("echo"), write), lint}
+		},
+		Inputs: []session.Command{send("u1", "start")},
+	}
+	CheckRecovery(t, sc)
+}
+
+func TestRecoveryEquivalenceWithDisabledTool(t *testing.T) {
+	sc := Scenario{
+		Extensions: func() []session.Extension {
+			m := Script(
+				Calls("", Call("c1", "echo", `{"text":"a"}`)),
+				Calls("", Call("c2", "echo", `{"text":"b"}`)),
+				Reply("done"),
+			)
+			once := ext(func(b *session.Builder) error {
+				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
+					if it.Called("echo") && session.StateFrom(ctx).Loadout().Callable("echo") {
+						return []session.Command{session.SetTools{Disable: []string{"echo"}}}
+					}
+					return nil
+				})
+				return nil
+			})
+			return []session.Extension{model(m), tools(Echo("echo")), once}
+		},
+		Inputs: []session.Command{send("u1", "start")},
+	}
+	CheckRecovery(t, sc)
+}
+
+func TestRecoveryEquivalenceWithResume(t *testing.T) {
+	exts := func() []session.Extension {
+		m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
+		return []session.Extension{model(m), tools(ask, Echo("echo")), approval()}
+	}
+	// Suspend first, then check recovery of the resumed part.
+	st := memstore.New()
+	sess := open(t, st, exts()...)
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	CheckRecovery(t, Scenario{
+		Extensions: exts,
+		Seed:       st.Steps(),
+		Inputs:     []session.Command{session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)}},
+	})
+}
+
+// TestRecoveryEquivalenceWithUnknownThinking: a thinking effort recorded
+// before SetModel checked it reads as the model default, as the adapters
+// treated it then, instead of failing every later model call.
+func TestRecoveryEquivalenceWithUnknownThinking(t *testing.T) {
+	var m *Model
+	exts := func() []session.Extension {
+		m = Script(Reply("ok"))
+		return []session.Extension{model(m)}
+	}
+	st := memstore.New()
+	do(t, open(t, st, exts()...), session.SetModel{Thinking: ai.ThinkingHigh})
+	steps := st.Steps()
+	legacy := session.Step{
+		ID:       "legacy",
+		ParentID: steps[len(steps)-1].ID,
+		Kind:     session.KindConfig,
+		Body:     json.RawMessage(`{"thinking":"maximum"}`),
+	}
+	if err := st.Append(context.Background(), legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	sess := open(t, st, exts()...)
+	if got := sess.State().Thinking; got != ai.ThinkingDefault {
+		t.Fatalf("State.Thinking = %q, want the default", got)
+	}
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Reason == session.ReasonError {
+		t.Fatalf("run failed: %+v", e)
+	}
+	if reqs := m.Requests(); len(reqs) != 1 || reqs[0].Thinking != ai.ThinkingDefault {
+		t.Fatalf("requests = %+v", reqs)
+	}
+	CheckRecovery(t, Scenario{
+		Extensions: exts,
+		Seed:       append(steps, legacy),
+		Inputs:     []session.Command{send("u", "go")},
+	})
+}
+
+func TestAmbiguousOnRecovery(t *testing.T) {
+	var calls atomic.Int32
+	pay := Tool{
+		ToolSpec: agent.ToolSpec{Name: "pay"}, // ReplayNever
+		Fn: func(context.Context, json.RawMessage) agent.Result {
+			calls.Add(1)
+			return agent.TextResult("paid")
+		},
+	}
+	m := Script(Calls("", Call("c1", "pay", `{}`)), Reply("ok"))
+	base := memstore.New()
+	// Crash right after ToolStarted (user, loadout, assistant, tool_started).
+	sess := open(t, &CrashStore{Store: base, Limit: 4}, model(m), tools(pay))
+	do(t, sess, send("u", "pay"))
+	if _, err := Drain(context.Background(), sess); !errors.Is(err, ErrCrash) {
+		t.Fatalf("expected crash, got %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d", calls.Load())
+	}
+	sess = open(t, base, model(m), tools(pay))
+	drain(t, sess)
+	if calls.Load() != 1 {
+		t.Fatal("ReplayNever tool ran again")
+	}
+	if r := sess.State().Messages[3]; !r.IsError || !strings.Contains(r.Text(), "outcome is unknown") {
+		t.Fatalf("result = %+v", r)
+	}
+}
+
+func TestTurnStats(t *testing.T) {
+	m := Script(
+		Calls("", Call("c1", "rm", `{"text":"x"}`), Call("c2", "echo", `{"text":"y"}`)), // turn 1 suspends on rm
+		Reply("removed"), // turn 2, after Resume
+		Reply("one"),     // turn 3
+		Reply("two"),     // turn 3, after a FollowUp
+	)
+	m.ByCall = true
+	m.Usage = ai.Usage{Input: 10, Output: 1}
+	rm := Echo("rm")
+	rm.ToolSpec.Annotations = agent.Annotations{Destructive: true}
+	followUp := ext(func(b *session.Builder) error {
+		b.BeforeSettle(func(_ context.Context, st session.State) []session.Command {
+			if st.LastUserText() != "third" || st.Sent("f") {
+				return nil
+			}
+			return []session.Command{session.Send{ID: "f", Msg: ai.UserText("more"), Mode: session.FollowUp}}
+		})
+		return nil
+	})
+	exts := []session.Extension{model(m), approval(), tools(rm, Echo("echo")), followUp}
+	st := memstore.New()
+	sess := open(t, st, exts...)
+	want := func(step string, modelCalls, toolCalls int) {
+		t.Helper()
+		turn := sess.State().Turn
+		usage := ai.Usage{Input: 10 * modelCalls, Output: modelCalls}
+		if turn.ModelCalls != modelCalls || turn.ToolCalls != toolCalls || turn.Usage != usage {
+			t.Fatalf("%s: turn = %+v", step, turn)
+		}
+	}
+
+	// StartID is the step that started the turn: the user message or the Resume.
+	startsAtHead := func(step string) {
+		t.Helper()
+		head := sess.State().Head
+		drain(t, sess)
+		if got := sess.State().Turn.StartID; got != head {
+			t.Fatalf("%s: StartID = %q, want %q", step, got, head)
+		}
+	}
+
+	do(t, sess, send("u1", "first"))
+	startsAtHead("first")
+	want("suspended", 1, 1)
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`{"Approved":true}`)})
+	startsAtHead("resume")
+	want("resumed", 1, 1)
+	do(t, sess, compactAll(sess.State(), "summary")) // between turns: only in State.Usage
+	want("compacted", 1, 1)
+	if sess.State().Usage.Output != 2+3 {
+		t.Fatalf("usage = %+v", sess.State().Usage)
+	}
+	do(t, sess, send("u3", "third"))
+	startsAtHead("third")
+	want("follow-up", 2, 0)
+	if Snapshot(open(t, st, exts...).State()) != Snapshot(sess.State()) {
+		t.Fatal("reopened state differs")
+	}
+}
+
+func TestAmbiguousMarkSurvivesStore(t *testing.T) {
+	charge := Tool{
+		ToolSpec: agent.ToolSpec{Name: "charge"},
+		Fn: func(context.Context, json.RawMessage) agent.Result {
+			return agent.ResultFromError(fmt.Errorf("charge: request timed out: %w", agent.ErrOutcomeUnknown))
+		},
+	}
+	var ambiguous []bool
+	inspect := ext(func(b *session.Builder) error {
+		b.AfterIteration(func(_ context.Context, it session.Iteration) []session.Command {
+			for _, r := range it.Results {
+				ambiguous = append(ambiguous, agent.IsAmbiguous(r.Result))
+			}
+			return nil
+		})
+		return nil
+	})
+	m := Script(Calls("", Call("c1", "charge", `{}`)), Reply("ok"))
+	base := memstore.New()
+	// Crash right after the result (user, loadout, assistant, tool_started, result).
+	sess := open(t, &CrashStore{Store: base, Limit: 5}, model(m), tools(charge), inspect)
+	do(t, sess, send("u", "pay"))
+	if _, err := Drain(context.Background(), sess); !errors.Is(err, ErrCrash) {
+		t.Fatalf("expected crash, got %v", err)
+	}
+	// Recovery runs AfterIteration with the results read back from the Store.
+	ambiguous = nil
+	drain(t, open(t, base, model(m), tools(charge), inspect))
+	if !slices.Equal(ambiguous, []bool{true}) {
+		t.Fatalf("ambiguous after recovery = %v", ambiguous)
+	}
+}

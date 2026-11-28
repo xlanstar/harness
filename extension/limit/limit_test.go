@@ -1,0 +1,441 @@
+package limit_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/extension/limit"
+	"github.com/futurenestit/harness/session"
+	"github.com/futurenestit/harness/session/memstore"
+	. "github.com/futurenestit/harness/session/sessiontest"
+)
+
+type ext func(b *session.Builder) error
+
+func (f ext) Install(b *session.Builder) error { return f(b) }
+
+// counted returns a read-only, replay-safe tool named name that adds one to
+// *runs each time it runs; sequential tools are not read-only.
+func counted(name string, runs *atomic.Int32, sequential bool) Tool {
+	t := Echo(name)
+	t.ToolSpec.Annotations.ReadOnly = !sequential
+	echo := t.Fn
+	t.Fn = func(ctx context.Context, args json.RawMessage) agent.Result {
+		runs.Add(1)
+		return echo(ctx, args)
+	}
+	return t
+}
+
+func echo(id string) ai.ToolCall { return Call(id, "echo", `{"text":"hi"}`) }
+
+func exts(m *Model, l limit.Limit, runs *atomic.Int32, more ...session.Extension) []session.Extension {
+	base := ext(func(b *session.Builder) error {
+		b.AddModel("m", m)
+		b.AddTool(counted("echo", runs, false))
+		return nil
+	})
+	return append(append([]session.Extension{base}, more...), l)
+}
+
+func open(t *testing.T, xs []session.Extension) *session.Session {
+	t.Helper()
+	sess, err := session.Open(t.Context(), memstore.New(), "", xs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// turn sends a message and runs the turn; it returns the Done event and
+// the error of the run.
+func turn(t *testing.T, sess *session.Session, id string) (agent.Event, error) {
+	t.Helper()
+	if err := sess.Do(t.Context(), session.Send{ID: id, Msg: ai.UserText("go")}); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := Drain(t.Context(), sess)
+	if len(evs) == 0 || evs[len(evs)-1].Kind != agent.Done {
+		t.Fatalf("run did not end with Done: %v", err)
+	}
+	return evs[len(evs)-1], err
+}
+
+// isFinal reports whether req is a last call: no tool may be called and
+// the final prompt ends the request, while the tools stay declared.
+func isFinal(t *testing.T, req ai.ChatRequest) bool {
+	t.Helper()
+	last := req.Messages[len(req.Messages)-1]
+	final := req.ToolChoice.Mode == ai.ToolChoiceNone
+	if prompted := last.Role == ai.RoleUser && last.Text() == limit.DefaultFinalPrompt; prompted != final {
+		t.Fatalf("tool choice %q, final prompt %v", req.ToolChoice.Mode, prompted)
+	}
+	if len(req.Tools) == 0 {
+		t.Fatal("tool declarations dropped")
+	}
+	return final
+}
+
+// finals returns which requests were last calls.
+func finals(t *testing.T, m *Model) []bool {
+	t.Helper()
+	var out []bool
+	for _, req := range m.Requests() {
+		out = append(out, isFinal(t, req))
+	}
+	return out
+}
+
+func blocked(st session.State) int {
+	n := 0
+	for _, r := range st.ToolResults() {
+		if r.Result.IsError && strings.HasPrefix(r.Result.Text(), "Tool call blocked") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLimits(t *testing.T) {
+	usage := ai.Usage{Input: 90, Output: 10, CostUSD: 0.01} // 100 tokens
+	tests := []struct {
+		name      string
+		l         limit.Limit
+		responses []Response
+		reason    string
+		finals    []bool
+		runs      int32
+		blocked   int
+	}{
+		{
+			name:      "model calls",
+			l:         limit.Limit{MaxModelCalls: 3},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2")), Reply("done")},
+			reason:    limit.ReasonModelCalls, finals: []bool{false, false, true}, runs: 2,
+		},
+		{
+			name:      "last call still calls a tool",
+			l:         limit.Limit{MaxModelCalls: 2},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2"))},
+			reason:    limit.ReasonModelCalls, finals: []bool{false, true}, runs: 1, blocked: 1,
+		},
+		{
+			name:      "one model call",
+			l:         limit.Limit{MaxModelCalls: 1},
+			responses: []Response{Reply("done")},
+			reason:    limit.ReasonModelCalls, finals: []bool{true},
+		},
+		{
+			name:      "answered before the limit",
+			l:         limit.Limit{MaxModelCalls: 3},
+			responses: []Response{Calls("", echo("c1")), Reply("done")},
+			reason:    agent.ReasonStop, finals: []bool{false, false}, runs: 1,
+		},
+		{
+			name:      "tool calls past the limit in a batch",
+			l:         limit.Limit{MaxToolCalls: 2},
+			responses: []Response{Calls("", echo("c1"), echo("c2"), echo("c3")), Reply("done")},
+			reason:    limit.ReasonToolCalls, finals: []bool{false, true}, runs: 2, blocked: 1,
+		},
+		{
+			name:      "tool calls reaching the limit",
+			l:         limit.Limit{MaxToolCalls: 2},
+			responses: []Response{Calls("", echo("c1"), echo("c2")), Reply("done")},
+			reason:    limit.ReasonToolCalls, finals: []bool{false, true}, runs: 2,
+		},
+		{
+			name:      "tool calls across iterations",
+			l:         limit.Limit{MaxToolCalls: 2},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2")), Calls("", echo("c3"))},
+			reason:    limit.ReasonToolCalls, finals: []bool{false, false, true}, runs: 2, blocked: 1,
+		},
+		{
+			name:      "turn tokens",
+			l:         limit.Limit{MaxTurnTokens: 150},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2")), Reply("done")},
+			reason:    limit.ReasonTokens, finals: []bool{false, false, true}, runs: 2,
+		},
+		{
+			name:      "turn cost",
+			l:         limit.Limit{MaxTurnUSD: 0.015},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2")), Reply("done")},
+			reason:    limit.ReasonCost, finals: []bool{false, false, true}, runs: 2,
+		},
+		{
+			name:      "conversation tokens",
+			l:         limit.Limit{MaxTokens: 100},
+			responses: []Response{Calls("", echo("c1")), Reply("done")},
+			reason:    limit.ReasonTokens, finals: []bool{false, true}, runs: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := Script(tt.responses...)
+			m.Usage = usage
+			var runs atomic.Int32
+			sess := open(t, exts(m, tt.l, &runs))
+			done, err := turn(t, sess, "u")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if done.Reason != tt.reason {
+				t.Fatalf("reason = %q, want %q", done.Reason, tt.reason)
+			}
+			if got := finals(t, m); !slices.Equal(got, tt.finals) {
+				t.Fatalf("last calls = %v, want %v", got, tt.finals)
+			}
+			if runs.Load() != tt.runs {
+				t.Fatalf("tool ran %d times, want %d", runs.Load(), tt.runs)
+			}
+			if n := blocked(sess.State()); n != tt.blocked {
+				t.Fatalf("%d calls blocked, want %d", n, tt.blocked)
+			}
+		})
+	}
+}
+
+func TestLimitsStartAgainEachTurn(t *testing.T) {
+	m := Script(Calls("", echo("c1")), Reply("one"), Calls("", echo("c2")), Reply("two"))
+	var runs atomic.Int32
+	sess := open(t, exts(m, limit.Limit{MaxModelCalls: 2}, &runs))
+	for _, id := range []string{"u1", "u2"} {
+		if done, err := turn(t, sess, id); err != nil || done.Reason != limit.ReasonModelCalls {
+			t.Fatalf("%s: reason %q, err %v", id, done.Reason, err)
+		}
+	}
+	if got := finals(t, m); !slices.Equal(got, []bool{false, true, false, true}) {
+		t.Fatalf("last calls = %v", got)
+	}
+}
+
+func TestConversationBudgetSpent(t *testing.T) {
+	m := Script(Calls("", echo("c1")), Reply("one"), Reply("two"))
+	m.Usage = ai.Usage{CostUSD: 0.01}
+	var runs atomic.Int32
+	sess := open(t, exts(m, limit.Limit{MaxUSD: 0.01}, &runs))
+	if done, err := turn(t, sess, "u1"); err != nil || done.Reason != limit.ReasonCost {
+		t.Fatalf("first turn: reason %q, err %v", done.Reason, err)
+	}
+	done, err := turn(t, sess, "u2")
+	if !errors.Is(err, limit.ErrExhausted) || done.Reason != session.ReasonError {
+		t.Fatalf("second turn: reason %q, err %v", done.Reason, err)
+	}
+	if n := len(m.Requests()); n != 2 {
+		t.Fatalf("%d model calls, want 2", n)
+	}
+}
+
+// hold suspends calls to tool until they are resumed.
+func hold(tool string) session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
+			if _, resumed := agent.ResumeFrom(ctx); resumed || call.Name != tool {
+				return agent.Allow()
+			}
+			return agent.Verdict{Suspend: &agent.Suspend{Reason: "hold"}}
+		})
+		return nil
+	})
+}
+
+func TestResume(t *testing.T) {
+	tests := []struct {
+		name     string
+		maxTools int
+		reason   string
+		blocked  int
+		final    bool
+	}{
+		// c2 counts c1 ahead of it; after the Resume, a new turn, c1 is
+		// counted once.
+		{"within the limit", 3, agent.ReasonStop, 0, false},
+		{"counted once", 2, agent.ReasonStop, 0, false},
+		{"past the limit", 1, limit.ReasonToolCalls, 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := Script(Calls("", Call("c1", "held", `{"text":"a"}`), echo("c2")), Reply("done"))
+			var runs atomic.Int32
+			xs := exts(m, limit.Limit{MaxToolCalls: tt.maxTools}, &runs, hold("held"), ext(func(b *session.Builder) error {
+				b.AddTool(counted("held", &runs, true))
+				return nil
+			}))
+			sess := open(t, xs)
+			if err := sess.Do(t.Context(), session.Send{ID: "u", Msg: ai.UserText("go")}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Drain(t.Context(), sess); err != nil || len(sess.State().Pending) != 1 {
+				t.Fatalf("not suspended: %v", err)
+			}
+			if err := sess.Do(t.Context(), session.Resume{CallID: "c1"}); err != nil {
+				t.Fatal(err)
+			}
+			evs, err := Drain(t.Context(), sess)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if done := evs[len(evs)-1]; done.Reason != tt.reason {
+				t.Fatalf("reason = %q, want %q", done.Reason, tt.reason)
+			}
+			if n := blocked(sess.State()); n != tt.blocked {
+				t.Fatalf("%d calls blocked, want %d", n, tt.blocked)
+			}
+			if got := finals(t, m); !slices.Equal(got, []bool{false, tt.final}) {
+				t.Fatalf("last calls = %v", got)
+			}
+		})
+	}
+}
+
+func TestNestedCallsAreNotCounted(t *testing.T) {
+	var runs atomic.Int32
+	outer := Tool{
+		ToolSpec: agent.ToolSpec{Name: "outer", Schema: json.RawMessage(`{"type":"object"}`), Replay: agent.ReplaySafe},
+		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+			for range 2 {
+				if r := agent.ExecuteTool(ctx, "echo", json.RawMessage(`{"text":"x"}`)); r.IsError {
+					return r
+				}
+			}
+			return agent.TextResult("ok")
+		},
+	}
+	m := Script(Calls("", Call("c1", "outer", `{}`)), Reply("done"))
+	sess := open(t, exts(m, limit.Limit{MaxToolCalls: 1}, &runs, ext(func(b *session.Builder) error {
+		b.AddTool(outer)
+		return nil
+	})))
+	done, err := turn(t, sess, "u")
+	if err != nil || done.Reason != limit.ReasonToolCalls {
+		t.Fatalf("reason %q, err %v", done.Reason, err)
+	}
+	if runs.Load() != 2 || blocked(sess.State()) != 0 {
+		t.Fatalf("nested calls ran %d times, %d blocked", runs.Load(), blocked(sess.State()))
+	}
+}
+
+func TestFinalCallWithoutTools(t *testing.T) {
+	m := Script(Reply("done"))
+	l := limit.Limit{MaxModelCalls: 1, FinalPrompt: "Answer."}
+	sess := open(t, []session.Extension{ext(func(b *session.Builder) error {
+		b.AddModel("m", m)
+		return nil
+	}), l})
+	if _, err := turn(t, sess, "u"); err != nil {
+		t.Fatal(err)
+	}
+	req := m.Requests()[0]
+	if req.ToolChoice.Mode != ai.ToolChoiceAuto || req.Messages[len(req.Messages)-1].Text() != "Answer." {
+		t.Fatalf("tool choice %q, messages %v", req.ToolChoice.Mode, req.Messages)
+	}
+	if strings.Contains(Snapshot(sess.State()), "Answer.") {
+		t.Fatal("the final prompt was recorded")
+	}
+}
+
+func TestToolTimeout(t *testing.T) {
+	waits := func(ctx context.Context, _ json.RawMessage) agent.Result {
+		<-ctx.Done()
+		return agent.ErrorResult(ctx.Err().Error())
+	}
+	late := func(context.Context, json.RawMessage) agent.Result {
+		time.Sleep(30 * time.Millisecond)
+		return agent.TextResult("late but done")
+	}
+	tests := []struct {
+		name      string
+		readOnly  bool
+		fn        func(context.Context, json.RawMessage) agent.Result
+		text      string
+		isError   bool
+		ambiguous bool
+	}{
+		{"read-only", true, waits, "slow timed out after 10ms", true, false},
+		{"may change something", false, waits, "slow timed out after 10ms; it may or may not have taken effect", true, true},
+		{"finished after the timeout", false, late, "late but done", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			slow := Tool{
+				ToolSpec: agent.ToolSpec{
+					Name: "slow", Schema: json.RawMessage(`{"type":"object"}`),
+					Annotations: agent.Annotations{ReadOnly: tt.readOnly},
+				},
+				Fn: tt.fn,
+			}
+			m := Script(Calls("", Call("c1", "slow", `{}`)), Reply("done"))
+			sess := open(t, []session.Extension{ext(func(b *session.Builder) error {
+				b.AddModel("m", m)
+				b.AddTool(slow)
+				return nil
+			}), limit.Limit{ToolTimeout: 10 * time.Millisecond}})
+			if _, err := turn(t, sess, "u"); err != nil {
+				t.Fatal(err)
+			}
+			r := sess.State().ToolResults("slow")[0].Result
+			if !strings.HasPrefix(r.Text(), tt.text) || r.IsError != tt.isError || agent.IsAmbiguous(r) != tt.ambiguous {
+				t.Fatalf("result = %q, error %v, ambiguous %v", r.Text(), r.IsError, agent.IsAmbiguous(r))
+			}
+		})
+	}
+}
+
+func TestNegativeLimit(t *testing.T) {
+	var runs atomic.Int32
+	_, err := session.Open(t.Context(), memstore.New(), "", exts(Script(), limit.Limit{MaxToolCalls: -1}, &runs)...)
+	if err == nil {
+		t.Fatal("Open accepted a negative limit")
+	}
+}
+
+func TestRecoveryEquivalence(t *testing.T) {
+	scenarios := map[string]struct {
+		l          limit.Limit
+		responses  []Response
+		sequential bool
+	}{
+		"model calls": {
+			l:         limit.Limit{MaxModelCalls: 3},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2")), Calls("", echo("c3"))},
+		},
+		"tool calls in parallel": {
+			l:         limit.Limit{MaxToolCalls: 2},
+			responses: []Response{Calls("", echo("c1"), echo("c2"), echo("c3")), Calls("", echo("c4"))},
+		},
+		"tool calls in sequence": {
+			l:          limit.Limit{MaxToolCalls: 3},
+			responses:  []Response{Calls("", echo("c1"), echo("c2")), Calls("", echo("c3"), echo("c4")), Reply("done")},
+			sequential: true,
+		},
+		"tokens": {
+			l:         limit.Limit{MaxTurnTokens: 150},
+			responses: []Response{Calls("", echo("c1")), Calls("", echo("c2")), Calls("", echo("c3"))},
+		},
+	}
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			CheckRecovery(t, Scenario{
+				Extensions: func() []session.Extension {
+					m := Script(sc.responses...)
+					m.Usage = ai.Usage{Input: 100}
+					var runs atomic.Int32
+					return []session.Extension{ext(func(b *session.Builder) error {
+						b.AddModel("m", m)
+						b.AddTool(counted("echo", &runs, sc.sequential))
+						return nil
+					}), sc.l}
+				},
+				Inputs: []session.Command{session.Send{ID: "u", Msg: ai.UserText("go")}},
+			})
+		})
+	}
+}

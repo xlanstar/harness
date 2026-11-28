@@ -1,0 +1,359 @@
+package analyzer_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"iter"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/extension/analyzer"
+	"github.com/futurenestit/harness/session"
+	"github.com/futurenestit/harness/session/memstore"
+	. "github.com/futurenestit/harness/session/sessiontest"
+)
+
+type ext func(b *session.Builder) error
+
+func (f ext) Install(b *session.Builder) error { return f(b) }
+
+func echo() agent.Tool {
+	return Tool{ToolSpec: agent.ToolSpec{Name: "echo", Description: "Echo the input."}, Fn: func(context.Context, json.RawMessage) agent.Result {
+		return agent.TextResult(strings.Repeat("result ", 50))
+	}}
+}
+
+func TestAnalyzerRecordsSessionCalls(t *testing.T) {
+	m := Script(Calls("", Call("c1", "echo", `{"x":1}`)), Reply("done"))
+	m.Usage = ai.Usage{Input: 10, CacheRead: 30, Output: 5, CostUSD: 0.002}
+	m.ModelInfo.ContextWindow = 1000
+	var log bytes.Buffer
+	rec := &analyzer.Recorder{Log: &log}
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("main", m)
+			b.AddSection("system", "You are a test.")
+			b.AddTool(echo())
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{"main": m.Info()}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Do(t.Context(), session.Send{ID: "u", Msg: ai.UserText("go")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Drain(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+
+	records := rec.Records()
+	if len(records) != 2 {
+		t.Fatalf("records = %d, want 2", len(records))
+	}
+	first, second := records[0], records[1]
+	if first.Label != analyzer.DefaultLabel || first.ModelRef != "main" || first.Model != "fake-1" ||
+		first.Provider != "fake" || first.ContextWindow != 1000 || first.Step == "" {
+		t.Fatalf("first = %+v", first)
+	}
+	if p := first.Analysis.Prefix; p.Status != analyzer.StatusFirst || p.Added != len(first.Messages) {
+		t.Fatalf("first prefix = %+v", p)
+	}
+	a := second.Analysis
+	if a.Prefix.Status != analyzer.StatusAppend || a.Prefix.Previous != first.Seq ||
+		a.Prefix.Kept != len(first.Messages) || a.Prefix.Added != 2 || a.Prefix.Dropped != 0 || a.Prefix.KeptTokens == 0 {
+		t.Fatalf("second prefix = %+v (first had %d messages)", a.Prefix, len(first.Messages))
+	}
+	for _, c := range []analyzer.Category{
+		analyzer.CategoryTools, analyzer.CategorySystem, analyzer.CategoryUser,
+		analyzer.CategoryToolCall, analyzer.CategoryToolResult,
+	} {
+		if a.Composition[c] == 0 {
+			t.Errorf("composition[%s] = 0: %v", c, a.Composition)
+		}
+	}
+	sum := 0
+	for _, n := range a.Composition {
+		sum += n
+	}
+	if sum != a.EstimatedTokens || a.EstimatedTokens != ai.EstimateTokens(m.Requests()[1]) {
+		t.Fatalf("composition sums to %d, estimated %d, want %d", sum, a.EstimatedTokens, ai.EstimateTokens(m.Requests()[1]))
+	}
+	if a.InputTokens != 40 || a.CacheHitRate != 0.75 || a.ContextTokens != 45 || a.WindowUsage != 0.045 {
+		t.Fatalf("usage analysis = %+v", a)
+	}
+	// The first response is what the second request carries.
+	if first.Response != second.Messages[len(first.Messages)] {
+		t.Fatal("the response is not the next request's assistant message")
+	}
+	msg, ok := rec.Message(second.Messages[len(second.Messages)-1])
+	if !ok || msg.Role != ai.RoleTool || msg.ToolName != "echo" || msg.Parts[0].Category != analyzer.CategoryToolResult {
+		t.Fatalf("tool result = %+v", msg)
+	}
+	if tool, ok := rec.Tool(second.Tools[0]); !ok || tool.Name != "echo" || tool.Tokens == 0 {
+		t.Fatalf("tool = %+v", tool)
+	}
+
+	// The log reloads to the same records, and the next call is compared
+	// with the last loaded one.
+	again := &analyzer.Recorder{}
+	if err := again.Load(bytes.NewReader(append(log.Bytes(), `{"record":{"seq":`...))); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(again.Records(), records, func(x, y analyzer.Record) bool {
+		bx, _ := json.Marshal(x)
+		by, _ := json.Marshal(y)
+		return bytes.Equal(bx, by)
+	}) {
+		t.Fatal("reloaded records differ")
+	}
+	d, ok := again.Detail(second.Seq)
+	if !ok || slices.Contains(d.Messages, nil) || slices.Contains(d.Tools, nil) || len(d.Sections) != 1 || d.Sections[0] == nil ||
+		d.Response == nil || d.Response.Parts[0].Text != "done" {
+		t.Fatalf("reloaded detail = %+v", d)
+	}
+	req := m.Requests()[1]
+	req.Messages = append(req.Messages, ai.AssistantText("done"), ai.UserText("more"))
+	drain(again.Wrap(analyzer.DefaultLabel, Script(Reply("ok"))).Stream(t.Context(), req))
+	last := again.Records()[2]
+	if last.Seq != 3 || last.Analysis.Prefix.Status != analyzer.StatusAppend || last.Analysis.Prefix.Previous != 2 {
+		t.Fatalf("after reload = %+v", last)
+	}
+}
+
+func TestSections(t *testing.T) {
+	m := &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true, ModelInfo: ai.ModelInfo{Provider: "fake", ID: "fake-1"}}
+	rec := &analyzer.Recorder{}
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("main", m)
+			b.AddSection("system", "You are a test.")
+			b.AddSection("notes", "Notes v1.")
+			b.AddSection("old", "Old rules.")
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(cmds ...session.Command) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if err := sess.Do(t.Context(), cmd); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Drain(t.Context(), sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn(session.Send{Msg: ai.UserText("go")})
+	turn(
+		session.SetSection{Name: "notes", Text: "Notes v2."},
+		session.SetSection{Name: "old"},
+		session.SetSection{Name: "new", Text: "New rules."},
+		session.Send{Msg: ai.UserText("again")},
+	)
+
+	records := rec.Records()
+	first, second := records[0].Analysis, records[1].Analysis
+	if len(first.Sections) != 3 || first.SectionsRemoved != nil {
+		t.Fatalf("first sections = %+v", first.Sections)
+	}
+	for _, s := range first.Sections {
+		if s.Location != analyzer.SectionInPrefix || s.Message != 0 || s.Change != "" || s.Tokens == 0 {
+			t.Fatalf("first section = %+v", s)
+		}
+	}
+	got := map[string]analyzer.SectionStat{}
+	for _, s := range second.Sections {
+		got[s.Name] = s
+	}
+	last := len(records[1].Messages) - 1 // the loadout difference, written just before the call
+	want := map[string]analyzer.SectionStat{
+		"system": {Name: "system", Location: analyzer.SectionInPrefix, Message: 0},
+		"notes":  {Name: "notes", Location: analyzer.SectionAppended, Message: last, Change: analyzer.SectionChanged},
+		"new":    {Name: "new", Location: analyzer.SectionAppended, Message: last, Change: analyzer.SectionAdded},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("second sections = %+v", second.Sections)
+	}
+	for name, w := range want {
+		g := got[name]
+		g.Tokens = 0
+		if g != w {
+			t.Errorf("section %s = %+v, want %+v", name, g, w)
+		}
+	}
+	if !slices.Equal(second.SectionsRemoved, []string{"old"}) {
+		t.Fatalf("removed = %v", second.SectionsRemoved)
+	}
+	sec, ok := rec.Section(records[1].Sections[1])
+	if !ok || sec.Name != "notes" || sec.Text != "Notes v2." || sec.Tokens == 0 {
+		t.Fatalf("section = %+v", sec)
+	}
+
+	// A middleware outside the analyzer rewrote the instructions.
+	rec = &analyzer.Recorder{}
+	sess, err = session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("main", Script(Reply("ok")))
+			b.AddSection("system", "You are a test.")
+			b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
+				return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+					return next(ctx, req.MapText(strings.ToUpper))
+				}
+			})
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn(session.Send{Msg: ai.UserText("go")})
+	if s := rec.Records()[0].Analysis.Sections[0]; s.Location != analyzer.SectionMissing || s.Message != -1 {
+		t.Fatalf("rewritten section = %+v", s)
+	}
+
+	// A wrapped model is not the session's: no sections.
+	drain(rec.Wrap("compact", Script(Reply("summary"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+	if r := rec.Records()[1]; r.Sections != nil || r.Analysis.Sections != nil {
+		t.Fatalf("wrapped call sections = %+v", r)
+	}
+}
+
+// drain reads a stream to the end, ignoring its errors: the Recorder
+// records failed calls too, and the tests check them there.
+func drain(seq iter.Seq2[ai.Chunk, error]) {
+	for _, err := range seq {
+		_ = err
+	}
+}
+
+func decl(name, desc string) ai.ToolDecl {
+	return ai.ToolDecl{Name: name, Description: desc, Schema: json.RawMessage(`{"type":"object"}`)}
+}
+
+func TestPrefixChanges(t *testing.T) {
+	rec := &analyzer.Recorder{}
+	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2"), Reply("3"), Reply("4")}, ByCall: true})
+	sys, u1, u2, u3 := ai.SystemText("s"), ai.UserText("a"), ai.UserText("b"), ai.UserText("c")
+	call := func(tools []ai.ToolDecl, msgs ...ai.Message) analyzer.Prefix {
+		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
+		r := rec.Records()
+		return r[len(r)-1].Analysis.Prefix
+	}
+	tools := []ai.ToolDecl{decl("a", "A"), decl("b", "B")}
+	call(tools, sys, u1)
+
+	p := call(tools, sys, u2, u3) // the second message changed
+	if p.Status != analyzer.StatusRewritten || p.Kept != 1 || p.Dropped != 1 || p.Added != 2 {
+		t.Fatalf("rewritten = %+v", p)
+	}
+	p = call([]ai.ToolDecl{decl("b", "B2"), decl("c", "C")}, sys, u2, u3, u1)
+	if p.Status != analyzer.StatusToolsChanged || p.Kept != 3 || p.KeptTokens != 0 ||
+		!slices.Equal(p.ToolsAdded, []string{"c"}) || !slices.Equal(p.ToolsRemoved, []string{"a"}) ||
+		!slices.Equal(p.ToolsModified, []string{"b"}) || p.ToolsMoved {
+		t.Fatalf("tools changed = %+v", p)
+	}
+	p = call([]ai.ToolDecl{decl("c", "C"), decl("b", "B2")}, sys, u2, u3, u1)
+	if p.Status != analyzer.StatusToolsChanged || !p.ToolsMoved || len(p.ToolsAdded)+len(p.ToolsRemoved)+len(p.ToolsModified) != 0 {
+		t.Fatalf("tools moved = %+v", p)
+	}
+}
+
+func TestErrorsAndAborts(t *testing.T) {
+	rec := &analyzer.Recorder{}
+	boom := errors.New("boom")
+	drain(rec.Wrap("x", Script(Fail(boom))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
+	for _, err := range rec.Wrap("x", Script(Reply("a long answer"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		break // stop reading early
+	}
+	r := rec.Records()
+	if len(r) != 2 || r[0].Error != "boom" || r[0].Aborted || r[0].Response != "" {
+		t.Fatalf("failed call = %+v", r[0])
+	}
+	if !r[1].Aborted || r[1].Error != "" {
+		t.Fatalf("stopped call = %+v", r[1])
+	}
+}
+
+func TestEviction(t *testing.T) {
+	rec := &analyzer.Recorder{Max: 2}
+	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2"), Reply("3")}, ByCall: true})
+	shared := ai.UserText("shared")
+	var onlyFirst string
+	for i, text := range []string{"a", "b", "c"} {
+		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{shared, ai.UserText(text)}}))
+		if i == 0 {
+			onlyFirst = rec.Records()[0].Messages[1]
+		}
+	}
+	r := rec.Records()
+	if len(r) != 2 || r[0].Seq != 2 {
+		t.Fatalf("kept = %+v", r)
+	}
+	if _, ok := rec.Record(1); ok {
+		t.Fatal("record 1 still kept")
+	}
+	if _, ok := rec.Message(onlyFirst); ok {
+		t.Fatal("message of the evicted record still kept")
+	}
+	for _, h := range r[0].Messages {
+		if _, ok := rec.Message(h); !ok {
+			t.Fatalf("message %s of a kept record evicted", h)
+		}
+	}
+	if d, _ := rec.Detail(2); d.Messages[1].Parts[0].Text != "b" {
+		t.Fatalf("detail = %+v", d)
+	}
+}
+
+// TestLoadAfterTornLine checks the log stays loadable when a run appends
+// to a log whose last line a crash cut off.
+func TestLoadAfterTornLine(t *testing.T) {
+	call := func(rec *analyzer.Recorder, text string) {
+		req := ai.ChatRequest{Messages: []ai.Message{ai.UserText(text)}}
+		drain(rec.Wrap(analyzer.DefaultLabel, Script(Reply("ok"))).Stream(t.Context(), req))
+	}
+	var log bytes.Buffer
+	call(&analyzer.Recorder{Log: &log}, "one")
+	log.WriteString(`{"record":{"seq":`) // cut off by a crash
+
+	rec := &analyzer.Recorder{}
+	if err := rec.Load(bytes.NewReader(log.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	rec.Log = &log
+	call(rec, "two")
+
+	again := &analyzer.Recorder{}
+	if err := again.Load(bytes.NewReader(log.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	records := again.Records()
+	if len(records) != 2 {
+		t.Fatalf("records = %d, want 2", len(records))
+	}
+	// The values written with the second record are not lost to the cut line.
+	if d, ok := again.Detail(records[1].Seq); !ok || slices.Contains(d.Messages, nil) || d.Response == nil {
+		t.Fatalf("second detail = %+v", d)
+	}
+	// A malformed line, not a cut one, is still an error.
+	bad := append(bytes.Clone(log.Bytes()), "{\"rec{\"a\":1}\n{}\n"...)
+	if err := (&analyzer.Recorder{}).Load(bytes.NewReader(bad)); err == nil {
+		t.Fatal("malformed line loaded")
+	}
+}

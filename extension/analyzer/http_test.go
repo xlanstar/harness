@@ -1,0 +1,123 @@
+package analyzer_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/extension/analyzer"
+)
+
+func TestHandler(t *testing.T) {
+	rec := &analyzer.Recorder{}
+	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+	for range 2 {
+		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}, Tools: []ai.ToolDecl{decl("a", "A")}}))
+	}
+	srv := httptest.NewServer(http.StripPrefix("/analyzer", rec.Handler()))
+	defer srv.Close()
+	fetch := func(path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	get := func(path string, v any) string {
+		t.Helper()
+		res := fetch(path)
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %s", path, res.Status)
+		}
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(res.Body)
+		if v != nil {
+			if err := json.Unmarshal(buf.Bytes(), v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return buf.String()
+	}
+	if page := get("/analyzer/", nil); !strings.Contains(page, "<title>LLM call analyzer</title>") {
+		t.Fatal("no page")
+	}
+	var list []analyzer.Record
+	get("/analyzer/api/records?after=1", &list)
+	if len(list) != 1 || list[0].Seq != 2 || list[0].Messages != nil || list[0].Analysis.MessageCount != 1 {
+		t.Fatalf("list = %+v", list)
+	}
+	var d analyzer.Detail
+	get("/analyzer/api/records/2", &d)
+	if len(d.Messages) != 1 || d.Messages[0].Parts[0].Text != "hello" || d.Tools[0].Name != "a" || d.Response.Parts[0].Text != "2" {
+		t.Fatalf("detail = %+v", d)
+	}
+	res := fetch("/analyzer/api/records/9")
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing record: %s", res.Status)
+	}
+}
+
+func TestHandler_RecordsAfter(t *testing.T) {
+	rec := &analyzer.Recorder{}
+	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+	for range 2 {
+		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}}))
+	}
+	handler := rec.Handler()
+
+	tests := []struct {
+		name         string
+		after        string
+		expectedCode int
+		expectedSeqs []int64
+	}{
+		{name: "no after lists all", after: "", expectedCode: http.StatusOK, expectedSeqs: []int64{1, 2}},
+		{name: "negative lists all", after: "-5", expectedCode: http.StatusOK, expectedSeqs: []int64{1, 2}},
+		{name: "after the first", after: "1", expectedCode: http.StatusOK, expectedSeqs: []int64{2}},
+		{name: "after the last", after: "2", expectedCode: http.StatusOK, expectedSeqs: []int64{}},
+		{name: "after max int64", after: strconv.FormatInt(math.MaxInt64, 10), expectedCode: http.StatusOK, expectedSeqs: []int64{}},
+		{name: "not a number", after: "x", expectedCode: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/records?after="+tt.after, nil)
+			res := httptest.NewRecorder()
+
+			handler.ServeHTTP(res, req)
+
+			if res.Code != tt.expectedCode {
+				t.Fatalf("status %d, want %d: %s", res.Code, tt.expectedCode, res.Body)
+			}
+			if tt.expectedCode != http.StatusOK {
+				return
+			}
+			var list []analyzer.Record
+			if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil {
+				t.Fatal(err)
+			}
+			seqs := []int64{}
+			for _, r := range list {
+				seqs = append(seqs, r.Seq)
+			}
+			if !slices.Equal(seqs, tt.expectedSeqs) {
+				t.Errorf("seqs %v, want %v", seqs, tt.expectedSeqs)
+			}
+		})
+	}
+}

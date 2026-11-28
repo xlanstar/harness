@@ -1,0 +1,147 @@
+package session
+
+import (
+	"encoding/json"
+
+	"github.com/futurenestit/harness/ai"
+)
+
+// Command is one operation on a Session. The set is closed: commands outside
+// this package cannot be defined. Use AppendCustom to extend.
+//
+//sumtype:decl
+type Command interface{ command() }
+
+// Mode tells when a Send issued during a Run is written.
+type Mode int
+
+// Send modes.
+const (
+	Prompt   Mode = iota // idle: start a turn; during a Run: like FollowUp
+	Steer                // during a Run: at safe point ② (after a batch of tools)
+	FollowUp             // during a Run: at safe point ③ (before settling)
+)
+
+type (
+	// Send writes a user message. It is idempotent by ID.
+	Send struct {
+		ID   string
+		Msg  ai.Message
+		Mode Mode
+	}
+	// Abort cancels the current Run immediately. It does nothing when idle.
+	Abort struct{ Reason string }
+	// Resume answers a suspended call; the next Run re-enters the layer that
+	// suspended with Payload.
+	Resume struct {
+		CallID  string
+		Payload json.RawMessage
+	}
+	// SetModel changes the model ref and/or thinking (empty = unchanged).
+	SetModel struct {
+		Ref      string
+		Thinking ai.Thinking
+	}
+	// SetSection sets an instruction section; empty Text removes it.
+	SetSection struct{ Name, Text string }
+	// SetTools enables or disables tools.
+	SetTools struct{ Enable, Disable []string }
+	// Compact replaces the conversation before FirstKeptID with Summary.
+	// Extensions decide when to compact, where to cut and how to summarize
+	// (see extension/compact); the kernel checks the result and records it
+	// as a Compaction step.
+	Compact struct {
+		// Base is the compaction the summary builds on (State.CompactionID,
+		// empty before the first one). A newer compaction makes it stale.
+		Base string
+		// FirstKeptID is the first entry of State.Conversation kept verbatim;
+		// it must not be a tool result. Empty summarizes everything.
+		FirstKeptID string
+		Summary     string // must not be empty
+		Usage       ai.Usage
+		Detail      json.RawMessage
+	}
+	// EditContext omits or replaces a step's content in later projections.
+	// The original stays in the Store.
+	EditContext struct {
+		Target  string
+		Omit    bool
+		Replace []ai.Part
+	}
+	// AppendCustom records extension data. Non-empty Content enters the
+	// context as a user message.
+	AppendCustom struct {
+		Type    string
+		Data    json.RawMessage
+		Content []ai.Part
+	}
+	// Continue calls the model again (AfterIteration / BeforeSettle only).
+	Continue struct{}
+	// End ends the turn (AfterIteration / BeforeSettle only).
+	End struct{ Reason string }
+)
+
+func (Send) command()         {}
+func (Abort) command()        {}
+func (Resume) command()       {}
+func (SetModel) command()     {}
+func (SetSection) command()   {}
+func (SetTools) command()     {}
+func (Compact) command()      {}
+func (EditContext) command()  {}
+func (AppendCustom) command() {}
+func (Continue) command()     {}
+func (End) command()          {}
+
+// origin is who issued a command.
+type origin int
+
+const (
+	fromApp  origin = iota // Do
+	fromHook               // returned by a hook, OnInput included
+)
+
+// point is a set of places where a command can be applied.
+type point uint8
+
+const (
+	atIdle      point = 1 << iota
+	atBeforeRun       // BeforeRun hooks
+	atInput           // OnInput hooks
+	atModel           // safe point ①
+	atIteration       // AfterIteration hooks and safe point ②
+	atSettle          // safe point ③ and BeforeSettle hooks
+
+	anywhere = atIdle | atBeforeRun | atInput | atModel | atIteration | atSettle
+)
+
+// rule is a command's row of the table in docs/design.md §4.6: where it is
+// applied when it comes from Do (idle, or the safe points a queued command
+// waits for) and where hooks may return it. Zero means never.
+type rule struct{ appPoints, hookPoints point }
+
+func (r rule) allows(from origin, at point) bool {
+	if from == fromHook {
+		return r.hookPoints&at != 0
+	}
+	return r.appPoints&at != 0
+}
+
+func ruleOf(cmd Command) rule {
+	switch c := cmd.(type) {
+	case Send:
+		if c.Mode == Steer {
+			return rule{appPoints: atIdle | atIteration | atSettle, hookPoints: anywhere}
+		}
+		return rule{appPoints: atIdle | atSettle, hookPoints: anywhere}
+	case Compact:
+		return rule{appPoints: atIdle | atModel, hookPoints: anywhere}
+	case Resume:
+		return rule{appPoints: anywhere}
+	case Continue, End:
+		return rule{hookPoints: atIteration | atSettle}
+	case Abort, SetModel, SetSection, SetTools, EditContext, AppendCustom:
+		return rule{appPoints: anywhere, hookPoints: anywhere}
+	}
+	return rule{}
+}

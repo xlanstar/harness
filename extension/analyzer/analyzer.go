@@ -1,0 +1,163 @@
+// Package analyzer records every model call and shows what was in its
+// context: what the request is made of, how it differs from the previous
+// one (which tells whether the prompt cache could be used), the reported
+// usage, cost and latency.
+//
+// A Recorder keeps the calls; Analyzer is the extension that feeds it, and
+// Recorder.Wrap feeds it from models that do not go through the session,
+// such as the compactor's. Recorder.Handler serves a web page with the
+// analysis. The recorded requests hold the whole conversation: serve the
+// page on a trusted address only.
+//
+//	rec := &analyzer.Recorder{}
+//	sess, err := session.Open(ctx, store, "",
+//		assistant,
+//		compact.Compactor{Compact: compact.Model(rec.Wrap("compact", m))},
+//		analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{"main": m.Info()}}, // last
+//	)
+//	go http.ListenAndServe("localhost:9000", rec.Handler())
+package analyzer
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"time"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	"github.com/futurenestit/harness/session"
+)
+
+// DefaultLabel labels the calls recorded by an Analyzer without a Label.
+const DefaultLabel = "agent"
+
+// Analyzer is a WrapModel extension that records every model call of the
+// session in Recorder. Install it last: middleware registered first is
+// outermost, so only the last one sees the request as it is sent, after the
+// transient changes of other middleware.
+type Analyzer struct {
+	Recorder *Recorder
+	// Label groups calls: a call is compared with the previous call of its
+	// label. Empty means DefaultLabel.
+	Label string
+	// Models describes the session's models by ref, for the context window;
+	// a model missing from it has an unknown window.
+	Models map[string]ai.ModelInfo
+}
+
+// Name implements the optional extension name.
+func (Analyzer) Name() string { return "analyzer" }
+
+// Install implements session.Extension.
+func (a Analyzer) Install(b *session.Builder) error {
+	if a.Recorder == nil {
+		return errors.New("analyzer: no recorder")
+	}
+	b.WrapModel(a.Middleware())
+	return nil
+}
+
+// Middleware returns the recording middleware that Install registers.
+func (a Analyzer) Middleware() agent.ModelMiddleware {
+	label := a.Label
+	if label == "" {
+		label = DefaultLabel
+	}
+	return func(next agent.ModelFunc) agent.ModelFunc {
+		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+			st := session.StateFrom(ctx)
+			src := callSource{
+				label:    label,
+				modelRef: st.Model,
+				info:     a.Models[st.Model],
+				sections: st.Loadout().Sections,
+			}
+			return a.Recorder.observe(ctx, src, req, next)
+		}
+	}
+}
+
+// Wrap returns m recording its calls under label, for models called outside
+// the session's model middleware, such as the compactor's. Do not also
+// record the same model with an Analyzer, or its calls are recorded twice.
+func (r *Recorder) Wrap(label string, m ai.ChatModel) ai.ChatModel {
+	return wrapped{r: r, label: label, m: m}
+}
+
+type wrapped struct {
+	r     *Recorder
+	label string
+	m     ai.ChatModel
+}
+
+func (w wrapped) Info() ai.ModelInfo { return w.m.Info() }
+
+func (w wrapped) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	// No sections: the session's sections are not this model's instructions.
+	src := callSource{label: w.label, modelRef: session.StateFrom(ctx).Model, info: w.m.Info()}
+	return w.r.observe(ctx, src, req, w.m.Stream)
+}
+
+// callSource describes where a recorded call comes from.
+type callSource struct {
+	label    string
+	modelRef string
+	info     ai.ModelInfo
+	// sections are the session's instructions the request carries; nil for
+	// calls outside the session.
+	sections []session.Section
+}
+
+// observe records the call when the stream ends, is stopped by the caller,
+// or fails.
+func (r *Recorder) observe(
+	ctx context.Context,
+	src callSource,
+	req ai.ChatRequest,
+	next func(context.Context, ai.ChatRequest) iter.Seq2[ai.Chunk, error],
+) iter.Seq2[ai.Chunk, error] {
+	return func(yield func(ai.Chunk, error) bool) {
+		rec := Record{
+			Label:         src.label,
+			Step:          agent.StepFrom(ctx).StepID,
+			ModelRef:      src.modelRef,
+			Model:         req.Model,
+			ContextWindow: src.info.ContextWindow,
+			Thinking:      req.Thinking,
+			MaxTokens:     req.MaxTokens,
+			ToolChoice:    req.ToolChoice,
+			Start:         time.Now(),
+		}
+		var acc ai.Accumulator
+		gotChunk := false
+		defer func() {
+			rec.DurationMS = time.Since(rec.Start).Milliseconds()
+			resp := acc.Message()
+			rec.Provider, rec.AnsweredBy, rec.StopReason, rec.Usage = resp.Provider, resp.Model, resp.StopReason, resp.Usage
+			if !acc.IsComplete() && rec.Error == "" {
+				rec.Aborted = true
+			}
+			var response *ai.Message
+			if len(resp.Content) > 0 {
+				response = &resp
+			}
+			r.add(rec, req.Messages, req.Tools, src.sections, response)
+		}()
+		for c, err := range next(ctx, req) {
+			switch {
+			case err != nil && rec.Error == "":
+				rec.Error = err.Error()
+			case err == nil:
+				if !gotChunk {
+					gotChunk = true
+					rec.FirstChunkMS = time.Since(rec.Start).Milliseconds()
+				}
+				acc.Add(c)
+			}
+			if !yield(c, err) {
+				return
+			}
+		}
+	}
+}

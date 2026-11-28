@@ -1,0 +1,182 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+	"sync"
+
+	"github.com/futurenestit/harness/ai"
+)
+
+// StepInfo identifies the current step and call. Both are stable across
+// recovery and serve as idempotency keys.
+type StepInfo struct {
+	StepID string // model call: the step it follows; tool call: its ToolStarted step
+	CallID string // tool call ID (empty during model calls)
+}
+
+type (
+	stepKey   struct{}
+	resumeKey struct{}
+	emitKey   struct{}
+	scopeKey  struct{}
+)
+
+// WithStep returns ctx carrying info for StepFrom.
+func WithStep(ctx context.Context, info StepInfo) context.Context {
+	return context.WithValue(ctx, stepKey{}, info)
+}
+
+// StepFrom returns the step info of ctx; zero outside a model or tool call.
+func StepFrom(ctx context.Context) StepInfo {
+	info, _ := ctx.Value(stepKey{}).(StepInfo)
+	return info
+}
+
+type resumePayload struct{ payload json.RawMessage }
+
+// withResume sets the Resume payload the layer sees; nil hides an outer one.
+func withResume(ctx context.Context, resume *resumePayload) context.Context {
+	if resume == nil && ctx.Value(resumeKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, resumeKey{}, resume)
+}
+
+// ResumeFrom returns the payload of the Resume that re-entered the layer
+// that suspended. Only that layer sees it.
+func ResumeFrom(ctx context.Context) (json.RawMessage, bool) {
+	resume, _ := ctx.Value(resumeKey{}).(*resumePayload)
+	if resume == nil {
+		return nil, false
+	}
+	return resume.payload, true
+}
+
+// WithEmitter returns ctx whose Progress and nested calls emit to fn.
+func WithEmitter(ctx context.Context, fn func(Event)) context.Context {
+	return context.WithValue(ctx, emitKey{}, fn)
+}
+
+func emitterFrom(ctx context.Context) func(Event) {
+	fn, _ := ctx.Value(emitKey{}).(func(Event))
+	if fn == nil {
+		return func(Event) {}
+	}
+	return fn
+}
+
+// Progress reports partial output of a running tool (a ToolUpdate event).
+// partial is a snapshot of the output so far that replaces the previous
+// one, not a delta: events may be lost, and a live view only needs to show
+// the latest. Tools with long output send a window of the tail.
+func Progress(ctx context.Context, partial Result) {
+	scope := scopeFrom(ctx)
+	if scope == nil {
+		return
+	}
+	emitterFrom(ctx)(Event{
+		Kind:         ToolUpdate,
+		Tool:         scope.name,
+		CallID:       scope.callID,
+		ParentCallID: scope.parentCallID,
+		Result:       &partial,
+	})
+}
+
+// callScope is the state a running tool call shares with its nested calls.
+type callScope struct {
+	exec         *Executor
+	name         string
+	callID       string
+	parentCallID string
+	mu           sync.Mutex
+	usage        ai.Usage // of finished nested calls
+	seq          int
+	// children is held by the nested calls that run: shared by those that
+	// may run in parallel, alone by others, as in a batch (design doc
+	// chapter 8). limit bounds the shared ones; it belongs to this call, so
+	// the slot the call itself holds never blocks its children.
+	children    sync.RWMutex
+	maxParallel int
+	limit       limiter
+}
+
+func newCallScope(e *Executor, name, callID, parentCallID string, maxParallel int) *callScope {
+	return &callScope{
+		exec: e, name: name, callID: callID, parentCallID: parentCallID,
+		maxParallel: maxParallel, limit: newLimiter(maxParallel),
+	}
+}
+
+func (s *callScope) addUsage(u ai.Usage) {
+	s.mu.Lock()
+	s.usage = s.usage.Add(u)
+	s.mu.Unlock()
+}
+
+// admit waits until a nested call may run under the rules of children and
+// returns what ends its turn; false means ctx was cancelled.
+func (s *callScope) admit(ctx context.Context, canRunInParallel bool) (release func(), ok bool) {
+	if !canRunInParallel {
+		s.children.Lock()
+		return s.children.Unlock, true
+	}
+	s.children.RLock()
+	if !s.limit.acquire(ctx) {
+		s.children.RUnlock()
+		return nil, false
+	}
+	return func() {
+		s.limit.release()
+		s.children.RUnlock()
+	}, true
+}
+
+func (s *callScope) nextID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	return s.callID + "/" + strconv.Itoa(s.seq)
+}
+
+func scopeFrom(ctx context.Context) *callScope {
+	scope, _ := ctx.Value(scopeKey{}).(*callScope)
+	return scope
+}
+
+// CallableTools returns the specs of the tools ExecuteTool can call from
+// inside the current tool call: every registered tool that is not Hidden,
+// in registration order. It returns nil outside a tool call.
+func CallableTools(ctx context.Context) []ToolSpec {
+	scope := scopeFrom(ctx)
+	if scope == nil {
+		return nil
+	}
+	var out []ToolSpec
+	for _, spec := range scope.exec.Specs() {
+		if spec.Exposure != Hidden {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+// ExecuteTool calls another tool from inside a tool. It goes through the
+// same validation, gates and WrapTool, is not recorded in the transcript,
+// and its usage is added to the calling tool's Result.Usage. Nested calls
+// cannot suspend: a Suspend becomes an error result.
+//
+// ExecuteTool may be called concurrently, with the rules of a batch: the
+// gates of nested calls run one at a time; among the nested calls of the
+// same tool, those that may run in parallel (ReadOnly or ToolSpec.Parallel)
+// share up to the session's limit of parallel tools, and the others run
+// alone. Gates must not call ExecuteTool: nested gates run under a lock.
+func ExecuteTool(ctx context.Context, name string, args json.RawMessage) Result {
+	scope := scopeFrom(ctx)
+	if scope == nil {
+		return ErrorResult("ExecuteTool called outside a tool call")
+	}
+	return scope.exec.runNested(ctx, scope, name, args)
+}

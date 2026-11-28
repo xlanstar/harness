@@ -1,0 +1,274 @@
+package steer_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/extension/steer"
+	"github.com/futurenestit/harness/session"
+	"github.com/futurenestit/harness/session/memstore"
+	. "github.com/futurenestit/harness/session/sessiontest"
+)
+
+type ext func(b *session.Builder) error
+
+func (f ext) Install(b *session.Builder) error { return f(b) }
+
+func agentExt(m ai.ChatModel, tools ...agent.Tool) session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.AddModel("m", m)
+		for _, tool := range tools {
+			b.AddTool(tool)
+		}
+		return nil
+	})
+}
+
+// work is a replay-safe tool that runs fn.
+func work(fn func()) Tool {
+	return Tool{
+		ToolSpec: agent.ToolSpec{Name: "work", Annotations: agent.Annotations{ReadOnly: true}, Replay: agent.ReplaySafe},
+		Fn: func(context.Context, json.RawMessage) agent.Result {
+			fn()
+			return agent.TextResult("worked")
+		},
+	}
+}
+
+func msg(id, text string, mode session.Mode) steer.Message {
+	return steer.Message{ID: id, Msg: ai.UserText(text), Mode: mode}
+}
+
+func push(t *testing.T, q *steer.Queue, msgs ...steer.Message) {
+	t.Helper()
+	for _, m := range msgs {
+		if err := q.Push(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func open(t *testing.T, st session.Store, exts ...session.Extension) *session.Session {
+	t.Helper()
+	sess, err := session.Open(t.Context(), st, "", exts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+func run(t *testing.T, sess *session.Session) agent.Event {
+	t.Helper()
+	evs, err := Drain(t.Context(), sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs[len(evs)-1]
+}
+
+func flush(t *testing.T, q *steer.Queue, sess *session.Session) []string {
+	t.Helper()
+	delivered, err := q.Flush(t.Context(), sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids(delivered)
+}
+
+func ids(msgs []steer.Message) []string {
+	var out []string
+	for _, m := range msgs {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+// transcript is the conversation as "role:text" lines, system message left
+// out.
+func transcript(st session.State) string {
+	var lines []string
+	for _, m := range st.Messages {
+		if m.Role != ai.RoleSystem {
+			lines = append(lines, string(m.Role)+":"+m.Text())
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestSteerAndFollowUp(t *testing.T) {
+	q := &steer.Queue{}
+	tool := work(func() {
+		push(t, q, msg("f", "then summarize", session.FollowUp), msg("s", "also check X", session.Steer))
+	})
+	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("checked X"), Reply("summary"))
+	sess := open(t, memstore.New(), agentExt(m, tool), q)
+	push(t, q, msg("u", "start", session.Prompt))
+	if got := flush(t, q, sess); strings.Join(got, ",") != "u" {
+		t.Fatalf("flush = %v", got)
+	}
+	if ev := run(t, sess); ev.Text != "summary" {
+		t.Fatalf("last = %+v", ev)
+	}
+	want := "user:start\nassistant:\ntool:worked\nuser:also check X\nassistant:checked X\nuser:then summarize\nassistant:summary"
+	if got := transcript(sess.State()); got != want {
+		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+	}
+	if got := ids(q.Delivered(sess.State())); strings.Join(got, ",") != "s,f" {
+		t.Fatalf("delivered = %v", got)
+	}
+	if len(q.Pending()) != 0 || len(q.Delivered(sess.State())) != 0 {
+		t.Fatal("messages left in the queue")
+	}
+}
+
+func TestEditAndWithdraw(t *testing.T) {
+	q := &steer.Queue{}
+	tool := work(func() {
+		push(t, q, msg("a", "a", session.FollowUp), msg("b", "b", session.FollowUp), msg("c", "c", session.FollowUp))
+		if !q.Withdraw("b") || q.Withdraw("b") {
+			t.Error("Withdraw")
+		}
+		if err := q.Edit(msg("c", "c2", session.Steer)); err != nil {
+			t.Error(err)
+		}
+		if err := q.Edit(msg("b", "b2", session.Steer)); !errors.Is(err, steer.ErrNotPending) {
+			t.Errorf("Edit withdrawn: %v", err)
+		}
+		if got := ids(q.Pending()); strings.Join(got, ",") != "a,c" {
+			t.Errorf("pending = %v", got)
+		}
+	})
+	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("r1"), Reply("r2"))
+	sess := open(t, memstore.New(), agentExt(m, tool), q)
+	push(t, q, msg("u", "go", session.Prompt))
+	flush(t, q, sess)
+	run(t, sess)
+	// c became a Steer message: it passes a.
+	want := "user:go\nassistant:\ntool:worked\nuser:c2\nassistant:r1\nuser:a\nassistant:r2"
+	if got := transcript(sess.State()); got != want {
+		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+	}
+	if q.Withdraw("a") {
+		t.Fatal("withdrew a delivered message")
+	}
+}
+
+func TestHeldWhileSuspended(t *testing.T) {
+	q := &steer.Queue{}
+	gate := ext(func(b *session.Builder) error {
+		b.ToolGate(func(ctx context.Context, _ agent.Call) agent.Verdict {
+			if _, ok := agent.ResumeFrom(ctx); ok {
+				return agent.Allow()
+			}
+			return agent.Verdict{Suspend: &agent.Suspend{Reason: "approval"}}
+		})
+		return nil
+	})
+	tool := work(func() {})
+	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
+	sess := open(t, memstore.New(), agentExt(m, tool), gate, q)
+	push(t, q, msg("u", "go", session.Prompt))
+	flush(t, q, sess)
+	push(t, q, msg("s", "steer", session.Steer))
+	if ev := run(t, sess); ev.Kind != agent.Suspended {
+		t.Fatalf("last = %+v", ev)
+	}
+	if got := flush(t, q, sess); len(got) != 0 {
+		t.Fatalf("flushed while suspended: %v", got)
+	}
+	if got := ids(q.Pending()); strings.Join(got, ",") != "s" {
+		t.Fatalf("pending = %v", got)
+	}
+	if err := sess.Do(t.Context(), session.Resume{CallID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	run(t, sess)
+	want := "user:go\nassistant:\ntool:worked\nuser:steer\nassistant:done"
+	if got := transcript(sess.State()); got != want {
+		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestFlushRedeliversAfterFailedWrite(t *testing.T) {
+	q := &steer.Queue{}
+	tool := work(func() { push(t, q, msg("s", "steer", session.Steer)) })
+	newExts := func() []session.Extension {
+		m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
+		return []session.Extension{agentExt(m, tool), q}
+	}
+	store := memstore.New()
+	// u, loadout, assistant, tool started, tool result: the steer write fails.
+	sess := open(t, &CrashStore{Store: store, Limit: 5}, newExts()...)
+	push(t, q, msg("u", "go", session.Prompt))
+	flush(t, q, sess)
+	if _, err := Drain(t.Context(), sess); !errors.Is(err, ErrCrash) {
+		t.Fatalf("run err = %v", err)
+	}
+	if len(q.Pending()) != 0 {
+		t.Fatal("the steer message should be in flight")
+	}
+
+	sess = open(t, store, newExts()...)
+	if got := flush(t, q, sess); strings.Join(got, ",") != "s" {
+		t.Fatalf("flush = %v", got)
+	}
+	run(t, sess)
+	want := "user:go\nassistant:\ntool:worked\nuser:steer\nassistant:done"
+	if got := transcript(sess.State()); got != want {
+		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestPush(t *testing.T) {
+	q := &steer.Queue{}
+	for _, bad := range []steer.Message{
+		{Msg: ai.UserText("no id")},
+		{ID: "a", Msg: ai.AssistantText("not user")},
+		{ID: "a"},
+		{ID: "a", Msg: ai.UserText("x"), Mode: session.Mode(9)},
+	} {
+		if err := q.Push(bad); err == nil {
+			t.Errorf("Push(%+v) accepted", bad)
+		}
+	}
+	select {
+	case <-q.Ready():
+		t.Fatal("ready without a message")
+	default:
+	}
+	push(t, q, msg("a", "x", session.Prompt), msg("a", "dup", session.Steer), msg("b", "y", session.Steer))
+	got := q.Pending()
+	if len(got) != 2 || got[0].Msg.Text() != "x" || got[0].Mode != session.FollowUp {
+		t.Fatalf("pending = %+v", got)
+	}
+	select {
+	case <-q.Ready():
+	default:
+		t.Fatal("no ready signal")
+	}
+}
+
+// A conversation already holding a message is not written twice when the
+// application pushes it again after a restart.
+func TestRecoveryEquivalence(t *testing.T) {
+	CheckRecovery(t, Scenario{
+		Extensions: func() []session.Extension {
+			q := &steer.Queue{}
+			// The application pushes every message not marked done.
+			for _, m := range []steer.Message{msg("s", "steer", session.Steer), msg("f", "follow", session.FollowUp)} {
+				if err := q.Push(m); err != nil {
+					panic(err)
+				}
+			}
+			m := Script(Calls("", Call("c1", "work", `{}`)), Reply("r1"), Reply("r2"))
+			return []session.Extension{agentExt(m, work(func() {})), q}
+		},
+		Inputs: []session.Command{session.Send{ID: "u", Msg: ai.UserText("go")}},
+	})
+}

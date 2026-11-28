@@ -1,0 +1,149 @@
+package toolresult_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/extension/toolresult"
+	"github.com/futurenestit/harness/session"
+	"github.com/futurenestit/harness/session/filestore"
+	. "github.com/futurenestit/harness/session/sessiontest"
+)
+
+type ext func(b *session.Builder) error
+
+func (f ext) Install(b *session.Builder) error { return f(b) }
+
+func TestTruncator(t *testing.T) {
+	big := Tool{ToolSpec: agent.ToolSpec{Name: "big"}, Fn: func(context.Context, json.RawMessage) agent.Result {
+		return agent.TextResult(strings.Repeat("line\n", 100))
+	}}
+	var saved string
+	tr := toolresult.Truncator{MaxLines: 10, Save: func(_ context.Context, call agent.Call, full string) (string, error) {
+		saved = full
+		return "/tmp/" + call.ID, nil
+	}}
+	m := Script(Calls("", Call("c1", "big", `{}`)), Reply("ok"))
+	st, err := filestore.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	exts := []session.Extension{
+		ext(func(b *session.Builder) error { b.AddModel("m", m); b.AddTool(big); return nil }),
+		tr,
+	}
+	sess, err := session.Open(context.Background(), st, "", exts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sess.Do(context.Background(), session.Send{ID: "u", Msg: ai.UserText("go")})
+	if _, err := Drain(context.Background(), sess); err != nil {
+		t.Fatal(err)
+	}
+	out := sess.State().Messages[2].Text()
+	keptTen := strings.Count(out, "line\n") == 10 && strings.Contains(out, "10 of 100 lines")
+	if !keptTen || !strings.Contains(out, "full output: /tmp/c1") || len(saved) != 500 {
+		t.Fatalf("truncated = %q", out)
+	}
+
+	// The file store persists across opens.
+	again, err := filestore.Open(st.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = again.Close() }()
+	reopened, err := session.Open(context.Background(), again, "", exts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Snapshot(reopened.State()) != Snapshot(sess.State()) {
+		t.Fatal("reloaded state differs")
+	}
+}
+
+func TestTruncatorMiddleware_CutInsideALine(t *testing.T) {
+	tests := []struct {
+		name     string
+		output   string
+		keepTail bool
+		expected string
+	}{
+		{
+			name:     "rune split at the cut is dropped",
+			output:   strings.Repeat("a", 9) + "é" + strings.Repeat("a", 20),
+			expected: strings.Repeat("a", 9),
+		},
+		{
+			name:     "invalid byte before the cut is kept",
+			output:   "\xff" + strings.Repeat("a", 20),
+			expected: "\xff" + strings.Repeat("a", 9),
+		},
+		{
+			name:     "keep tail: rune split at the cut is dropped",
+			output:   strings.Repeat("a", 20) + "é" + strings.Repeat("a", 9),
+			keepTail: true,
+			expected: strings.Repeat("a", 9),
+		},
+		{
+			name:     "keep tail: stray continuation bytes are kept",
+			output:   strings.Repeat("\x80", 20),
+			keepTail: true,
+			expected: strings.Repeat("\x80", 10),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			next := func(context.Context, agent.Call) agent.Result { return agent.TextResult(tt.output) }
+			tr := toolresult.Truncator{MaxBytes: 10, KeepTail: tt.keepTail}
+
+			got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Text()
+
+			kept, _, _ := strings.Cut(got, "\n[output truncated")
+			if tt.keepTail {
+				_, kept, _ = strings.Cut(got, "]\n")
+			}
+			if kept != tt.expected {
+				t.Errorf("kept %q, want %q (result %q)", kept, tt.expected, got)
+			}
+		})
+	}
+}
+
+func FuzzTruncatorMiddleware(f *testing.F) {
+	f.Add("aaaaaaaaaé", false)
+	f.Add("éaaaaaaaaaaa", true)
+	f.Add("\xff\x80\x80aaaaaaaaaa", false)
+	f.Add("line\nline\n世界世界世界", true)
+	f.Fuzz(func(t *testing.T, output string, keepTail bool) {
+		const maxBytes = 10
+		next := func(context.Context, agent.Call) agent.Result { return agent.TextResult(output) }
+		tr := toolresult.Truncator{MaxBytes: maxBytes, MaxLines: 3, KeepTail: keepTail}
+
+		got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Text()
+
+		kept, note, isTruncated := strings.Cut(got, "\n[output truncated")
+		if keepTail {
+			note, kept, isTruncated = strings.Cut(got, "]\n")
+		}
+		if !isTruncated {
+			if got != output {
+				t.Fatalf("untruncated result %q, want %q", got, output)
+			}
+			return
+		}
+		if len(kept) > maxBytes {
+			t.Fatalf("kept %d bytes, more than %d (%q)", len(kept), maxBytes, note)
+		}
+		if utf8.ValidString(output) && !utf8.ValidString(kept) {
+			t.Fatalf("kept %q is not valid UTF-8", kept)
+		}
+	})
+}

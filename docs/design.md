@@ -1,0 +1,503 @@
+# Agent Framework 設計文件
+
+> 第 1–10 章是**通用設計**，不綁定任何產品。
+> 程式碼是 API 的 source of truth；本文件只記不變量、邊界與取捨的理由。附錄是決策紀錄，參考過的框架研究見 [research/](research/)。
+
+---
+
+## 1. 目標
+
+用 Go 實作一個**小而穩**的 Agent Framework：
+
+- **Kernel 只做一件事**：執行 Agent Loop（模型 ⇄ 工具），直到 Turn 結束。
+- **狀態全部是 Step**：Session 的狀態就是依序套用 Path 上的 Step 的結果。恢復、分支、審計都只看 Path。
+- **操作就是值**：應用程式與 Extension 用同一組 `Command` 操作 Session，由 Kernel 在同一個時間點、用同一種方式套用。
+- **其他一切都是 Extension**：模型、工具、Prompt、壓縮、權限、計量都由 Extension 提供。
+- **擴充只靠 Go 的原生手段**：interface、middleware、建構子注入，加上**固定數量的 hook 點**。不另外發明擴充機制。
+
+一句話：**Kernel 負責「怎麼跑」，Extension 負責「跑什麼」，應用程式負責「在哪裡跑、跑給誰」；應用程式和 Extension 說同一種語言（Command）。**
+
+---
+
+## 2. 設計原則
+
+1. **小 Kernel**：只有 Loop、Tool 執行、事件與 Step 投影。除了透過 Store 介面，不做 I/O；沒有全域狀態、不用反射；只在並行執行工具時開啟 goroutine。
+2. **Everything is an Extension**：官方功能和自訂功能用同一套 API，地位相同。
+3. **每次 Open 從 Path 重建**：Session 是便宜的值物件，每次 `Open` 都由 Extension 組裝、從 Path 重建狀態。設定變更也是 Step，不需要管理生命週期。
+4. **錯誤是資料**：失敗、阻擋、暫停都以回傳值表達。Model 與 Tool 不得 panic。
+5. **先記錄再前進**：每個會影響後續行為的事實都先寫入 Store，再進行下一步；非冪等的工具在執行**前**先寫入 `ToolStarted`。crash 後可以從最後一步接續。
+6. **組合順序就是註冊順序**：沒有優先級、Band 這類隱性規則。
+7. **狀態 = fold(Path)**：Kernel 不持有任何無法由 Path 推導出來的狀態（串流中的 delta 與排隊中的 Command 除外）。
+8. **操作就是值**：使用者能在一次 Run 內做的事，Extension 都能用回傳 Command 做到。唯一的例外是在樹上移動（`Session.Checkout`）：只由應用程式在閒置時呼叫，Extension 不能從 hook 觸發，所以不會重入。
+
+---
+
+## 3. 架構
+
+```
+應用程式   組合根：選擇 Extension、提供 Store、對外 I/O、把使用者操作轉成 Command、多租戶、排程、恢復
+extension  官方 Extension
+session    Step · Store · Command · Project · Builder · Session（Open / Do / Run）
+agent      Loop · Tool · Gate · Middleware · Event
+ai         Message · 模型介面 · 串流型別（獨立 module）
+```
+
+依賴只能由上往下。`ai` 不依賴 `agent`，因此其他服務（例如 LLM Proxy）也能單獨使用它。
+
+**Module 切分**：`ai/` 是獨立的 module，只用 LLM 的服務依賴它時不會帶進框架其他部分的依賴（goja、MCP…）。框架 module 依賴 `ai`，反過來不行（`layering_test.go` 的 `TestAIModule`）。`ai` package 本身不依賴外部套件。
+
+**Kernel = `agent` + `session`。** `agent` 不讀寫 Store、也不認識 Command：每產生一個要記錄的事實，就呼叫 `session` 提供的 `Commit` 回呼，成功才前進。因此 Loop 可以單獨測試，`session` 是它唯一的正式呼叫者。
+
+**放置規則**：某一層介面的實作或 helper，放在定義該介面的那一層底下（`ai/api`、`ai/provider` 實作模型；`session/memstore`、`session/filestore` 實作 Store；`agent/tool` 建構 Tool；測試 fake 在 `ai/aitest`、`session/sessiontest`）。這些子 package 不屬於 Kernel，可以使用反射、I/O 與第三方套件（provider adapter 用官方 SDK，不自行實作協定），但遵守所在層的依賴方向（例如 `agent/tool` 不得 import `session`），由 `layering_test.go` 檢查。`extension/` 只放 `session.Extension`；Store 由應用程式傳給 `Open`，不是 Extension。`examples/` 是應用程式層的組合根，任何 package 都不得 import。
+
+---
+
+## 4. 核心概念
+
+### 4.1 名詞
+
+| 名詞 | 意義 |
+|---|---|
+| **Turn** | 從一個新輸入（或恢復）開始，到停下（Settled 或 Suspended）為止。對應產品上的「一輪」。 |
+| **Iteration** | Turn 內的一次模型呼叫，加上它產生的那批工具呼叫。 |
+| **Step** | Store 中的一筆紀錄。帶 `ParentID`，形成樹。 |
+| **Path / Head** | 從 root 到 Head 的線性 Step 序列；Head 決定目前所在的分支。 |
+| **State** | `Project(Path)` 的結果：要送給模型的訊息、生效的設定、待回填項目、用量…… |
+| **Command** | 對 Session 的一次操作，例如送訊息、中止、切模型、壓縮。 |
+
+### 4.2 `ai`
+
+模型分四種介面：`ChatModel`（串流對話）、`ClassifierModel`、`ImageModel`、`EmbeddingModel`。後三者不擴充 `ChatModel`：它們不串流、沒有對話歷史與工具，合約也不同。Kernel 只使用 `ChatModel`；其他種類由 Extension 或應用程式直接呼叫。
+
+**共同的合約：**
+
+- **如實回報**：結果（對話為最後一個 Chunk）帶 `Usage`（含成本）與**實際回應的** provider 與 model；路由或代理型的模型也必須如實回報。已計費卻失敗的一次性呼叫，連同 error 回傳它的 `Usage`。
+- **錯誤是資料、不得 panic**。失敗以標記分類，呼叫者用 `errors.Is` 判斷：
+  - `ErrContextOverflow`：Kernel 據此給壓縮一次機會（第 5 章不變量 3）。
+  - `ErrTransient`：重送同一個請求可能成功（限流、過載、連線中斷）；配額、計費、認證不算。只有 adapter 拿得到 HTTP 狀態與 SDK 錯誤型別，所以由 adapter 標記；重試策略屬於 Kernel 外的 wrapper（9.1）。
+  - `ErrRefused`：拒答、內容過濾、guardrail。不標 `ErrTransient`：重送得到同一個拒答。
+  - `*ai.APIError` 帶服務回報的事實（狀態、各家的錯誤碼、`RetryAfter`），標記包在它外面。`ai` 只放欄位、不依錯誤碼判斷：碼是各家的，判斷留在 adapter 的標記與 wrapper 的策略。
+- **送出前驗證**：請求的 `Validate` 擋下任何模型都無法回答的請求（例如指定不存在的工具），讓錯誤一致、不計費。所有 adapter、proxy client 與 `aitest` 的 fake 都檢查，Kernel 組出的不合法請求在測試中就會失敗。
+- `ModelInfo.Type` 的零值代表對話，違反「零值為未知」的慣例，是為了讓這個欄位出現之前的 `ModelInfo`（proxy 目錄、應用程式設定）維持有效。
+
+**對話（`ChatModel`）：**
+
+- 拒答、`pause_turn` 等「回覆不是答案或不完整」的停止原因都視為錯誤，不對應成 `stop` 或 `length`。拒答的文字當成回覆的文字串流，Kernel 以 `stopReason=error` 保留它。不是合法 JSON 的工具參數（例如被 `length` 截斷）不修補，原樣交給驗證回報錯誤。
+- 歷史可能混有不同 provider 的訊息。`ai.Normalize` 與各 API 的 transcript 修正，讓**任何歷史都能送給任何模型**：provider 專屬資料（thinking signature）依形式判斷歸屬，只重播給產生它的 API；沒有結果的 tool call 補錯誤結果；模型不收的圖片、文件以註明原因的文字替代。替代而不是失敗，因為歷史會隨 `SetModel`、`ai/fallback` 換到能力不同的模型，失敗會讓整段對話無法繼續。
+- **取樣與結構化輸出**（`Temperature`、`TopP`、`Stop`、`OutputSchema`、`CacheKey`）是每次請求的選項，零值為模型預設，不寫入 Path（7.3、第 10 章）。模型或設定拒收取樣時，adapter **丟棄取樣、不回報錯誤**：取樣是偏好，而 thinking 與模型會隨 `SetModel`、`ai/fallback` 改變，回報錯誤會讓同一個請求時好時壞。`Stop` 與 `OutputSchema` 是輸出的合約，**不丟棄**：API 沒有欄位時送出前失敗，默默丟掉會讓呼叫者收到它要求截斷或不是 JSON 的文字。
+- **Thinking 等級**依序排列；模型沒有所要求的等級時取**較低的最近等級**，沒有更低的才往上：寧可少想，也不默默花更多錢。各模型支援的等級依模型 ID 寫在 adapter 內，不放進 `ModelInfo`（多數模型的 `ModelInfo` 由應用程式提供，要求它宣告等級只會缺資料）。
+
+**Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0。
+
+**模型目錄**（`ai/catalog`）是靜態、唯讀的資料，不連網：建構模型不做 I/O、結果可重現。它不提供註冊、查詢回傳副本，所以不是全域註冊表，也不在 Kernel 內。只收錄資料來源有數字的模型、不推估：錯的價格比零更難察覺；應用程式可以覆寫。
+
+**其他種類**：分類的答案是模型對各選項的機率分佈（例如 logprobs），而不是模型自述的信心。**不同模型的 embedding 不能比較**：存向量的程式要記下模型，`fallback` 只能在同一個模型的不同 provider 之間切換。`ai/retry`、`ai/fallback`、`ai/otelmodel`、`ai/proxy` 都能包四種模型；Go 無法對方法名不同的介面寫泛型，所以每種一個建構子，底下共用泛型實作。
+
+### 4.3 `agent`
+
+- **Tool** = `Spec()` + `Call(ctx, args) Result`。`ToolSpec` 的執行策略（`Annotations`、`Replay`、`Parallel`、`Exposure`）不送給模型；送給模型的是 `ai.ToolDecl`，所以 `ai` 不依賴 `agent`。Schema 在 Kernel 中是 `json.RawMessage`：MCP 等外部 schema 原樣透傳，Loadout 比對穩定；Kernel 不用反射。
+- **Result** 只有 `Content`、`Detail`、`IsError`、`Usage`、`Terminate` 寫入 Store；`Data` 給程式（巢狀呼叫、腳本），不寫入。`Suspend` 非 nil 表示暫停，等 Resume。
+- **Gate** 依序執行，判決可以允許、阻擋（成為錯誤結果）、改寫參數（會再驗證一次）或暫停。Model 與 Tool 以 middleware 包住。
+- Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。
+- **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
+- `Annotations` 的零值代表「未標示」，套用 MCP 預設（非唯讀、可能有破壞性、接觸外部世界）。
+- **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。
+- **進度**：`Progress` 的 partial 是**到目前為止的快照**，取代前一個，不是增量。事件可能遺失（6.4），快照讓即時畫面只要顯示最新一個，不必合併；輸出很長的工具送尾端的視窗。
+
+### 4.4 `session`：Step 與 Store
+
+**Store** 只有三個操作：讀 root → head 的 Path（head 為空時取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`；Kernel 只讀 Path，不用它。
+
+| Kind | 意義 | 進 context | 寫入者 |
+|---|---|---|---|
+| `Message` | user / assistant / tool_result；被模型錯誤中斷的 assistant 另帶錯誤 | 是 | `Send`、Kernel |
+| `Loadout` | 指令與工具宣告的差異（**模型實際看到的**） | 是（system） | Kernel，呼叫模型前 |
+| `Config` | 模型、thinking、section、工具的覆寫 | 否 | `SetModel`、`SetSection`、`SetTools` |
+| `ToolStarted` | 即將執行的 call 與（Gate 改寫後的）參數 | 否 | Kernel，執行工具前 |
+| `Suspend` | 暫停的 call 與暫停所在的層 | 否 | Kernel |
+| `Resume` | 回填的 Payload | 否 | `Resume` |
+| `Compaction` | 摘要、保留起點、Loadout 快照 | 是 | `Compact` |
+| `ContextEdit` | 對某個 Step 的遮蔽或替換 | 改變投影 | `EditContext` |
+| `Custom` | Extension 的資料 | 否 | `AppendCustom` |
+| `CustomMessage` | Extension 的資料，帶進 context 的內容 | 是 | `AppendCustom`（帶 Content） |
+| `Settled` | 結束原因 | 否 | Kernel，Turn 結束 |
+
+**Step ID 是內容定址的**（`ParentID`、Kind、Body 的雜湊）：恢復後重寫同一步會得到同一個 ID（Append 冪等），同一個 parent 的不同分支也不會衝突。`Send.ID` 記在 user Message 上，同一條 Path 上重複的 `Send` 不會再寫入。
+
+### 4.5 `session`：State
+
+`Project(path, defaults) State` 是純函式。`State.Pending` 也包含已記錄 `Resume`、但尚未重新執行的 call。
+
+**`ToolResults` 是記錄，不是 context**：Extension 的狀態常放在工具結果的 `Detail`（例如 todo 清單），hook 直接從 Path 讀回，不必再複製成 `Custom`（重複儲存，每個 Extension 都要自己轉換）。
+
+- 涵蓋整條 Path：壓縮與 `ContextEdit` 只改變 `Messages`，不影響它；被遮蔽的原文 Extension 仍讀得到。
+- 依**寫入順序**：「最後一筆是最新的」；`Messages` 則依 tool call 的原始順序（第 5 章不變量 4）。巢狀呼叫不寫入 transcript，不在其中。
+
+**`Turn` 是 Path 的投影**，不看 Run 的邊界（crash 會多出 Run），所以恢復後相同。上一個 Turn 停下之後，第一個 user 訊息或 `Resume` 開始新的 Turn（在安全點 ② 套用的 `Resume` 也是，因為那時這批工具已全部停在暫停）；Steer、FollowUp 與 hook 寫入的訊息計入進行中的 Turn。Turn 之間的 `Compact` 不屬於任何 Turn。
+
+**設定的來源**：Builder 提供預設值；`Config` Step 記錄覆寫。覆寫跨 `Open` 保留，並且**跟著分支走**。Extension 應只覆寫自己擁有的 section。
+
+### 4.6 `session`：Command
+
+Command 是**封閉的集合**，框架之外不能新增種類；需要擴充時用 `AppendCustom`。
+
+| Command | 閒置時 `Do` | Run 中 `Do` | Hook 回傳 |
+|---|---|---|---|
+| `Send` | 寫入 user 訊息 | `Steer`：下一個安全點 ② 或 ③；`FollowUp`：安全點 ③ | 於該點寫入 |
+| `Abort` | 無作用 | 立即取消 | 立即取消 |
+| `Resume` | 寫入 `Resume` Step | 下一個安全點 | ✗ |
+| `SetModel` / `SetSection` / `SetTools` | 寫入 `Config` Step | 下一個安全點 | 於該點寫入 |
+| `Compact` | 寫入 `Compaction` Step | 安全點 ① | 於該點寫入 |
+| `EditContext` / `AppendCustom` | 寫入 | 下一個安全點 | 於該點寫入 |
+| `Continue` / `End` | ✗ | ✗ | 只限 `AfterIteration`、`BeforeSettle` |
+
+三個安全點：① 呼叫模型前；② 一批工具結束後；③ 準備結束前。這張表就是 `session/command.go` 的 `ruleOf`；改表時兩邊一起改。
+
+- Run 中送來的 `Send{Mode: Prompt}` 視同 `FollowUp`。在 ② 寫入的 `Send` 會讓 Loop 再呼叫一次模型。
+- Run 結束時還沒遇到適用安全點的 Command，在 Run 結束後依閒置規則套用（Run 以 error 結束時也是）。
+- `AfterIteration` 回傳的 `End` 立即寫入 `Settled`（6.1），之後的 Command 與 hook 照常寫在它之後，但不再經過安全點 ②。同一次 `AfterIteration` 中 `End` 優先於 `Continue` 與寫入的 `Send`，多個 `End` 以第一個為準；有 call 等待 `Resume` 時 `End` 無作用。寫在 `Settled` 之後的 user 訊息開始新的 Turn，由下一次 Run 回答。
+- 寫入 Path 之後每次呼叫都會失敗的值，寫入前就拒絕（例如 `SetModel` 的 thinking 以 `ai.ChatRequest.Validate` 檢查）；檢查之前已寫入的未知值，投影時視為模型預設，舊 session 照舊能恢復。
+- `Resume` 只接受等待中的 CallID。Hook 回傳不合法的 Command 是 Extension 的錯誤，Run 以 error 結束。
+- `OnInput` 附帶的 Command 視同 Hook 回傳，且在寫入訊息**之前**全部檢查：只要一個不合法，訊息就不寫入。
+- Run 中排隊的 `Resume` 若套用前已失效、`Compact` 若已過期，會被略過；其他排隊 Command 套用失敗時，Run 以 error 結束。
+
+### 4.7 `session`：Extension 與 Builder
+
+Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O；需要的資料在建構 Extension 時就傳入。Builder 提供能力（模型、工具、section、迭代上限、並行上限），以及**固定 9 個 hook 點**：
+
+| Hook | 時間點 | 能做什麼 |
+|---|---|---|
+| `OnInput` | `Send` 寫入前 | 改寫訊息、標記已處理、附帶 Command |
+| `BeforeRun` | Run 開始 | 回傳 Command；知道 Run 的起因（Input / Resume / Recover） |
+| `BeforeModel` | 安全點 ①：每次呼叫模型前；overflow 後的重試前也會執行 | 回傳 Command（壓縮的時機） |
+| `WrapModel` | 呼叫模型 | 暫時的請求轉換（不寫入 Path） |
+| `ToolGate` | 參數驗證後，依序執行 | 允許、阻擋、改寫參數、暫停 |
+| `WrapTool` | 執行工具 | 包住執行 |
+| `AfterIteration` | 一個 Iteration 的結果都寫入後 | 回傳 Command，可含 `Continue` / `End` |
+| `BeforeSettle` | Turn 準備結束時 | 回傳 Command，可含 `Continue` / `End`（`End` 優先） |
+| `Observe` | 任何事件 | 只觀察 |
+
+- `OnInput` 只處理應用程式送來的 `Send`；Hook 回傳的 `Send` 不再經過 `OnInput`（避免遞迴）。
+- Gate 以註冊它的 Extension 名稱命名，這個名稱就是 `Suspend` 記錄的層。
+- Hook、middleware、Gate 與 Tool 從 `ctx` 取得當下的 State（唯讀）與生效模型的 `ModelInfo`。Builder 不提供查詢，所以 Install 之間沒有順序依賴。
+
+### 4.8 `session`：Session
+
+- `Do` 可從任何 goroutine 呼叫；Run 進行中送來的 Command 先排隊，在安全點套用。同一個 Session 同一時間只能有一個 `Run`。
+- 模型錯誤以 `Settled{Reason: "error"}` 結束 Turn，`Run` 在 `Done` 之後回傳該 error；記錄失敗（`Store.Append` 失敗）時 `Run` 直接回傳 error、不再寫入任何 Step，之後以 `Open` + `Run` 恢復。中途 `break` 出 `Run` 的迴圈等同 `Abort`。
+- 換分支用 `Checkout`（6.3），不是 Command；開新對話用另一個 Store 命名空間。
+
+### 4.9 `session`：Compact
+
+Kernel 只負責**檢查、寫入與投影**壓縮的結果；何時壓縮、切在哪裡、怎麼摘要都由 Extension 決定（7.5）。寫入前檢查：沒有待回填的 call（`ErrPending`）；`Base` 是最新的 Compaction（`ErrStaleCompaction`：摘要不是依過期的 State 產生的）；保留起點不是 tool result（不切開 tool call 與 result）、前面至少有一則可摘要的訊息。Loadout 快照由 Kernel 計算（7.5），因為只有它知道尚未送出的 section 與工具變動。
+
+**分工**：結構規則（配對、基準、每次呼叫的 overflow 只重試一次）由 Kernel 檢查，寫錯的 Extension 不會讓 Path 失去 tool call 與 result 的配對，也不會無限重試；策略（門檻、保留量、摘要方式、是否先遮蔽工具結果）由 Extension 決定，可以替換或疊加。
+
+---
+
+## 5. Agent Loop
+
+```mermaid
+flowchart TD
+  OPEN[Open：讀取 Path → Project] --> RUN[Run 開始 → BeforeRun]
+  RUN --> P1[安全點 ①：套用排隊的 Command → BeforeModel]
+  P1 --> M[必要時 Append Loadout 差異 → WrapModel → 模型串流]
+  M -- 該次呼叫首次 ErrContextOverflow --> OV[BeforeModel（Overflow）]
+  OV -- 寫入了 Compaction --> M
+  OV -- 沒有 --> ERR
+  M -- 其他錯誤 --> ERR[有文字時 Append assistant（stopReason=error）→ Append Settled（error）]
+  M --> S1[Append assistant Message]
+  S1 --> TC{有 tool call?}
+  TC -- 是 --> G[驗證 → ToolGate（依序）]
+  G --> T[Append ToolStarted → WrapTool → 執行 → 依原始順序 Append 結果]
+  T --> IT
+  TC -- 否 --> IT[AfterIteration（End 立即 Append Settled）→ 沒有 End 時安全點 ②]
+  IT --> SUS{有 Suspend 待回填?}
+  SUS -- 是 --> PAUSE[Run 結束：Suspended]
+  SUS -- 否 --> E{End?}
+  E -- 是 --> ENDED[Done]
+  E -- 否 --> NX{有工具結果（且非全部 Terminate）或 Continue?}
+  NX -- 是 --> P1
+  NX -- 否 --> P3{安全點 ③：有排隊的 Send?}
+  P3 -- 有 --> P1
+  P3 -- 無 --> BS[BeforeSettle]
+  BS --> D{Continue 或新的 Send?}
+  D -- 是 --> P1
+  D -- 否 --> DONE[Append Settled → Done]
+```
+
+**不變量：**
+
+1. **每個 tool call 最終都有一個 result**，包括被阻擋、驗證失敗、取消與 ambiguous 的情況。所有 result 齊備之前不呼叫模型；暫停中的 call 以 `Suspend` Step 佔位。
+2. **先記錄再前進**：訊息、`ToolStarted`、`Suspend`、`Resume`、`Config`、`Compaction`，以及 hook 回傳的 `End`（`Settled`）都先 Append 成功才繼續；`End` 寫入後的取消不再改寫結束原因。
+3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。取消時，已收到的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
+4. **結果依 assistant 輸出中的原始順序寫入**，與實際執行順序無關。暫停後才回填的結果在 Path 上必然較晚寫入，投影時仍放回原始順序、緊接在它的 tool call 之後。
+5. **Run 中的 Command 只在三個安全點套用**；`Abort` 立即生效。
+6. **狀態 = `Project(Path)`**。測試要求：在任意一次 Append 之後中斷並恢復，最後的 `Project` 結果必須與不中斷時相同（`sessiontest.CheckRecovery`）。唯一的例外是同一次 `AfterIteration` 中與 `End` 並存的寫入（6.1）。
+7. 內建 **`MaxIterations`** 斷路器，`Continue` 也計入。
+
+---
+
+## 6. 耐久、恢復與暫停
+
+### 6.1 恢復
+
+crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`（Cause = Recover），Kernel 依 Path 末端的狀態接續。
+
+| Path 末端 | 恢復行為 |
+|---|---|
+| user 訊息，或某個 Iteration 的所有 tool result 都已齊備 | 呼叫模型（全部 `Terminate` 時改為安全點 ③） |
+| assistant 有 tool call，但該 call 沒有 `ToolStarted` | 確定還沒開始：正常執行（驗證 → Gate → 執行） |
+| 有 `ToolStarted`，沒有 result | `ReplaySafe`：重跑；`ReplayNever`：記為 ambiguous 錯誤結果，不重跑 |
+| 有 `Suspend`，沒有 `Resume` | 回傳 `Suspended`，等待 Resume |
+| 有 `Resume`，沒有 result | 從暫停的那一層重新進入（6.2） |
+| assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`，不呼叫模型 |
+| Path 剛好停在某個 Iteration 的結尾 | `AfterIteration` 可能還沒執行：先執行它與安全點 ②，再照常前進 |
+| assistant 沒有 tool call，之後還有其他 Step，也沒有 `Settled` | 執行安全點 ③ 與 `BeforeSettle` |
+| `Settled` | 立即回傳 `Done`；有新輸入才繼續 |
+
+**Hook 回傳的 `End` 與 `Continue`。** 只有 Path 剛好停在 Iteration 的結尾，恢復時才會再執行 `AfterIteration`；所以同一次 `AfterIteration` 寫入第一個 Step 之後 crash，其餘的 Command（含之後的 hook）不再執行，是至多一次（`session/hookend_test.go`）。
+
+- **`End` 立即寫入 `Settled`**：之後 crash，恢復時 Turn 已結束、不再呼叫模型，遺失的只有寫在 `Settled` 之後的 Step。不採用「先收集所有 hook 的 Command 再決定」：後註冊的 hook 就看不到前面寫入的結果，改變了依註冊順序疊加的語意。
+- **剩下的窗口**：`End` 之前已有寫入（先註冊的 hook，或同一個 hook 中排在 `End` 前的 Command），而 `Settled` 還沒寫入就 crash，恢復時 `End` 遺失。所以回傳 `End` 的 Extension 比在 `AfterIteration` 寫入 Step 的 Extension 先註冊（第 9 章「順序」），同一個 hook 也不在 `End` 之前回傳會寫入的 Command。
+- **`Continue` 不是 Step**：寫入之後 crash，恢復依 Path 末端決定：最後是 tool result 或 CustomMessage 時呼叫模型，與 `Continue` 相同；否則進入 `BeforeSettle`，`Continue` 遺失。要可靠地再呼叫一次模型，就先寫入 CustomMessage（9.11）。
+
+### 6.2 暫停與恢復
+
+Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批、長時間任務），回傳 `Suspend`。
+
+- **同一批的其他 call 照常執行**；整批結束後，只要還有待回填的項目，Run 就以 `Suspended` 結束。應用程式收到外部事件後送出 `Resume`、再呼叫 `Run`，中間可以跨 process 重啟。
+- **Resume 從暫停的那一層重新進入**，而不是直接回填結果：「審批後執行」必須能在恢復後真的執行工具。
+  - 在 Gate 暫停：重跑該 Gate（帶 Payload）、之後的 Gate，再執行工具；之前的 Gate 不重跑。
+  - 在工具暫停：只重跑 WrapTool 與工具（帶 Payload），Gate 不重跑。
+- Payload 只有暫停的那一層看得到，由它決定要繼續執行、回傳結果、阻擋，或再次暫停。
+
+### 6.3 分支
+
+每個 Step 帶 `ParentID`，Store 裡的對話是一棵樹；Kernel 只看到從 root 到 Head 的一條線性 Path，不需要理解樹狀結構。`Config`、`ContextEdit`、`Custom` 都在 Path 上，所以**設定與 Extension 狀態都跟著分支走**。分支沒有名字，也不另外記錄。
+
+- **`Checkout` 只在閒置時允許**，和 `Open` 一樣從新的 Path 重新投影，下一次 `Run` 的 Cause 為 Recover；Extension 不重新 `Install`，所以 Extension 的狀態必須放在 Path 上。它不是 Command，Extension 無法在 Run 中換 Head，所以不會重入。
+- **目前位置不寫入**：重新 `Open` 空 head 會回到最後寫入的那一步。需要記住位置的應用程式自己保存 Head。
+- **內容定址的合流**：從同一點送出與既有 child 完全相同的內容，會得到同一個 Step ID，Session 直接走進既有的那一步。
+- 子 Agent 的 `Child` 命名空間是線性的，不參與分支。
+
+### 6.4 事件的耐久性
+
+`Store.Append` 是唯一的耐久點。需要耐久的對外事件，由 Store 實作在同一個交易中從 Step 衍生、寫入 outbox（Append 以 ID 冪等，重複時不再寫）。**Observer 的事件**可能遺失或重複（它與 Append 不在同一交易），只用於即時畫面、日誌與指標。Observer 不得做耗時工作，否則會拖慢串流（9.6）。
+
+---
+
+## 7. Context 組裝
+
+每次呼叫模型前，Kernel 依序組裝。送出的 request 形狀如下：
+
+```
+[system]    完整 Loadout：生效的 section 依註冊順序串接        ← 穩定前綴（7.1），只在壓縮時改變
+[user]      （壓縮過才有）摘要                                  ← 7.5
+[user]      ...
+[assistant] ... tool call
+[tool]      result（依 tool call 的原始順序）
+[system]    Loadout 差異（section 或工具啟停有變動時）          ← 附加在尾端，不動前綴（7.1）
+[user]      CustomMessage / 新輸入
+...
++ Tools：最新 Loadout 的工具宣告（含已停用、保留到下次壓縮的宣告，7.1）
++ WrapModel 的暫時轉換（不寫入 Path，7.3）
+```
+
+訊息部分就是 `State.Messages`（7.2）。provider 無法表示對話中途的 system 訊息時，由 `ai` adapter 轉換。
+
+### 7.1 Loadout：指令與工具宣告
+
+- 指令由生效的 section 依註冊順序組成；工具宣告是作用中、且不是 `Hidden` 的工具。
+- 第一次呼叫模型時寫入完整的 `Loadout` Step（作為前綴）；之後只在內容變化時寫入**差異**，放在對話尾端。寫入 Path 讓恢復時可重現送出的內容；前綴不變，prompt cache 就不會失效。
+- **工具宣告位在 cache 的最前面**，工具清單一變，整段 cache 都失效。因此：
+  - **停用保留宣告**：工具不再作用中（停用，或重新 `Open` 時已不存在）時，宣告留在原位，並在尾端附註它已停用；模型仍呼叫它時回傳 unknown tool 錯誤結果。重新啟用時同樣只附註。工具清單不變，cache 不失效。
+  - **新增或變更宣告一定會讓整段 cache 失效**（啟用 `Deferred` 工具、Description 或 Schema 改變）。需要頻繁切換的工具應一開始就宣告，再以停用控制；大量載入的工具（例如 MCP）適合一次啟用，或改經 codemode 呼叫（第 8 章）。
+  - 壓縮本來就會重建前綴，所以 Compaction 的 Loadout 快照會丟棄已停用的宣告（7.5）。
+- **每次請求都會變的內容（時間、檢索結果）不要放進 section**：改用 `AppendCustom` 附加在新輸入之後（9.4），或用 `WrapModel` 做暫時注入。
+- **暫時不讓模型呼叫工具時，也不要拿掉工具宣告**：改設 `ToolChoiceNone`（9.3 的 `limit`）。
+
+### 7.2 Path 投影
+
+1. 最新一個 `Compaction` 的 Loadout 快照與摘要。
+2. 保留起點之後的訊息，以及壓縮之後的所有 Step。
+3. 套用 `ContextEdit`：同一個 Target 以最新的為準，原始內容仍留在 Store。
+4. `Custom`、`Config`、`ToolStarted` 等不進 context。
+
+歷史中可能出現目前已不存在的工具：原本的呼叫與結果保留；模型只能呼叫 Loadout 中宣告給它、且未停用的工具，其他名稱（包括 `Hidden`、未啟用的 `Deferred` 與已停用的工具）一律視為 unknown tool。
+
+`ContextEdit` 的 Omit 不會破壞 tool call 與 result 的配對：作用在 tool result 上時改為 `[omitted]`，作用在帶 tool call 的 assistant 上時只保留 tool call；沒有 tool call 的 assistant 則整則不投影。
+
+### 7.3 WrapModel
+
+最後一關，例如動態注入記憶或遮罩 PII。它的轉換**是暫時的**，不寫入 Path，下一次請求就看不到；需要之後的請求也看得到時，改用 `AppendCustom`（帶 Content）。
+
+取樣、結構化輸出與 cache key 也在這裡逐次設定：它們是每次請求的選項，沒有 Command 或 Step（4.2）；恢復時重新呼叫模型，middleware 同樣會再設定一次。不另設 `context` hook：`ai.ChatRequest` 已是 provider 中立的型別，`WrapModel` 涵蓋同樣的能力。
+
+### 7.4 Skill 漸進揭露
+
+Section 只放 Skill 的名稱與摘要，模型需要時再呼叫讀取工具取得全文；Kernel 不需要知道。官方的 `extension/skill` 在 `Open` 前載入清單（`Install` 不做 I/O），全文在模型呼叫工具時才載入並鎖定清單當時的版本，讓模型依據的描述與拿到的內容一致，crash 後重跑也相同。清單變動時只有差異附加在尾端（7.1）。
+
+### 7.5 壓縮
+
+Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 overflow 時帶 Overflow 的那一次，第 5 章不變量 3）、Compaction 的投影（7.2）與 Loadout 快照：前綴本來就要重建，所以快照取當下應有的 Loadout，尚未送出的變動直接併入，已停用的工具宣告丟棄，其餘宣告維持原本的順序。
+
+其餘是官方的 `extension/compact` 的策略：
+
+- **觸發**：在 `BeforeModel`，以 `State.ContextTokens()`（上一個回覆回報的用量加上之後內容的估算）與 window 扣掉保留量比較；另有手動壓縮與 overflow 恢復。
+- **門檻與保留量**有 token 數與相對 window 的比例，兩者都設定時取**較小者**：token 數是大 window 的上限，比例讓小 window 的模型不會因保留量太大而永遠無法壓縮。
+- **切點**從尾端往回累計到保留量，不切在 tool result 上；上一次的摘要傳入，做迭代摘要。
+- **失敗記在 Path 上**（Custom Step，帶 Turn 起點）：同一個 Turn 內不再自動重試（overflow 恢復除外），crash 恢復後也不會重試，且跟著分支走。
+- **無效時不壓縮**：估算壓縮後仍超過門檻時，每個 Iteration 都會再摘要一小段，所以不摘要、視為失敗，交給 overflow 恢復。判斷只依 State 與設定，恢復後結果相同。
+
+---
+
+## 8. Tool 執行
+
+每個 tool call 的處理順序：
+
+1. 解析參數，以 JSON Schema 驗證；驗證失敗就回傳錯誤結果。
+2. **ToolGate**：依註冊順序執行，看到的是已驗證的參數；可以阻擋、改寫參數（會再驗證一次）或暫停。
+3. Append `ToolStarted`。
+4. **WrapTool** → `Tool.Call`。
+5. 依原始順序 Append 結果。
+
+**並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。
+
+**Exposure**：註冊與宣告分開，可延後啟用。`Direct` 作用中時宣告；`Deferred` 啟用後才宣告（會讓 prompt cache 失效，7.1）；`Hidden` 不宣告，也不能被巢狀呼叫。
+
+**Annotations** 是提示、不經驗證，語意與預設值與 MCP 相同。
+
+**提前結束**：同一批的結果全部 `Terminate` 時，不再呼叫模型，直接進入安全點 ③。
+
+**結果不明就停下**：Kernel 只記錄結果不明（4.3、6.1），之後照常呼叫模型；模型可能把猜測當事實，或重做可能已發生的事。官方的 `extension/uncertain` 改為停下：同一批出現結果不明之後，還沒進入工具的 call 不執行（確定沒有執行，以錯誤結果記錄）；**已在執行的不取消**，因為取消非冪等的工具會製造更多不明的結果。`AfterIteration` 看到結果不明就回傳 `End`；結束只看 Path，crash 後同樣結束（須比在 `AfterIteration` 寫入 Step 的 Extension 先註冊，6.1）。
+
+**巢狀呼叫**：`agent.ExecuteTool` 走同一條「驗證 → Gate → WrapTool → Tool」，權限檢查不能被它繞過；它不寫入 transcript，用量加總到外層工具的結果，不能暫停。同時發出的巢狀呼叫套用與同一批相同的並行規則：Gate 一次只跑一個（所以 Gate 不能再呼叫 `ExecuteTool`），不可並行的呼叫獨佔執行。並行上限**每一層各自計算**：共用一個上限時，佔住名額的外層呼叫會等不到自己的巢狀呼叫而死鎖；代價是全部的並行數可能超過上限。
+
+**Codemode**：`extension/codemode` 讓模型寫 JavaScript，經 `ExecuteTool` 呼叫其他工具，只有腳本的輸出進 context；配合 `Deferred` 可把大量工具留在工具清單之外。腳本的持久資料記在結果的 `Detail`、再轉成 Custom Step，所以跟著分支走、crash 後也在。
+
+**子 Agent**：見 9.8。
+
+---
+
+## 9. 擴充方式
+
+能力（模型、工具、section）以 Builder 註冊；介入流程只用 4.7 的 9 個 hook 點；Extension 狀態放在 Path 上（`Custom`、工具結果的 `Detail`）。
+
+**順序**：middleware 先註冊的在最外層；Gate 與其他 hook 依註冊順序執行。安全類 Extension 應最先註冊，這由組合根負責；回傳 `End` 的 Extension 也要比在 `AfterIteration` 寫入 Step 的先註冊，crash 才不會遺失 `End`（6.1）。
+
+### 9.1 模型：路由、重試、備援、代理
+
+路由與代理就是實作 `ai.ChatModel`。重試與備援（`ai/retry`、`ai/fallback`）包住模型，在 `AddModel` 之前組合；Kernel 與 `WrapModel` 只看到一次呼叫。
+
+- 對話只在**第一個帶內容的 Chunk 交出之前**重來：內容一交出，Accumulator 與畫面都已看到，重來會讓回覆重複或前後不一。ctx 已結束或 overflow（交給 Kernel 壓縮）一律不重來。重試沿用同一個 ctx，冪等鍵不變。
+- `retry` 依 `RetryAfter` 等待：早送只會再被拒。要求超過上限時**立即放棄**而不是截短：截短的等待注定失敗，放棄則讓外層的 fallback 換另一家。
+- `fallback` 的 `Info()` 取保守值（window 與輸出上限取最小、能力取交集、價格取最高），因為 Kernel 依它決定壓縮與 `MaxTokens`。
+
+**經 LLM Proxy**：Agent 不持有 provider 金鑰時，模型由持有金鑰的服務提供。
+
+- **分層**：協定在 `ai/proxy`，只用標準函式庫，proxy 服務只 import `ai` module 就能實作；`extension/llmproxy` 負責註冊模型與冪等鍵。冪等鍵需要 `agent.StepFrom`，而 `ai` 不能 import `agent`，所以 `ai/proxy` 只留一個 key 函式給上層填入。認證、路由、配額與計量屬於 proxy 自己。
+- **協定直接傳 `ai` 型別**，thinking signature、tool call、實際的 provider 與用量都不會在轉換中遺失；錯誤碼在 client 端還原成 `ai` 的錯誤標記，retry 不必認得 proxy。provider、failover 與重試都在 proxy 內，client 只送邏輯模型，不要再包 `ai/retry`。
+- **冪等鍵** = Scope + StepID：Agent 在 proxy 回答之後、記錄之前 crash 時，恢復後的呼叫帶同一個鍵，proxy 可以重播，不必重複呼叫 provider 或重複計量。Step ID 是內容定址的，開頭相同的兩段對話會共用，所以要用 Scope（例如對話 ID）分開；沒有 Scope 時不送鍵：寧可不重播，也不要重播錯的回答。
+- **暫時性失敗**：帶錯誤 frame 的回覆由 proxy 的錯誤碼決定，不看 HTTP 狀態（配額的 429 不是暫時性）；沒有 frame 的回覆來自 proxy 前面的 gateway，與 provider 的失敗共用規則。
+
+### 9.2 工具
+
+- `agent/tool` 由參數型別以反射推斷 schema（Kernel 外），輸出的位元組固定，Loadout 不會因此變動。
+- **`extension/mcp`**：請求送出後才逾時、取消或斷線時，server 可能已執行，結果記為不明（4.3）。
+- **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
+
+### 9.3 權限、審批、預算、遮罩
+
+- **`extension/policy`**：`Decision` 的零值是拒絕，忘了寫決定時失敗在安全的一邊。只擋呼叫、不以 `SetTools` 隱藏被拒絕的工具：hook 拿不到已註冊的工具，對已不存在的工具 `SetTools` 會讓 Run 失敗；不想讓模型看到就不註冊。要問人的 Gate 註冊在它之後。
+- **`extension/approval`**：Gate 暫停需要審批的呼叫。「一律允許」記成 Custom Step，跟著分支走；它寫在 `Resume` 之前，兩者之間 crash 時，恢復後直接核准，不會再問一次。
+- **`extension/limit`**：到上限時**不直接中斷**：下一次模型呼叫是最後一次，保留工具宣告（7.1）、設 `ToolChoiceNone`，仍呼叫的工具由 Gate 阻擋，之後以 `End` 結束；直接結束等於白花已用的預算。計數都是 Path 的投影，恢復或 `Resume` 重跑 Gate 時不重複計數。不設定 Kernel 的斷路器：它是覆寫、最後設定者勝，會蓋掉應用程式的值。
+- 預算從 Path 加總，跨 Turn、跨 crash 都正確；遮罩在 `WrapModel` 改寫請求，不寫入 Path。
+
+### 9.4 系統提示與 RAG
+
+固定指令用 section。檢索結果暫時的在 `WrapModel` 附加；耐久的以 `AppendCustom` 寫入 Path，之後的請求與恢復都看得到。`BeforeRun` 每個 Run 只執行一次，看不到 Run 中的 Steer、FollowUp；要每則訊息都附加時用 `OnInput`，它附帶的 Command 在訊息**之後**寫入。
+
+官方的 `extension/inject` 就是這個做法，目前時間也由它附上（放進 section 會讓 cache 失效，7.1）。訊息與注入是兩個 Step，中間 crash 會遺失注入；訊息仍是 context 的最後一則時，下一次 `Run` 由 `BeforeRun` 補寫，Source 是確定性的話 Path 與不中斷時相同。
+
+### 9.5 壓縮
+
+摘要方式只是 `extension/compact` 的一個函式欄位，不另立摘要器型別。完全不同的策略（例如先以 `EditContext` 遮蔽舊的工具結果、不夠才摘要）自己在 `BeforeModel` 回傳 Command；與 `extension/compact` 一起註冊時，後者看到的是前者寫入後的 State。
+
+### 9.6 觀察
+
+Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4）。
+
+- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。重新連線的 client 先從 Store 讀對話，再接即時事件。
+- **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。
+- **`extension/otelsession`**（OpenTelemetry）要**最先註冊**，span 才涵蓋其他 middleware 的作為。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。
+- Session 外的模型呼叫（例如壓縮的摘要）不經過 `WrapModel`，要另外包住那個模型。
+
+### 9.7 暫停與恢復
+
+長時間任務的工具送出任務後回傳 `Suspend`，任務完成時以 `Resume` 帶回結果；送出以 CallID 去重，工具就能是 `ReplaySafe`。`extension/askuser` 讓模型以問題暫停；**回答由工具驗證**：Payload 可能來自任何地方，所以檢查放在 Resume 後重新進入的工具裡，不合格就再次暫停。
+
+### 9.8 子 Agent
+
+工具內以 `session.Sub` 開啟子 Session：子 Store 是父 Store 的 `Child(CallID)`，有自己的 Path，crash 後能從中斷處接續，所以工具可以是 `ReplaySafe`。父 Session 的 Gate 與 WrapTool 自動套用在最外層，權限不會被子 Agent 繞過。巢狀暫停目前不支援。
+
+### 9.9 執行環境
+
+工具只依賴介面，執行環境（本機、容器、SSH）注入到工具的建構子。官方的本機工具每個 package 只定義自己用到的 `Env` 介面；工具不限制路徑或指令，權限交給 Annotations 與 ToolGate。`Env` 可能已執行指令卻失敗時（例如連線在開始後中斷）要 wrap `ErrOutcomeUnknown`。`find`、`grep` 的 `Env` 一次交出整個搜尋，容器或遠端只要跑一次；本機實作是純 Go，不需安裝外部程式，測試不依賴主機。工具描述只談自己：工具可以單獨安裝，點名其他工具會在沒裝時誤導模型。
+
+### 9.10 讓 Extension 被擴充
+
+Extension 自己 export Go interface，其他套件實作它就能擴充，不需要框架的註冊機制。例如其他 Extension 實作 `rules.Provider` 就能提供規則，不需要 import `rules`。
+
+### 9.11 Iteration 與結束前的 hook
+
+`AfterIteration` 在下一次呼叫模型前附加資訊；`BeforeSettle` 做結束前檢查，必要時 `Continue`。需要計數的狀態放在 Path 上，crash 後不會歸零，換分支也正確。
+
+- **`extension/todo`**：清單放在工具結果的 `Detail`，從 `State.ToolResults` 讀回（4.5）。
+- **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
+- **`extension/steer`**：`Do(Send{Steer | FollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。
+
+### 9.12 遮蔽歷史內容
+
+`EditContext` 只改變之後的投影，原始內容仍留在 Store。真正刪除原始資料屬於應用層的資料治理。
+
+---
+
+## 10. 刻意不做的事
+
+| 不做 | 原因 / 替代方式 |
+|---|---|
+| Service Graph、DI 容器 | 在組合根以建構子注入 |
+| 可自訂的 hook 類型與優先級 | hook 點固定為 9 個（4.7）；順序就是註冊順序 |
+| 自訂 Command 種類 | Command 是封閉集合（4.6）；需要時用 `AppendCustom` |
+| 可變的 Session handle 給 Extension | Extension 以回傳 Command 操作，由型別保證沒有重入、死鎖 |
+| Manifest 與權限宣告 | 內嵌程式擋不住；授權應在真正執行副作用的服務上做 |
+| 外部程序、WASM Extension | 用一個呼叫遠端的 Tool 或 Model 即可 |
+| Host / Session 生命週期 | 狀態都在 Store；`Open` 很便宜，長壽資源由應用程式持有 |
+| 分支名稱、目前分支的持久化、開新對話 | 分支以樹的尾端表示，需要時由應用程式保存 Head；新對話用另一個 Store 命名空間 |
+| UI、slash 指令、YAML 設定、多租戶、對外 I/O | 屬於應用層；應用程式的 `[]Extension` 就是設定，Command 的授權在呼叫 `Do` 前檢查 |
+| 連網更新模型目錄 | 建構模型不做 I/O、結果可重現 |
+| 取樣、結構化輸出的 Command 或 Step | 每次請求的選項由 `WrapModel` 逐次設定（7.3），恢復後同樣會設定；各家不一致的參數由 adapter 的選項帶 |
+| 以 provider 的 API 計算 token | 以上一次回覆回報的用量為基準、只估算尾端；估少了由 overflow 觸發壓縮後重試。每次呼叫多一次網路往返與失敗點，且每個 wrapper 都得轉發 |
+| 需要憑證鏈或資源生命週期的 provider 功能（Vertex AI、Gemini explicit cache） | 與「API 不讀環境變數、建構模型不做 I/O」相衝，或屬於應用程式的資源管理 |
+
+**複雜度預算**（Review 準則）：
+
+- 能用 Model、Tool、Gate、middleware、hook、Observer 實現的功能，**不修改 Kernel**。
+- 能用既有的 Command 加 Step 種類表達的功能，**不新增 Command 或 Step 種類**。
+
+---
+
+## 附錄：決策紀錄
+
+各章已寫明理由的決策不在此重複。
+
+| 決策 | 原因 |
+|---|---|
+| 新增 `session` 層，應用程式與 Extension 用同一組 Command | 「使用者能做的，Extension 也能做」由結構自然產生，而不是逐項開放 |
+| 新增 `BeforeModel` hook（第 9 個） | 壓縮必須在每次呼叫模型前判斷，`BeforeRun`、`AfterIteration` 蓋不到所有呼叫；overflow 恢復也需要一個能寫入 Step 的時機。`WrapModel` 的轉換不寫入 Path，不能用 |
+| 新增 `AfterIteration` / `BeforeSettle` 並可回傳 `Continue` / `End` | 「結束前檢查」「改檔後 lint」原本只能在應用程式中實作 |
+| 模型層叫 `ai`，對話模型叫 `ChatModel`；四種模型各自一個介面 | 模型層也容納分類、圖片、embedding，`llm` 不再準確，`ai.Model` 會被讀成總稱；合併介面會逼實作替不支援的方法寫空殼 |
+| 文件是一種 `Part` | 與圖片一樣跟著訊息走、需要重播與正規化，沿用同一套 transcript 修正與儲存 |
+| `ai/otelmodel`、`ai/aitest` 放在 `ai` 下 | 放置規則：只用 `ai` module 的服務（LLM Proxy）不裝框架也能追蹤與測試 |
+| provider adapter 用官方 SDK（沒有官方 Go SDK 的協定例外） | 不自行維護 HTTP/SSE 協定；SDK 會讀環境變數時，adapter 明確給每個設定，金鑰不會交給別的 provider |

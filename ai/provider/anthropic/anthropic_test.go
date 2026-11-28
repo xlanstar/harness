@@ -1,0 +1,90 @@
+package anthropic
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/futurenestit/harness/ai"
+)
+
+// sampleStream is a short text reply that reports a cost.
+const sampleStream = `event: message_start
+data: {"type":"message_start","message":{"model":"claude-x-20250101","usage":{"input_tokens":10,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"hi"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2,"cost":0.5}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+
+// env clears the variables New reads, then sets kv.
+func env(t *testing.T, kv ...string) {
+	t.Helper()
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
+		t.Setenv(k, "")
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		t.Setenv(kv[i], kv[i+1])
+	}
+}
+
+func TestNew(t *testing.T) {
+	type got struct{ path, auth, key string }
+	var g got
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g = got{r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("x-api-key")}
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, sampleStream)
+	}))
+	defer srv.Close()
+	for name, tc := range map[string]struct {
+		env    []string
+		apiKey string
+		want   got
+	}{
+		"key":        {[]string{"ANTHROPIC_AUTH_TOKEN", "tok"}, "k", got{"/v1/messages", "", "k"}},
+		"env key":    {[]string{"ANTHROPIC_API_KEY", "env", "ANTHROPIC_AUTH_TOKEN", "tok"}, "", got{"/v1/messages", "", "env"}},
+		"auth token": {[]string{"ANTHROPIC_AUTH_TOKEN", "tok"}, "", got{"/v1/messages", "Bearer tok", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env(t, append(tc.env, "ANTHROPIC_BASE_URL", srv.URL)...)
+			m := New(tc.apiKey, "claude-x")
+			msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if g != tc.want {
+				t.Errorf("request %+v, want %+v", g, tc.want)
+			}
+			// Anthropic reports no cost: none is read.
+			if msg.Provider != Provider || msg.Text() != "hi" || msg.Usage.CostUSD != 0 {
+				t.Errorf("msg = %+v", msg)
+			}
+		})
+	}
+	env(t)
+	if m := New("k", "claude-x"); m.BaseURL != BaseURL || m.Provider != Provider || m.Info().Provider != Provider ||
+		m.Compat.MaxImages != maxImages {
+		t.Fatalf("model = %+v", m)
+	}
+}
+
+func TestNew_catalog(t *testing.T) {
+	env(t)
+	info := New("k", "claude-opus-4-8").Info()
+	want := ai.Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWriteLong: 10}
+	if info.ContextWindow != 1_000_000 || info.MaxOutput != 128_000 || info.Pricing != want {
+		t.Fatalf("info = %+v", info)
+	}
+	// Unknown to the catalog: the adapter's defaults, and no prices.
+	if m := New("k", "claude-x"); m.ContextWindow != 0 || m.MaxOutput != 0 || m.Pricing != (ai.Pricing{}) {
+		t.Fatalf("model = %+v", m)
+	}
+}

@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM call analyzer</title>
+<style>
+:root {
+  --bg: #fff; --fg: #1e293b; --muted: #64748b; --line: #e2e8f0; --panel: #f8fafc; --sel: #e0f2fe;
+  font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f172a; --fg: #e2e8f0; --muted: #94a3b8; --line: #334155; --panel: #1e293b; --sel: #1e3a5f; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); display: flex; flex-direction: column; height: 100vh; }
+header { display: flex; gap: 16px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; }
+select, input { font: inherit; }
+.muted { color: var(--muted); }
+#legend { display: flex; gap: 10px; flex-wrap: wrap; padding: 4px 14px; font-size: 12px; }
+#legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 2px; background: var(--c); vertical-align: -1px; }
+#chart { padding: 4px 14px; min-height: 60px; }
+#chart svg { display: block; color: var(--fg); }
+#chart .bar { cursor: pointer; }
+#chart .bar:hover rect { opacity: .8; }
+main { flex: 1; display: grid; grid-template-columns: minmax(420px, 44%) 1fr; min-height: 0; border-top: 1px solid var(--line); }
+#list { overflow: auto; border-right: 1px solid var(--line); }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
+th { position: sticky; top: 0; background: var(--panel); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--panel); }
+tbody tr.sel { background: var(--sel); }
+.badge { display: inline-block; padding: 0 6px; border-radius: 9px; color: #fff; font-size: 11px; margin-right: 3px; background: var(--c); }
+#detail { overflow: auto; padding: 10px 16px 40px; }
+#detail h2 { font-size: 15px; margin: 4px 0 10px; }
+#detail h3 { font-size: 13px; margin: 18px 0 6px; display: flex; gap: 10px; align-items: center; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
+.card b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.card small { color: var(--muted); }
+.banner { padding: 6px 10px; border-radius: 6px; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--line); }
+.banner.err { border-color: #dc2626; color: #dc2626; }
+.stack { display: flex; height: 18px; border-radius: 4px; overflow: hidden; background: var(--panel); }
+.stack span { background: var(--c); }
+.comp td { padding: 2px 8px; }
+.comp td:first-child::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--c); vertical-align: -1px; }
+.prefix { background: var(--panel); border-left: 4px solid var(--c); padding: 6px 10px; border-radius: 4px; }
+.msg { border-bottom: 1px solid var(--line); }
+.mhead { display: grid; grid-template-columns: 34px 78px 38px 64px 90px 1fr; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; }
+.mhead:hover { background: var(--panel); }
+.idx, .tok { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.role { color: #fff; border-radius: 4px; padding: 0 5px; text-align: center; font-size: 11px; background: var(--c); }
+.new { color: #16a34a; font-size: 11px; font-weight: 600; }
+.mini { height: 6px; background: var(--panel); border-radius: 3px; overflow: hidden; }
+.mini span { display: block; height: 100%; background: var(--c); }
+.preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parts { padding: 4px 0 8px 42px; }
+.part { margin: 4px 0; }
+.phead { font-size: 11px; color: var(--muted); }
+.chip { color: #fff; border-radius: 4px; padding: 0 5px; margin-right: 4px; background: var(--c); }
+pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; white-space: pre-wrap; word-break: break-word; max-height: 480px; overflow: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+details summary { cursor: pointer; }
+.tool { padding: 2px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LLM calls</h1>
+  <label>Label <select id="label"><option value="">all</option></select></label>
+  <label><input type="checkbox" id="follow" checked> follow latest</label>
+  <span id="totals" class="muted"></span>
+</header>
+<div id="legend"></div>
+<div id="chart"></div>
+<main>
+  <div id="list">
+    <table>
+      <thead><tr>
+        <th>#</th><th>label</th><th>time</th><th class="num">input</th><th class="num">cache</th>
+        <th class="num">Δ msgs</th><th>prefix</th><th class="num">out</th><th class="num">cost</th><th class="num">ms</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div id="detail"><p class="muted">Waiting for model calls…</p></div>
+</main>
+<script>
+"use strict";
+const COLORS = {
+  tools: "#8b5cf6", system: "#64748b", user: "#3b82f6", assistant: "#10b981",
+  thinking: "#f59e0b", tool_call: "#14b8a6", tool_result: "#ef4444", image: "#ec4899",
+};
+const CATS = Object.keys(COLORS);
+const STATUS = {
+  first: ["first", "#94a3b8"], append: ["append", "#16a34a"],
+  tools_changed: ["tools changed", "#ea580c"], rewritten: ["rewritten", "#dc2626"],
+};
+const MAX_CLIENT_RECORDS = 5000;
+
+let records = [], lastSeq = 0, selected = null, labelFilter = "", sortBySize = false;
+const details = new Map();
+const labels = new Set();
+const $ = id => document.getElementById(id);
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false && k !== "") e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+function svg(tag, attrs, ...kids) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids) e.append(k);
+  return e;
+}
+const fmt = n => (n ?? 0).toLocaleString();
+const pct = x => (x * 100).toFixed(x > 0 && x < 0.01 ? 2 : x > 0 && x < 0.1 ? 1 : 0) + "%";
+const hit = x => (x * 100).toFixed(2) + "%"; // cache hit rate
+const usd = x => x ? "$" + (x < 0.01 ? x.toFixed(4) : x.toFixed(3)) : "–";
+const inputOf = r => r.analysis.input || r.analysis.estimated;
+const visible = () => labelFilter ? records.filter(r => r.label === labelFilter) : records;
+const roleCat = role => ({ system: "system", assistant: "assistant", tool: "tool_result" })[role] || "user";
+const badge = (text, color) => el("span", { class: "badge", style: `--c:${color}` }, text);
+
+function statusBadges(r) {
+  const st = STATUS[r.analysis.prefix.status] || [r.analysis.prefix.status, "#94a3b8"];
+  return [badge(st[0], st[1]), r.error && badge("error", "#dc2626"), r.aborted && badge("aborted", "#64748b")];
+}
+
+function select(seq) {
+  selected = seq;
+  $("follow").checked = false;
+  history.replaceState(null, "", "#" + seq);
+  render();
+}
+
+function addLabel(label) {
+  if (labels.has(label)) return;
+  labels.add(label);
+  $("label").append(el("option", { value: label }, label));
+}
+
+async function poll() {
+  try {
+    const res = await fetch("api/records?after=" + lastSeq, { cache: "no-store" });
+    if (res.ok) {
+      const list = await res.json();
+      if (list.length) {
+        for (const r of list) { records.push(r); lastSeq = r.seq; addLabel(r.label); }
+        if (records.length > MAX_CLIENT_RECORDS) records = records.slice(-MAX_CLIENT_RECORDS);
+        followLatest();
+        render();
+      }
+    }
+  } catch (e) { /* server gone; keep trying */ }
+  setTimeout(poll, 2000);
+}
+
+function followLatest() {
+  if (!$("follow").checked) return;
+  const v = visible();
+  if (v.length) selected = v[v.length - 1].seq;
+}
+
+// A link to #seq opens that call.
+const linked = Number(location.hash.slice(1));
+if (linked > 0) { selected = linked; $("follow").checked = false; }
+
+function render() {
+  renderTotals();
+  renderChart();
+  renderList();
+  renderDetail();
+}
+
+function renderTotals() {
+  const v = visible();
+  let input = 0, output = 0, cost = 0, read = 0, reported = 0;
+  for (const r of v) {
+    const u = r.usage || {};
+    output += u.output || 0; cost += u.costUSD || 0; read += u.cacheRead || 0;
+    reported += r.analysis.input || 0; input += inputOf(r);
+  }
+  $("totals").textContent = `${v.length} calls · ${fmt(input)} input · ${fmt(output)} output · ` +
+    `cache hit ${reported ? hit(read / reported) : "–"} · ${usd(cost)}`;
+}
+
+function renderLegend() {
+  $("legend").replaceChildren(
+    ...CATS.map(c => el("span", { style: `--c:${COLORS[c]}` }, c)),
+    el("span", { class: "muted", style: "--c:transparent" }, "· dashed: cache read · strip: prefix status"),
+  );
+}
+
+function renderChart() {
+  const box = $("chart");
+  const v = visible();
+  if (!v.length) { box.replaceChildren(el("p", { class: "muted" }, "Waiting for model calls…")); return; }
+  const W = box.clientWidth - 28 || 800, H = 150;
+  const shown = v.slice(-Math.max(1, Math.floor(W / 3)));
+  const bw = Math.max(3, Math.min(28, W / shown.length));
+  let max = 1;
+  for (const r of shown) max = Math.max(max, inputOf(r));
+  const s = svg("svg", { width: W, height: H + 10, viewBox: `0 0 ${W} ${H + 10}` });
+  shown.forEach((r, i) => {
+    const total = inputOf(r), k = (total / (r.analysis.estimated || 1)) * (H - 4) / max;
+    const x = i * bw + 0.5, w = Math.max(1, bw - 1);
+    const g = svg("g", { class: "bar", onclick: () => select(r.seq) });
+    g.append(svg("rect", { x, y: 0, width: w, height: H, fill: "transparent" }));
+    let y = H;
+    for (const c of CATS) {
+      const n = r.analysis.composition?.[c];
+      if (!n) continue;
+      const h = n * k;
+      y -= h;
+      g.append(svg("rect", { x, y, width: w, height: h, fill: COLORS[c] }));
+    }
+    const read = r.usage?.cacheRead || 0;
+    if (read) {
+      const h = read * (H - 4) / max;
+      g.append(svg("rect", { x: x + 0.5, y: H - h, width: Math.max(0, w - 1), height: h, fill: "none",
+        stroke: "currentColor", "stroke-opacity": 0.6, "stroke-dasharray": "2 2" }));
+    }
+    const st = STATUS[r.analysis.prefix.status];
+    g.append(svg("rect", { x, y: H + 3, width: w, height: 6, fill: r.error ? "#dc2626" : (st ? st[1] : "#94a3b8") }));
+    if (r.seq === selected) {
+      g.append(svg("rect", { x: x - 0.5, y: 0.5, width: w + 1, height: H + 9, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }));
+    }
+    const t = svg("title");
+    t.textContent = `#${r.seq} ${r.label}\n${fmt(total)} input tokens${r.analysis.input ? "" : " (estimated)"}` +
+      `\ncache hit ${r.analysis.input ? hit(r.analysis.cacheHitRate || 0) : "–"}\n${st ? st[0] : ""}`;
+    g.append(t);
+    s.append(g);
+  });
+  box.replaceChildren(s);
+}
+
+function renderList() {
+  const rows = visible().map(r => {
+    const p = r.analysis.prefix, u = r.usage || {};
+    return el("tr", { class: r.seq === selected ? "sel" : "", onclick: () => select(r.seq) },
+      el("td", {}, r.seq),
+      el("td", {}, r.label),
+      el("td", {}, new Date(r.start).toLocaleTimeString()),
+      el("td", { class: "num", title: r.analysis.input ? "reported" : "estimated" }, fmt(inputOf(r)) + (r.analysis.input ? "" : "~")),
+      el("td", { class: "num" }, r.analysis.input ? hit(r.analysis.cacheHitRate || 0) : "–"),
+      el("td", { class: "num" }, (p.added ? "+" + p.added : "") + (p.dropped ? " −" + p.dropped : "")),
+      el("td", {}, statusBadges(r)),
+      el("td", { class: "num" }, fmt(u.output)),
+      el("td", { class: "num" }, usd(u.costUSD)),
+      el("td", { class: "num" }, fmt(r.durationMs)));
+  });
+  $("rows").replaceChildren(...rows);
+  if ($("follow").checked) $("rows").querySelector("tr.sel")?.scrollIntoView({ block: "nearest" });
+}
+
+async function renderDetail(force) {
+  const box = $("detail");
+  if (selected == null) { box.replaceChildren(el("p", { class: "muted" }, "Select a call.")); delete box.dataset.seq; return; }
+  const seq = selected;
+  if (!force && box.dataset.seq === String(seq)) return; // keep what the user expanded
+  let d = details.get(seq);
+  if (!d) {
+    try {
+      const res = await fetch("api/records/" + seq, { cache: "no-store" });
+      if (!res.ok) { box.replaceChildren(el("p", { class: "muted" }, "This call is no longer kept.")); box.dataset.seq = seq; return; }
+      d = await res.json();
+    } catch (e) { return; }
+    details.set(seq, d);
+    if (details.size > 50) details.delete(details.keys().next().value);
+  }
+  if (seq !== selected) return; // the selection changed while loading
+  box.dataset.seq = seq;
+  box.replaceChildren(...detailView(d));
+}
+
+function card(title, value, sub) {
+  return el("div", { class: "card" }, el("small", {}, title), el("b", {}, value), el("small", {}, sub || ""));
+}
+
+function detailView(d) {
+  const r = d.record, a = r.analysis, u = r.usage || {}, p = a.prefix;
+  const out = [];
+  out.push(el("h2", {}, `#${r.seq} · ${r.label} · ${r.answeredBy || r.model || r.modelRef || "model"}`,
+    r.provider ? el("span", { class: "muted" }, " via " + r.provider) : null, " ", statusBadges(r)));
+  if (r.error) out.push(el("div", { class: "banner err" }, "Error: " + r.error));
+  if (r.aborted) out.push(el("div", { class: "banner" }, "The caller stopped reading before the end of the stream."));
+  out.push(el("div", { class: "cards" },
+    card("Input tokens", a.input ? fmt(a.input) : "–", `estimated ${fmt(a.estimated)}`),
+    card("Cache hit", a.input ? hit(a.cacheHitRate || 0) : "–",
+      `read ${fmt(u.cacheRead)} · write ${fmt(u.cacheWrite)} · uncached ${fmt(u.input)}`),
+    card("Output tokens", fmt(u.output), r.stopReason || ""),
+    card("Context window", r.contextWindow ? pct(a.windowUsage || 0) : "–",
+      r.contextWindow ? `${fmt(a.contextTokens)} of ${fmt(r.contextWindow)}` : "window unknown"),
+    card("Cost", usd(u.costUSD), r.modelRef ? "model ref " + r.modelRef : ""),
+    card("Latency", `${fmt(r.durationMs)} ms`, r.firstChunkMs ? `first chunk ${fmt(r.firstChunkMs)} ms` : ""),
+    card("Request", `${a.messageCount} msgs · ${a.toolCount} tools`,
+      [r.thinking && "thinking " + r.thinking, r.maxTokens && "max out " + fmt(r.maxTokens)].filter(Boolean).join(" · ")),
+  ));
+
+  out.push(el("h3", {}, "Context composition", el("span", { class: "muted" }, "estimated tokens")));
+  const comp = a.composition || {};
+  const total = CATS.reduce((n, c) => n + (comp[c] || 0), 0) || 1;
+  out.push(el("div", { class: "stack" }, CATS.filter(c => comp[c]).map(c =>
+    el("span", { style: `--c:${COLORS[c]};width:${(comp[c] / total * 100).toFixed(2)}%`, title: `${c} ${fmt(comp[c])}` }))));
+  out.push(el("table", { class: "comp" }, CATS.filter(c => comp[c]).map(c =>
+    el("tr", {}, el("td", { style: `--c:${COLORS[c]}` }, c), el("td", { class: "num" }, fmt(comp[c])),
+      el("td", { class: "num muted" }, pct(comp[c] / total))))));
+
+  out.push(el("h3", {}, "Prefix and cache"));
+  const st = STATUS[p.status] || ["", "#94a3b8"];
+  out.push(el("div", { class: "prefix", style: `--c:${st[1]}` }, prefixText(r, p)));
+
+  out.push(el("h3", {}, `Messages (${d.messages.length})`,
+    el("label", { class: "muted" }, el("input", { type: "checkbox", checked: sortBySize, onchange: e => { sortBySize = e.target.checked; renderDetail(true); } }), " largest first")));
+  out.push(messagesView(d));
+
+  const stats = a.sections || [];
+  if (stats.length || a.sectionsRemoved?.length) {
+    const tt = stats.reduce((n, x) => n + x.tokens, 0);
+    out.push(el("h3", {}, `Sections (${stats.length})`, el("span", { class: "muted" }, `~${fmt(tt)} tokens`)));
+    out.push(sectionsView(d, a));
+  }
+
+  if (d.tools.length) {
+    const tt = d.tools.reduce((n, t) => n + (t?.tokens || 0), 0);
+    out.push(el("h3", {}, `Tool declarations (${d.tools.length})`, el("span", { class: "muted" }, `~${fmt(tt)} tokens`)));
+    out.push(toolsView(d.tools, p));
+  }
+
+  out.push(el("h3", {}, "Response"));
+  out.push(d.response ? el("div", { class: "parts", style: "padding-left:0" }, d.response.parts.map(partView))
+    : el("p", { class: "muted" }, "No content."));
+  return out;
+}
+
+function prefixText(r, p) {
+  const a = r.analysis, u = r.usage || {};
+  const list = (title, names) => names?.length ? ` ${title}: ${names.join(", ")}.` : "";
+  let s;
+  switch (p.status) {
+    case "first":
+      s = "First call of this label: there is nothing to compare with.";
+      break;
+    case "append":
+      s = `Compared with #${p.previous}: all ${fmt(p.kept)} previous messages are unchanged and ${p.added} were added. ` +
+        `About ${fmt(p.keptTokens)} tokens of prefix can come from the prompt cache.`;
+      break;
+    case "tools_changed":
+      s = `The tool declarations changed since #${p.previous}. They come first in the prompt cache, so the cached prefix is lost.` +
+        list("Added", p.toolsAdded) + list("Removed", p.toolsRemoved) + list("Modified", p.toolsModified) +
+        (p.toolsMoved ? " The declarations were reordered." : "") +
+        ` ${fmt(p.kept)} leading messages are unchanged, ${p.dropped} dropped or changed, ${p.added} added.`;
+      break;
+    case "rewritten":
+      s = `Compared with #${p.previous}, message ${p.kept + 1} is different: ${p.dropped} earlier message(s) were dropped or changed ` +
+        `and ${p.added} added (compaction, a ContextEdit, or a transient change by middleware). ` +
+        `Only the first ${fmt(p.kept)} messages (~${fmt(p.keptTokens)} tokens with the tools) can come from the cache.`;
+      break;
+    default:
+      s = p.status;
+  }
+  if (a.input && p.keptTokens > 1024 && (u.cacheRead || 0) < p.keptTokens * 0.5) {
+    s += " The provider reported little cache reading for this unchanged prefix: the cache may have expired, " +
+      "the prefix may be under the provider's minimum, or the provider may need explicit cache breakpoints.";
+  }
+  return s;
+}
+
+function messagesView(d) {
+  const p = d.record.analysis.prefix;
+  const max = Math.max(1, ...d.messages.map(m => m?.tokens || 0));
+  const items = d.messages.map((m, i) => ({ m, i }));
+  if (sortBySize) items.sort((x, y) => (y.m?.tokens || 0) - (x.m?.tokens || 0));
+  return el("div", {}, items.map(({ m, i }) => messageRow(m, i, max, p.status !== "first" && i >= p.kept)));
+}
+
+function messageRow(m, i, max, fresh) {
+  if (!m) return el("div", { class: "msg" }, el("div", { class: "mhead" }, el("span", { class: "idx" }, i + 1), el("span", { class: "muted" }, "(not kept)")));
+  const color = COLORS[roleCat(m.role)];
+  const body = el("div", { class: "parts" }, m.parts.map(partView));
+  body.hidden = true;
+  const head = el("div", { class: "mhead", onclick: () => { body.hidden = !body.hidden; } },
+    el("span", { class: "idx" }, i + 1),
+    el("span", { class: "role", style: `--c:${color}` }, m.role),
+    el("span", { class: "new" }, fresh ? "new" : ""),
+    el("span", { class: "tok" }, fmt(m.tokens)),
+    el("span", { class: "mini" }, el("span", { style: `--c:${color};width:${(m.tokens / max * 100).toFixed(1)}%` })),
+    el("span", { class: "preview" }, preview(m)));
+  return el("div", { class: "msg" }, head, body);
+}
+
+function preview(m) {
+  const bits = [];
+  if (m.role === "tool") bits.push(`← ${m.toolName || m.toolCallId}${m.isError ? " (error)" : ""}: `);
+  for (const p of m.parts) {
+    if (p.toolCall) bits.push(`→ ${p.toolCall.name}(${JSON.stringify(p.toolCall.args) || ""}) `);
+    else if (p.type === "image") bits.push("[image] ");
+    else if (p.type === "thinking") bits.push("[thinking] ");
+    else if (p.text) bits.push(p.text + " ");
+  }
+  const s = bits.join("").replace(/\s+/g, " ").trim();
+  return s.length > 240 ? s.slice(0, 240) + "…" : s;
+}
+
+function partView(p) {
+  const head = el("div", { class: "phead" },
+    el("span", { class: "chip", style: `--c:${COLORS[p.category] || "#94a3b8"}` }, p.category),
+    `~${fmt(p.tokens)} tokens`,
+    p.signatureBytes ? ` · signature ${fmt(p.signatureBytes)} B` : "",
+    p.redacted ? " · redacted" : "");
+  let body;
+  if (p.toolCall) body = `${p.toolCall.name}  (${p.toolCall.id})\n${JSON.stringify(p.toolCall.args, null, 2)}`;
+  else if (p.type === "image") body = [p.mediaType, p.url, p.bytes && fmt(p.bytes) + " bytes"].filter(Boolean).join("  ");
+  else if (p.type === "thinking" && p.redacted) body = `[redacted thinking: ${fmt(p.bytes)} bytes]`;
+  else body = p.text || "";
+  return el("div", { class: "part" }, head, el("pre", {}, body));
+}
+
+const LOCATION = {
+  prefix: ["in prefix", "#16a34a"],
+  appended: ["appended", "#3b82f6"],
+  missing: ["not in request", "#dc2626"],
+};
+
+function sectionsView(d, a) {
+  const stats = a.sections || [];
+  const max = Math.max(1, ...stats.map(x => x.tokens));
+  const input = a.estimated || 1;
+  const box = el("div", {}, stats.map((x, i) => {
+    const sec = d.sections[i];
+    const loc = LOCATION[x.location] || [x.location, "#94a3b8"];
+    const where = x.location === "appended" ? `${loc[0]} at message ${x.message + 1}` : loc[0];
+    let note = "";
+    if (x.location === "appended") {
+      note = "Added or changed after the prefix was written: the new text is appended at the tail and the prefix keeps " +
+        "the earlier text, if any, so the prompt cache still holds until the next compaction.";
+    } else if (x.location === "missing") {
+      note = "Its text is in no system message: middleware may have rewritten it, or the analyzer is not the last extension.";
+    }
+    return el("details", { class: "tool" },
+      el("summary", {}, `${i + 1}. ${x.name} `,
+        el("span", { class: "muted" }, `~${fmt(x.tokens)} tokens · ${pct(x.tokens / input)} of input `),
+        el("span", { class: "mini", style: "display:inline-block;width:80px;vertical-align:middle;margin-right:6px" },
+          el("span", { style: `--c:${COLORS.system};width:${(x.tokens / max * 100).toFixed(1)}%` })),
+        badge(where, loc[1]),
+        x.change && badge(x.change, "#ea580c")),
+      note && el("p", { class: "muted", style: "margin:2px 0" }, note),
+      el("pre", {}, sec ? sec.text : "(not kept)"));
+  }));
+  if (a.sectionsRemoved?.length) {
+    box.append(el("p", { class: "muted" }, "Removed since the previous call: " + a.sectionsRemoved.join(", ") +
+      ". The prefix keeps their text; the model was told they no longer apply."));
+  }
+  return box;
+}
+
+function toolsView(tools, p) {
+  const added = new Set(p.toolsAdded || []), modified = new Set(p.toolsModified || []);
+  const box = el("div", {}, tools.map((t, i) => {
+    if (!t) return el("div", { class: "tool muted" }, `${i + 1}. (not kept)`);
+    return el("details", { class: "tool" },
+      el("summary", {}, `${i + 1}. ${t.name} `, el("span", { class: "muted" }, `~${fmt(t.tokens)} tokens `),
+        added.has(t.name) && badge("added", "#ea580c"), modified.has(t.name) && badge("modified", "#ea580c")),
+      el("pre", {}, (t.description || "") + (t.schema ? "\n\n" + JSON.stringify(t.schema, null, 2) : "")));
+  }));
+  if (p.toolsRemoved?.length) box.append(el("p", { class: "muted" }, "Removed since the previous call: " + p.toolsRemoved.join(", ")));
+  return box;
+}
+
+$("label").addEventListener("change", e => { labelFilter = e.target.value; followLatest(); render(); });
+$("follow").addEventListener("change", () => { followLatest(); render(); });
+addEventListener("resize", renderChart);
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown" && e.key !== "j" && e.key !== "k") return;
+  const v = visible();
+  if (!v.length) return;
+  let i = v.findIndex(r => r.seq === selected);
+  i = (e.key === "ArrowUp" || e.key === "k") ? Math.max(0, i - 1) : Math.min(v.length - 1, i + 1);
+  e.preventDefault();
+  select(v[i].seq);
+  $("rows").querySelector("tr.sel")?.scrollIntoView({ block: "nearest" });
+});
+renderLegend();
+poll();
+</script>
+</body>
+</html>

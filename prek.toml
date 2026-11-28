@@ -1,0 +1,58 @@
+default_install_hook_types = ["pre-commit"]
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace", args = ["--markdown-linebreak-ext=md"] },
+  { id = "end-of-file-fixer" },
+  { id = "mixed-line-ending", args = ["--fix=lf"] },
+  { id = "check-merge-conflict" },
+  { id = "check-case-conflict" },
+  { id = "check-added-large-files", args = ["--maxkb=1024"] },
+  { id = "check-json" },
+  { id = "check-toml" },
+  { id = "check-yaml" },
+  # The vendored skill docs show example keys on purpose.
+  { id = "detect-private-key", exclude = '^\.agents/skills/' },
+]
+
+# Pinned rather than `system` so every machine lints with the same version.
+# ai/ is a separate module that `./...` skips; ai/prek.toml lints it.
+[[repos]]
+repo = "https://github.com/golangci/golangci-lint"
+rev = "v2.15.0"
+hooks = [
+  { id = "golangci-lint-config-verify", name = "Go lint config is valid" },
+  # prek's Go may be older than go.mod requires; let Go fetch the right toolchain.
+  # fmt walks directories, not modules, so it formats ai/ too.
+  { id = "golangci-lint-fmt", name = "Go formatting", env = { GOTOOLCHAIN = "auto" } },
+  # `-full` because the diff-only hook misses cross-file linters like `unused`;
+  # it lints the whole module, so a new go.mod or config lints again too.
+  # ai/ changes match as well: this module builds against it via `replace`.
+  { id = "golangci-lint-full", name = "Go lint", env = { GOTOOLCHAIN = "auto" }, types = ["file"], files = '(\.go|(^|/)go\.(mod|sum)|^\.golangci\.yml)$' },
+  # extension/bash has a `!unix` fallback that a macOS or Linux run never compiles.
+  { id = "golangci-lint-full", name = "Go lint (Windows)", env = { GOTOOLCHAIN = "auto", GOOS = "windows" }, types = ["file"], files = '(\.go|(^|/)go\.(mod|sum)|^\.golangci\.yml)$' },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "go-mod-tidy"
+name = "go.mod and go.sum are tidy"
+language = "system"
+entry = "go mod tidy -diff"
+# ai/'s requirements flow into this go.sum through `replace`.
+files = '(\.go|go\.mod|go\.sum)$'
+pass_filenames = false
+
+# Known vulnerabilities reachable from our code, in dependencies or the
+# standard library. It downloads the database, so it runs only when the
+# dependencies or the toolchain (the `go` line) change; pinned like golangci-lint.
+[[repos.hooks]]
+id = "govulncheck"
+name = "Go vulnerabilities (govulncheck)"
+language = "system"
+entry = "go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./..."
+files = '^(ai/)?go\.(mod|sum)$'
+pass_filenames = false

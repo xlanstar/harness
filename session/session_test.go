@@ -1,0 +1,288 @@
+package session_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/futurenestit/harness/agent"
+	"github.com/futurenestit/harness/ai"
+	. "github.com/futurenestit/harness/ai/aitest"
+	"github.com/futurenestit/harness/session"
+	"github.com/futurenestit/harness/session/memstore"
+	. "github.com/futurenestit/harness/session/sessiontest"
+)
+
+// ext adapts a function to session.Extension.
+type ext func(b *session.Builder) error
+
+func (f ext) Install(b *session.Builder) error { return f(b) }
+
+func model(m ai.ChatModel) session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.AddModel("main", m)
+		b.AddSection("base", "You are a test agent.")
+		return nil
+	})
+}
+
+func tools(ts ...agent.Tool) session.Extension {
+	return ext(func(b *session.Builder) error {
+		for _, t := range ts {
+			b.AddTool(t)
+		}
+		return nil
+	})
+}
+
+func send(id, text string) session.Send {
+	return session.Send{ID: id, Msg: ai.UserText(text)}
+}
+
+func open(t *testing.T, st session.Store, exts ...session.Extension) *session.Session {
+	t.Helper()
+	sess, err := session.Open(context.Background(), st, "", exts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+func do(t *testing.T, sess *session.Session, cmds ...session.Command) {
+	t.Helper()
+	for _, c := range cmds {
+		if err := sess.Do(context.Background(), c); err != nil {
+			t.Fatalf("Do(%T): %v", c, err)
+		}
+	}
+}
+
+func drain(t *testing.T, sess *session.Session) []agent.Event {
+	t.Helper()
+	evs, err := Drain(context.Background(), sess)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	return evs
+}
+
+func last(evs []agent.Event) agent.Event { return evs[len(evs)-1] }
+
+func roles(msgs []ai.Message) string {
+	var out []string
+	for _, m := range msgs {
+		out = append(out, string(m.Role))
+	}
+	return strings.Join(out, ",")
+}
+
+func kinds(st *memstore.Store) string {
+	var out []string
+	for _, s := range st.Steps() {
+		out = append(out, string(s.Kind))
+	}
+	return strings.Join(out, ",")
+}
+
+func TestSimpleTurn(t *testing.T) {
+	m := Script(Reply("hello there"))
+	st := memstore.New()
+	persona := ext(func(b *session.Builder) error { b.AddSection("persona", "You are terse."); return nil })
+	sess := open(t, st, model(m), persona)
+	want := "You are a test agent.\n\nYou are terse."
+	do(t, sess, send("u1", "hi"))
+	evs := drain(t, sess)
+
+	if e := last(evs); e.Kind != agent.Done || e.Text != "hello there" || e.Reason != agent.ReasonStop {
+		t.Fatalf("last event = %+v", e)
+	}
+	var text strings.Builder
+	for _, e := range evs {
+		if e.Kind == agent.TextDelta {
+			text.WriteString(e.Text)
+		}
+	}
+	if text.String() != "hello there" {
+		t.Fatalf("deltas = %q", text.String())
+	}
+	s := sess.State()
+	if !s.Settled || roles(s.Messages) != "system,user,assistant" {
+		t.Fatalf("state: settled=%v roles=%s", s.Settled, roles(s.Messages))
+	}
+	if got := kinds(st); got != "message,loadout,message,settled" {
+		t.Fatalf("steps = %s", got)
+	}
+	req := m.Requests()[0]
+	if req.Messages[0].Text() != want || req.Model != "fake-1" {
+		t.Fatalf("request = %+v", req)
+	}
+
+	// Settled and no new input: Done at once, nothing written.
+	n := st.Len()
+	evs = drain(t, open(t, st, model(m), persona))
+	if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonSettled || e.Text != "hello there" {
+		t.Fatalf("rerun = %+v", e)
+	}
+	if st.Len() != n {
+		t.Fatal("rerun wrote steps")
+	}
+	// Send is idempotent by ID.
+	sess = open(t, st, model(m), persona)
+	do(t, sess, send("u1", "hi"))
+	if st.Len() != n {
+		t.Fatal("duplicate send was written")
+	}
+}
+
+func TestDoValidation(t *testing.T) {
+	sess := open(t, memstore.New(), model(Script()))
+	for _, c := range []session.Command{
+		session.Continue{},
+		session.End{},
+		session.SetTools{Enable: []string{"x"}},
+		session.EditContext{},
+		session.AppendCustom{},
+		session.Compact{},
+		nil,
+		session.Send{Msg: ai.UserText("hi"), Mode: session.Mode(42)},
+	} {
+		if err := sess.Do(context.Background(), c); err == nil {
+			t.Errorf("Do(%T) accepted", c)
+		}
+	}
+	if _, err := session.Open(context.Background(), memstore.New(), ""); err == nil {
+		t.Error("Open without model succeeded")
+	}
+	dup := tools(Echo("x"), Echo("x"))
+	if _, err := session.Open(context.Background(), memstore.New(), "", model(Script()), dup); err == nil {
+		t.Error("duplicate tools accepted")
+	}
+}
+
+func approval() session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
+			if !call.Spec.Annotations.MayDestroy() {
+				return agent.Allow()
+			}
+			if p, ok := agent.ResumeFrom(ctx); ok {
+				var d struct{ Approved bool }
+				_ = json.Unmarshal(p, &d)
+				if d.Approved {
+					return agent.Allow()
+				}
+				return agent.Block("denied: " + call.Name)
+			}
+			return agent.Verdict{Suspend: &agent.Suspend{Reason: "approval", Detail: agent.JSON(call.Args)}}
+		})
+		return nil
+	})
+}
+
+func TestGateSuspendResume(t *testing.T) {
+	var deletes atomic.Int32
+	del := Tool{
+		ToolSpec: agent.ToolSpec{Name: "rm", Annotations: agent.Annotations{Destructive: true}},
+		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+			if _, ok := agent.ResumeFrom(ctx); ok {
+				return agent.ErrorResult("tool must not see the gate's payload")
+			}
+			deletes.Add(1)
+			return agent.TextResult("deleted")
+		},
+	}
+	exts := func(m ai.ChatModel) []session.Extension {
+		return []session.Extension{model(m), approval(), tools(del, Echo("echo"))}
+	}
+	for _, approve := range []bool{true, false} {
+		deletes.Store(0)
+		m := Script(Calls("", Call("c1", "rm", `{}`), Call("c2", "echo", `{"text":"hi"}`)), Reply("finished"))
+		st := memstore.New()
+		sess := open(t, st, exts(m)...)
+		do(t, sess, send("u", "clean up"))
+		evs := drain(t, sess)
+		if e := last(evs); e.Kind != agent.Suspended || len(e.Pending) != 1 || e.Pending[0] != "c1" {
+			t.Fatalf("expected suspension, got %+v", e)
+		}
+		s := sess.State()
+		if len(s.Pending) != 1 || s.Pending[0].Reason != "approval" || s.Settled {
+			t.Fatalf("pending = %+v", s.Pending)
+		}
+		if roles(s.Messages) != "system,user,assistant,tool" { // echo ran
+			t.Fatalf("roles = %s", roles(s.Messages))
+		}
+		// Rerun without Resume: still suspended.
+		if e := last(drain(t, open(t, st, exts(m)...))); e.Kind != agent.Suspended {
+			t.Fatalf("rerun = %+v", e)
+		}
+
+		// A new process resumes.
+		sess = open(t, st, exts(m)...)
+		do(t, sess, session.Resume{CallID: "c1", Payload: agent.JSON(map[string]bool{"Approved": approve})})
+		evs = drain(t, sess)
+		if e := last(evs); e.Kind != agent.Done || e.Text != "finished" {
+			t.Fatalf("after resume = %+v", e)
+		}
+		s = sess.State()
+		if roles(s.Messages) != "system,user,assistant,tool,tool,assistant" {
+			t.Fatalf("roles = %s", roles(s.Messages))
+		}
+		// Results stay in the original order.
+		if s.Messages[3].ToolCallID != "c1" || s.Messages[4].ToolCallID != "c2" {
+			t.Fatalf("order = %s,%s", s.Messages[3].ToolCallID, s.Messages[4].ToolCallID)
+		}
+		if approve && (deletes.Load() != 1 || s.Messages[3].Text() != "deleted") {
+			t.Fatalf("approved: deletes=%d result=%q", deletes.Load(), s.Messages[3].Text())
+		}
+		if !approve && (deletes.Load() != 0 || !strings.Contains(s.Messages[3].Text(), "denied")) {
+			t.Fatalf("denied: deletes=%d result=%q", deletes.Load(), s.Messages[3].Text())
+		}
+	}
+}
+
+// ask suspends until resumed and answers with the resume payload.
+var ask = Tool{
+	ToolSpec: agent.ToolSpec{Name: "ask", Replay: agent.ReplaySafe},
+	Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+		if p, ok := agent.ResumeFrom(ctx); ok {
+			return agent.TextResult(string(p))
+		}
+		return agent.Result{Suspend: &agent.Suspend{Reason: "q", Token: "t1"}}
+	},
+}
+
+func TestToolSuspendResume(t *testing.T) {
+	// Idle: the Run ends suspended and a Resume continues it.
+	sess := open(t, memstore.New(), model(Script(Calls("", Call("c1", "ask", `{}`)), Reply("end"))), tools(ask))
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Kind != agent.Suspended {
+		t.Fatalf("got %+v", e)
+	}
+	if p := sess.State().Pending; len(p) != 1 || p[0].Layer != agent.LayerTool || p[0].Token != "t1" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if err := sess.Do(context.Background(), session.Resume{CallID: "zzz"}); err == nil {
+		t.Fatal("resume of unknown call accepted")
+	}
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"blue"`)})
+	if e := last(drain(t, sess)); e.Kind != agent.Done || sess.State().Messages[3].Text() != `"blue"` {
+		t.Fatalf("after resume = %+v", e)
+	}
+
+	// Queued: the answer arrives while the rest of the batch is still running.
+	slow := Tool{ToolSpec: agent.ToolSpec{Name: "slow"}, Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+		_ = sess.Do(ctx, session.Resume{CallID: "c1", Payload: json.RawMessage(`"yes"`)})
+		return agent.TextResult("slow done")
+	}}
+	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "slow", `{}`)), Reply("end"))
+	sess = open(t, memstore.New(), model(m), tools(ask, slow))
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Kind != agent.Done || e.Text != "end" {
+		t.Fatalf("last = %+v", e)
+	}
+	if got := sess.State().Messages[3].Text(); got != `"yes"` {
+		t.Fatalf("c1 = %q", got)
+	}
+}
