@@ -5,8 +5,8 @@
 // a step on the Path, so it survives restarts: a program can quit while a
 // call waits and ask about it when it starts again. The application answers
 // with Answer, which asks a function of its own (a terminal prompt, a
-// message to a reviewer), or with the Commands of Respond when the decision
-// arrives elsewhere (an HTTP request):
+// message to a reviewer), or with the Commands of RespondTo when the
+// decision arrives elsewhere (an HTTP request naming the call):
 //
 //	sess, err := session.Open(ctx, store, head, assistant, tools, approval.Gate{})
 //	for {
@@ -28,6 +28,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/xlanstar/harness/agent"
 	"github.com/xlanstar/harness/session"
@@ -39,6 +42,10 @@ const Name = "approval"
 // AllowType is the type of the Custom step that allows a tool for the rest
 // of the conversation.
 const AllowType = "approval.allow"
+
+// ErrNotWaiting is returned by RespondTo for a call that is not waiting
+// for approval.
+var ErrNotWaiting = errors.New("approval: call is not waiting for approval")
 
 type allowance struct {
 	Tool string `json:"tool"`
@@ -151,6 +158,20 @@ func Respond(call session.PendingCall, d Decision) []session.Command {
 		cmds = append(cmds, Allow(call.Name))
 	}
 	return append(cmds, session.Resume{CallID: call.CallID, Payload: agent.JSON(d)})
+}
+
+// RespondTo returns the Commands answering the call callID with d, as
+// Respond does. It fails, wrapping ErrNotWaiting, unless callID is a call
+// waiting for approval (see Waiting): a decision that arrives with a call
+// ID, from an HTTP request for example, cannot resume a call another
+// extension suspended, and an Always allows the tool the call really uses.
+func RespondTo(st session.State, callID string, d Decision) ([]session.Command, error) {
+	waiting := Waiting(st)
+	i := slices.IndexFunc(waiting, func(call session.PendingCall) bool { return call.CallID == callID })
+	if i < 0 {
+		return nil, fmt.Errorf("%w: %q", ErrNotWaiting, callID)
+	}
+	return Respond(waiting[i], d), nil
 }
 
 // AskFunc asks the user about one call.

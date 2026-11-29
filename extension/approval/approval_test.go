@@ -177,6 +177,60 @@ func TestAlways(t *testing.T) {
 	}
 }
 
+func TestRespondTo(t *testing.T) {
+	var runs atomic.Int32
+	// wait suspends itself, as a tool waiting for something else does.
+	wait := Tool{
+		ToolSpec: agent.ToolSpec{Name: "wait", Annotations: agent.Annotations{ReadOnly: true}, Replay: agent.ReplaySafe},
+		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+			if _, ok := agent.ResumeFrom(ctx); ok {
+				return agent.TextResult("waited")
+			}
+			return agent.Result{Suspend: &agent.Suspend{Reason: "waiting"}}
+		},
+	}
+	m := Script(Calls("", Call("c1", "rm", `{"path":"a"}`), Call("c2", "wait", `{}`)), Reply("done"))
+	sess := open(t, memstore.New(), append(exts(m, &runs), ext(func(b *session.Builder) error {
+		b.AddTool(wait)
+		return nil
+	}))...)
+	if ev := turn(t, sess, "u", "go"); ev.Reason != session.ReasonSuspended || len(ev.Pending) != 2 {
+		t.Fatalf("last event = %+v, want two calls suspended", ev)
+	}
+	for _, id := range []string{"c2", "unknown", ""} {
+		if _, err := approval.RespondTo(sess.State(), id, approval.Decision{Approved: true}); !errors.Is(err, approval.ErrNotWaiting) {
+			t.Fatalf("RespondTo(%q) err = %v, want ErrNotWaiting", id, err)
+		}
+	}
+	cmds, err := approval.RespondTo(sess.State(), "c1", approval.Decision{Always: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmds) != 2 {
+		t.Fatalf("RespondTo = %#v, want the allowance and the Resume", cmds)
+	}
+	if resume, ok := cmds[1].(session.Resume); !ok || resume.CallID != "c1" {
+		t.Fatalf("RespondTo = %#v, want a Resume of c1 last", cmds)
+	}
+	for _, cmd := range cmds {
+		if err := sess.Do(t.Context(), cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !approval.Allowed(sess.State(), "rm") {
+		t.Fatal("rm not allowed")
+	}
+	if _, err := approval.RespondTo(sess.State(), "c1", approval.Decision{}); !errors.Is(err, approval.ErrNotWaiting) {
+		t.Fatalf("RespondTo an answered call: err = %v, want ErrNotWaiting", err)
+	}
+	if err := sess.Do(t.Context(), session.Resume{CallID: "c2"}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := run(t, sess); ev.Reason == session.ReasonSuspended || runs.Load() != 1 {
+		t.Fatalf("last event = %+v, runs = %d; want the turn answered and rm run once", ev, runs.Load())
+	}
+}
+
 func TestAnswerAfterCrashBetweenAllowAndResume(t *testing.T) {
 	m := Script(Calls("", Call("c1", "rm", `{}`)), Reply("done"))
 	base := memstore.New()
