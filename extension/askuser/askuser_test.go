@@ -187,6 +187,96 @@ func TestAnswerStopsOnError(t *testing.T) {
 	}
 }
 
+// startMixed runs until a question (c1, c3) and a call waiting for
+// approval (c2) are suspended.
+func startMixed(t *testing.T) *session.Session {
+	t.Helper()
+	write := Echo("write")
+	write.ToolSpec.Annotations = agent.Annotations{} // may change things: needs approval
+	m := Script(Calls("", ask("c1", databases), Call("c2", "write", `{"text":"x"}`), ask("c3", askuser.Question{Text: "Name?"})), Reply("ok"))
+	tools := ext(func(b *session.Builder) error {
+		b.AddTool(write)
+		return nil
+	})
+	sess, err := session.Open(t.Context(), memstore.New(), "", append(exts(m), tools)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Do(t.Context(), session.Send{ID: "u", Msg: ai.UserText("go")}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := run(t, sess); ev.Reason != session.ReasonSuspended || len(ev.Pending) != 3 {
+		t.Fatalf("last event = %+v, want three calls suspended", ev)
+	}
+	return sess
+}
+
+func TestQuestions(t *testing.T) {
+	sess := startMixed(t)
+	got := askuser.Questions(sess.State())
+	if len(got) != 2 || got[0].CallID != "c1" || got[0].Text != databases.Text || len(got[0].Options) != 2 ||
+		got[1].CallID != "c3" || got[1].Text != "Name?" {
+		t.Fatalf("Questions = %+v, want c1 and c3 without the approval", got)
+	}
+	cmd, err := askuser.RespondTo(sess.State(), "c1", askuser.Reply{Answer: "MySQL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Do(t.Context(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	if got := askuser.Questions(sess.State()); len(got) != 1 || got[0].CallID != "c3" {
+		t.Fatalf("Questions after answering c1 = %+v", got)
+	}
+}
+
+func TestRespondTo(t *testing.T) {
+	sess := startMixed(t)
+	for _, id := range []string{"c2", "unknown", ""} {
+		if _, err := askuser.RespondTo(sess.State(), id, askuser.Reply{Answer: "MySQL"}); !errors.Is(err, askuser.ErrNotWaiting) {
+			t.Fatalf("RespondTo(%q) err = %v, want ErrNotWaiting", id, err)
+		}
+	}
+	cmd, err := askuser.RespondTo(sess.State(), "c1", askuser.Reply{Answer: "MySQL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resume, ok := cmd.(session.Resume); !ok || resume.CallID != "c1" {
+		t.Fatalf("RespondTo = %#v, want a Resume of c1", cmd)
+	}
+	if err := sess.Do(t.Context(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askuser.RespondTo(sess.State(), "c1", askuser.Reply{Answer: "Postgres"}); !errors.Is(err, askuser.ErrNotWaiting) {
+		t.Fatalf("RespondTo an answered call: err = %v, want ErrNotWaiting", err)
+	}
+	cmd, err = askuser.RespondTo(sess.State(), "c3", askuser.Reply{Answer: "Ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Do(t.Context(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range approval.Respond(approval.Waiting(sess.State())[0], approval.Decision{Approved: true}) {
+		if err := sess.Do(t.Context(), cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ev := run(t, sess); ev.Kind != agent.Done || ev.Reason == session.ReasonSuspended {
+		t.Fatalf("last event = %+v, want the turn answered", ev)
+	}
+	want := map[string]string{"c1": "The user answered: MySQL", "c2": "x", "c3": "The user answered: Ada"}
+	results := sess.State().ToolResults()
+	if len(results) != 3 {
+		t.Fatalf("%d results, want 3", len(results))
+	}
+	for _, r := range results {
+		if r.Text() != want[r.CallID] {
+			t.Errorf("result of %s = %q, want %q", r.CallID, r.Text(), want[r.CallID])
+		}
+	}
+}
+
 func TestMatch(t *testing.T) {
 	only := databases
 	only.OptionsOnly = true

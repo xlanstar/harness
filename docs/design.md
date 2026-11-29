@@ -442,7 +442,7 @@ Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4�
 
 ### 9.7 暫停與恢復
 
-長時間任務的工具送出任務後回傳 `Suspend`，任務完成時以 `Resume` 帶回結果；送出以 CallID 去重，工具就能是 `ReplaySafe`。`extension/askuser` 讓模型以問題暫停；**回答由工具驗證**：Payload 可能來自任何地方，所以檢查放在 Resume 後重新進入的工具裡，不合格就再次暫停。
+長時間任務的工具送出任務後回傳 `Suspend`，任務完成時以 `Resume` 帶回結果；送出以 CallID 去重，工具就能是 `ReplaySafe`。`extension/askuser` 讓模型以問題暫停；**回答由工具驗證**：Payload 可能來自任何地方，所以檢查放在 Resume 後重新進入的工具裡，不合格就再次暫停。以 call ID 回答時（例如 HTTP 請求），`RespondTo` 只接受等待回答的 ask_user call：`Resume` 只檢查 call 是否等待中，不檢查是誰暫停的，回答可能被送到別的 Extension 的暫停（例如審批）。
 
 ### 9.8 子 Agent
 

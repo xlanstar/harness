@@ -4,9 +4,8 @@
 // Tool adds the ask_user tool, which suspends its call with the question.
 // The pause is a step on the Path, so the program can quit while a
 // question waits and ask it when it starts again. The application answers
-// as it answers approvals (package approval): with Answer, which asks a
-// function of its own, or with the Command of Respond when the answer
-// arrives elsewhere (an HTTP request):
+// as it answers approvals (package approval), with Answer, which asks a
+// function of its own:
 //
 //	sess, err := session.Open(ctx, store, head, assistant, askuser.Tool{})
 //	for {
@@ -19,6 +18,16 @@
 //		}
 //	}
 //
+// When answers arrive elsewhere, Questions lists what to show, and
+// RespondTo makes the Command for an answer to one call:
+//
+//	// An HTTP handler:
+//	cmd, err := askuser.RespondTo(sess.State(), req.CallID, askuser.Reply{Answer: req.Answer})
+//	if err != nil {
+//		return err // errors.Is(err, askuser.ErrNotWaiting): no such question
+//	}
+//	err = sess.Do(ctx, cmd)
+//
 // The tool checks every answer when the call resumes, wherever it came
 // from. An answer it refuses (blank, or not one of the options of a
 // question that accepts nothing else) is not passed to the model: the call
@@ -29,6 +38,9 @@ package askuser
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/xlanstar/harness/agent"
@@ -38,6 +50,10 @@ import (
 
 // ToolName is the name of the tool.
 const ToolName = "ask_user"
+
+// ErrNotWaiting is returned by RespondTo for a call that is not a question
+// waiting for an answer.
+var ErrNotWaiting = errors.New("askuser: call is not waiting for an answer")
 
 // Question is a question of the model: the tool's arguments, and the Detail
 // of its suspended call.
@@ -169,9 +185,42 @@ func QuestionOf(call session.PendingCall) Question {
 	return q
 }
 
+// Asked is a question waiting for an answer, and the call that asks it.
+type Asked struct {
+	CallID string `json:"call_id"`
+	Question
+}
+
+// Questions returns the questions waiting for an answer, in the order of
+// Waiting.
+func Questions(st session.State) []Asked {
+	var out []Asked
+	for _, call := range Waiting(st) {
+		out = append(out, Asked{CallID: call.CallID, Question: QuestionOf(call)})
+	}
+	return out
+}
+
 // Respond returns the Command answering call with r.
 func Respond(call session.PendingCall, r Reply) session.Command {
-	return session.Resume{CallID: call.CallID, Payload: agent.JSON(r)}
+	return resume(call.CallID, r)
+}
+
+// RespondTo returns the Command answering the question of call callID with
+// r. It fails, wrapping ErrNotWaiting, unless callID is a call of the tool
+// waiting for an answer (see Waiting): an answer that arrives with a call
+// ID, from an HTTP request for example, cannot resume a call another
+// extension suspended, such as one waiting for approval.
+func RespondTo(st session.State, callID string, r Reply) (session.Command, error) {
+	isCall := func(call session.PendingCall) bool { return call.CallID == callID }
+	if !slices.ContainsFunc(Waiting(st), isCall) {
+		return nil, fmt.Errorf("%w: %q", ErrNotWaiting, callID)
+	}
+	return resume(callID, r), nil
+}
+
+func resume(callID string, r Reply) session.Command {
+	return session.Resume{CallID: callID, Payload: agent.JSON(r)}
 }
 
 // AskFunc asks the user one question. It may use Question.Match to check
@@ -183,12 +232,12 @@ type AskFunc func(ctx context.Context, q Question) (Reply, error)
 // An error from ask or from the session stops Answer; the questions not
 // answered keep waiting.
 func Answer(ctx context.Context, sess *session.Session, ask AskFunc) error {
-	for _, call := range Waiting(sess.State()) {
-		r, err := ask(ctx, QuestionOf(call))
+	for _, asked := range Questions(sess.State()) {
+		r, err := ask(ctx, asked.Question)
 		if err != nil {
 			return err
 		}
-		if err := sess.Do(ctx, Respond(call, r)); err != nil {
+		if err := sess.Do(ctx, resume(asked.CallID, r)); err != nil {
 			return err
 		}
 	}
