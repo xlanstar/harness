@@ -3,12 +3,14 @@
 // reproducible across crash and recovery, and an ai.ClassifierModel, an
 // ai.ImageModel and an ai.EmbeddingModel that answer calls in order. Like
 // the adapters, they fail requests that do not validate without answering
-// them.
+// them. Hang and Gate hold a chat reply, for tests that act while it
+// streams.
 package aitest
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"sync"
@@ -66,6 +68,38 @@ func FailAfter(msg ai.Message, err error) Response {
 	return func(ai.ChatRequest) (ai.Message, error) { return msg, err }
 }
 
+// Hang answers with a stream that sends nothing and blocks until ctx is
+// done, then fails with ctx.Err(): a provider that never replies, for
+// tests that abort a call.
+func Hang() Response {
+	return func(ai.ChatRequest) (ai.Message, error) { return ai.Message{}, &gate{} }
+}
+
+// Gate answers as r does, but holds the stream after its first chunk, a
+// partial delta of r's message, until release is closed or receives; then
+// it finishes r's message normally, failing with r's error if any. A
+// message without content is held before it finishes. When ctx is done
+// first, the stream fails with ctx.Err(). Tests use it to act while a reply
+// streams (abort, steer, watch live deltas).
+func Gate(release <-chan struct{}, r Response) Response {
+	return func(req ai.ChatRequest) (ai.Message, error) {
+		msg, err := r(req)
+		return msg, &gate{release: release, err: err}
+	}
+}
+
+// gate is the error a Hang or Gate response returns to Model.Stream, which
+// holds the stream on it instead of failing: Response takes no ctx to wait
+// on itself.
+type gate struct {
+	release <-chan struct{} // nil holds until ctx is done
+	err     error           // the reply's own
+}
+
+func (g *gate) Error() string {
+	return "aitest: a Hang or Gate response streams only through Model.Stream"
+}
+
 // Model is a scripted model. By default the response is chosen by the
 // number of assistant messages already in the request, so the same
 // conversation position always gets the same answer (which makes runs
@@ -121,8 +155,12 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 		return ai.ErrorStream(fmt.Errorf("aitest: no scripted response #%d", position))
 	}
 	msg, err := m.Responses[position](req)
+	var g *gate
+	if errors.As(err, &g) {
+		err = g.err
+	}
 	if err != nil {
-		return failStream(ctx, msg, err)
+		return streamReply(ctx, msg, err, g)
 	}
 	if msg.Usage == nil && !m.Usage.IsZero() {
 		msg.Usage = new(m.Usage)
@@ -133,15 +171,39 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 	if msg.Model == "" {
 		msg.Model = m.ModelInfo.ID
 	}
-	return StreamMessage(ctx, msg)
+	return streamReply(ctx, msg, nil, g)
 }
 
 // StreamMessage streams a complete message as chunks: text in two deltas,
 // tool arguments in two deltas, then the final chunk. It stops with
 // ctx.Err() if ctx is cancelled.
 func StreamMessage(ctx context.Context, msg ai.Message) iter.Seq2[ai.Chunk, error] {
+	return streamReply(ctx, msg, nil, nil)
+}
+
+// streamReply streams the content of msg, then the final chunk, or fails
+// with err instead. A non-nil g holds the stream after the first chunk.
+func streamReply(ctx context.Context, msg ai.Message, err error, g *gate) iter.Seq2[ai.Chunk, error] {
 	return func(yield func(ai.Chunk, error) bool) {
-		if !streamContent(ctx, msg, yield) {
+		chunks := contentChunks(msg)
+		if g != nil {
+			first := min(1, len(chunks))
+			if !yieldChunks(ctx, chunks[:first], yield) {
+				return
+			}
+			chunks = chunks[first:]
+			select {
+			case <-g.release:
+			case <-ctx.Done():
+				yield(ai.Chunk{}, ctx.Err())
+				return
+			}
+		}
+		if !yieldChunks(ctx, chunks, yield) {
+			return
+		}
+		if err != nil {
+			yield(ai.Chunk{}, err)
 			return
 		}
 		stop := msg.StopReason
@@ -152,47 +214,43 @@ func StreamMessage(ctx context.Context, msg ai.Message) iter.Seq2[ai.Chunk, erro
 	}
 }
 
-// failStream streams the content of msg, then fails with err.
-func failStream(ctx context.Context, msg ai.Message, err error) iter.Seq2[ai.Chunk, error] {
-	return func(yield func(ai.Chunk, error) bool) {
-		if streamContent(ctx, msg, yield) {
-			yield(ai.Chunk{}, err)
-		}
-	}
-}
-
-// streamContent streams the parts of msg, splitting text and tool arguments
-// in two deltas to exercise accumulation. It reports whether the stream may
-// go on.
-func streamContent(ctx context.Context, msg ai.Message, yield func(ai.Chunk, error) bool) bool {
+// contentChunks splits the parts of msg into chunks, text and tool
+// arguments in two deltas to exercise accumulation.
+func contentChunks(msg ai.Message) []ai.Chunk {
+	var chunks []ai.Chunk
 	for i, p := range msg.Content {
-		var chunks []ai.Chunk
 		switch p.Type {
 		case ai.PartText, ai.PartThinking:
 			half := len(p.Text) / 2
-			chunks = []ai.Chunk{
-				{Index: i, Type: p.Type, Text: p.Text[:half], Signature: p.Signature},
-				{Index: i, Text: p.Text[half:]},
-			}
+			chunks = append(chunks,
+				ai.Chunk{Index: i, Type: p.Type, Text: p.Text[:half], Signature: p.Signature},
+				ai.Chunk{Index: i, Text: p.Text[half:]},
+			)
 		case ai.PartToolCall:
 			call := p.ToolCall
 			args := string(call.Args)
 			half := len(args) / 2
-			chunks = []ai.Chunk{
-				{Index: i, Type: ai.PartToolCall, ToolCallID: call.ID, ToolName: call.Name, Args: args[:half]},
-				{Index: i, Args: args[half:]},
-			}
+			chunks = append(chunks,
+				ai.Chunk{Index: i, Type: ai.PartToolCall, ToolCallID: call.ID, ToolName: call.Name, Args: args[:half]},
+				ai.Chunk{Index: i, Args: args[half:]},
+			)
 		default:
-			chunks = []ai.Chunk{{Index: i, Type: p.Type, MediaType: p.MediaType, Data: p.Data}}
+			chunks = append(chunks, ai.Chunk{Index: i, Type: p.Type, MediaType: p.MediaType, Data: p.Data})
 		}
-		for _, c := range chunks {
-			if err := ctx.Err(); err != nil {
-				yield(ai.Chunk{}, err)
-				return false
-			}
-			if !yield(c, nil) {
-				return false
-			}
+	}
+	return chunks
+}
+
+// yieldChunks yields chunks unless ctx is done, which fails the stream. It
+// reports whether the stream may go on.
+func yieldChunks(ctx context.Context, chunks []ai.Chunk, yield func(ai.Chunk, error) bool) bool {
+	for _, c := range chunks {
+		if err := ctx.Err(); err != nil {
+			yield(ai.Chunk{}, err)
+			return false
+		}
+		if !yield(c, nil) {
+			return false
 		}
 	}
 	return true

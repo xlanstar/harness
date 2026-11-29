@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/aitest"
@@ -56,6 +57,123 @@ func TestFailAfter(t *testing.T) {
 	if !errors.Is(err, boom) || msg.Text() != "partial" || msg.StopReason != "" {
 		t.Errorf("msg, err = %+v, %v", msg, err)
 	}
+}
+
+// consume reads m's reply to req in a goroutine, passing on each chunk,
+// then the error that ended the stream (nil when it finished).
+func consume(ctx context.Context, m *aitest.Model, req ai.ChatRequest) (<-chan ai.Chunk, <-chan error) {
+	chunks, done := make(chan ai.Chunk), make(chan error, 1)
+	go func() {
+		for c, err := range m.Stream(ctx, req) {
+			if err != nil {
+				done <- err
+				return
+			}
+			chunks <- c
+		}
+		done <- nil
+	}()
+	return chunks, done
+}
+
+// checkHeld fails the test if the stream goes on before it is released.
+func checkHeld(t *testing.T, chunks <-chan ai.Chunk, done <-chan error) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case c := <-chunks:
+		t.Fatalf("chunk %+v while held", c)
+	case err := <-done:
+		t.Fatalf("stream ended with %v while held", err)
+	default:
+	}
+}
+
+// finish accumulates the rest of the stream.
+func finish(acc *ai.Accumulator, chunks <-chan ai.Chunk, done <-chan error) (ai.Message, error) {
+	for {
+		select {
+		case c := <-chunks:
+			acc.Add(c)
+		case err := <-done:
+			return acc.Message(), err
+		}
+	}
+}
+
+// The tests run in synctest bubbles, which also fail on a goroutine left
+// blocked.
+func TestHang(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		chunks, done := consume(ctx, aitest.Script(aitest.Hang()), ai.ChatRequest{})
+		checkHeld(t, chunks, done)
+
+		cancel()
+
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
+}
+
+func TestGate(t *testing.T) {
+	boom := errors.New("boom")
+	closeChan := func(c chan struct{}) { close(c) }
+	tests := []struct {
+		name    string
+		reply   aitest.Response
+		release func(chan struct{})
+		wantErr error
+	}{
+		{name: "released by close", reply: aitest.Reply("hello"), release: closeChan},
+		{name: "released by send", reply: aitest.Reply("hello"), release: func(c chan struct{}) { c <- struct{}{} }},
+		{name: "reply fails", reply: aitest.FailAfter(ai.AssistantText("hello"), boom), release: closeChan, wantErr: boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				// The gated reply is the second position's.
+				m := aitest.Script(aitest.Reply("first"), aitest.Gate(release, tt.reply))
+				req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("q"), ai.AssistantText("first"), ai.UserText("again")}}
+				chunks, done := consume(t.Context(), m, req)
+
+				var acc ai.Accumulator
+				acc.Add(<-chunks)
+				if partial := acc.Message(); partial.Text() != "he" {
+					t.Fatalf("partial = %+v, want the first delta", partial)
+				}
+				checkHeld(t, chunks, done)
+
+				tt.release(release)
+
+				msg, err := finish(&acc, chunks, done)
+				if !errors.Is(err, tt.wantErr) || msg.Text() != "hello" {
+					t.Fatalf("msg, err = %+v, %v; want hello, %v", msg, err, tt.wantErr)
+				}
+				if tt.wantErr == nil && (msg.StopReason != ai.StopEnd || msg.Provider != "fake" || msg.Model != "fake-1") {
+					t.Fatalf("msg = %+v, want a finished reply", msg)
+				}
+			})
+		})
+	}
+}
+
+func TestGate_cancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		release := make(chan struct{})
+		chunks, done := consume(ctx, aitest.Script(aitest.Gate(release, aitest.Reply("hello"))), ai.ChatRequest{})
+		<-chunks
+		checkHeld(t, chunks, done)
+
+		cancel()
+
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
 }
 
 func TestModel_Stream(t *testing.T) {
