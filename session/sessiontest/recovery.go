@@ -85,6 +85,7 @@ func Snapshot(st session.State) string {
 		Usage       any
 		Turn        any
 		Settled     bool
+		Outcome     any
 		ToolResults any
 	}{
 		Head:        st.Head,
@@ -97,12 +98,20 @@ func Snapshot(st session.State) string {
 		Usage:       st.Usage,
 		Turn:        st.Turn,
 		Settled:     st.Settled,
+		Outcome:     outcome(st),
 		ToolResults: st.ToolResults(),
 	})
 	if err != nil {
 		return "unencodable state: " + err.Error()
 	}
 	return string(b)
+}
+
+func outcome(st session.State) any {
+	if body, ok := st.Outcome(); ok {
+		return body
+	}
+	return nil
 }
 
 func runScenario(ctx context.Context, store session.Store, sc Scenario, isRecovering bool) error {

@@ -23,6 +23,24 @@ type Step struct {
 	Time     time.Time       `json:"time"`
 }
 
+// Message returns the body of a KindMessage step. It reports false for
+// another kind or a body that does not decode, which projection skips.
+func (s Step) Message() (MessageBody, bool) {
+	if s.Kind != KindMessage {
+		return MessageBody{}, false
+	}
+	return decodeBody[MessageBody](s)
+}
+
+// Settled returns the body of a KindSettled step. It reports false for
+// another kind or a body that does not decode.
+func (s Step) Settled() (SettledBody, bool) {
+	if s.Kind != KindSettled {
+		return SettledBody{}, false
+	}
+	return decodeBody[SettledBody](s)
+}
+
 // StepKind identifies the body of a Step. The set is closed.
 type StepKind string
 

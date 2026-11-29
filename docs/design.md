@@ -124,6 +124,8 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 **Step ID 是內容定址的**（`ParentID`、Kind、Body 的雜湊）：恢復後重寫同一步會得到同一個 ID（Append 冪等），同一個 parent 的不同分支也不會衝突。`Send.ID` 記在 user Message 上，同一條 Path 上重複的 `Send` 不會再寫入。
 
+Body 由 Kernel 以 `encoding/json` 編碼。應用程式以 `Step.Message`、`Step.Settled` 讀取，不自行解碼：規則與投影相同，種類不符或解不開時回報 false（投影是全函式，略過這種 Step）。
+
 ### 4.5 `session`：State
 
 `Project(path, defaults) State` 是純函式。`State.Pending` 也包含已記錄 `Resume`、但尚未重新執行的 call。
@@ -132,6 +134,8 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 - 涵蓋整條 Path：壓縮與 `ContextEdit` 只改變 `Messages`，不影響它；被遮蔽的原文 Extension 仍讀得到。
 - 依**寫入順序**：「最後一筆是最新的」；`Messages` 則依 tool call 的原始順序（第 5 章不變量 4）。巢狀呼叫不寫入 transcript，不在其中。
+
+**`Outcome` 是上一個 Turn 的結束方式**：Path 處於 Settled 時，為最後一個 `Settled` 的 body；之後有新輸入或 `Resume` 就沒有。模型錯誤結束、但 crash 前還沒寫入 `Settled` 的 Path 不回報：那個 `Settled` 由恢復寫入（6.1）。
 
 **`Turn` 是 Path 的投影**，不看 Run 的邊界（crash 會多出 Run），所以恢復後相同。上一個 Turn 停下之後，第一個 user 訊息或 `Resume` 開始新的 Turn（在安全點 ② 套用的 `Resume` 也是，因為那時這批工具已全部停在暫停）；Steer、FollowUp 與 hook 寫入的訊息計入進行中的 Turn。Turn 之間的 `Compact` 不屬於任何 Turn。
 

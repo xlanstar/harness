@@ -465,6 +465,88 @@ func TestTurnStats(t *testing.T) {
 	}
 }
 
+func TestStateOutcome(t *testing.T) {
+	stopped := session.SettledBody{Reason: agent.ReasonStop}
+	failed := session.SettledBody{Reason: session.ReasonError, Error: "boom"}
+	user := func(id, parentID string) session.Step { return messageStep(t, id, parentID, ai.UserText("hi")) }
+	answer := func(id, parentID string) session.Step { return messageStep(t, id, parentID, ai.AssistantText("ok")) }
+	partial := ai.AssistantText("partial")
+	partial.StopReason = ai.StopError
+	cutShort := newStep(t, "a", "u", session.KindMessage, session.MessageBody{Msg: partial, Error: "boom"})
+	tests := []struct {
+		name       string
+		path       []session.Step
+		expected   session.SettledBody
+		expectedOK bool
+	}{
+		{name: "empty path"},
+		{name: "turn in progress", path: []session.Step{user("u", ""), answer("a", "u")}},
+		{name: "settled", path: []session.Step{user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped)}, expected: stopped, expectedOK: true},
+		{name: "model error settled", path: []session.Step{user("u", ""), cutShort, settledStep(t, "s", "a", failed)}, expected: failed, expectedOK: true},
+		{name: "model error not settled yet", path: []session.Step{user("u", ""), cutShort}},
+		{
+			name: "written after settled",
+			path: []session.Step{
+				user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped),
+				newStep(t, "c", "s", session.KindCustom, session.CustomBody{Type: "note"}),
+			},
+			expected:   stopped,
+			expectedOK: true,
+		},
+		{name: "new input since", path: []session.Step{user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped), user("u2", "s")}},
+		{
+			name: "last settled wins",
+			path: []session.Step{
+				user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped),
+				user("u2", "s"), answer("a2", "u2"), settledStep(t, "s2", "a2", failed),
+			},
+			expected:   failed,
+			expectedOK: true,
+		},
+		{
+			name: "settled body does not decode",
+			path: []session.Step{
+				user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped),
+				user("u2", "s"), answer("a2", "u2"),
+				{ID: "s2", ParentID: "a2", Kind: session.KindSettled, Body: json.RawMessage(`"stop"`)},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, ok := session.Project(tt.path, session.Defaults{}).Outcome()
+			if ok != tt.expectedOK || body != tt.expected {
+				t.Fatalf("Outcome() = %+v, %v; want %+v, %v", body, ok, tt.expected, tt.expectedOK)
+			}
+		})
+	}
+}
+
+func TestStateOutcomeAfterRun(t *testing.T) {
+	boom := errors.New("provider down")
+	sess := open(t, memstore.New(), model(Script(Reply("ok"), Fail(boom))))
+	do(t, sess, send("1", "a"))
+	drain(t, sess)
+	if body, ok := sess.State().Outcome(); !ok || body.Reason != agent.ReasonStop {
+		t.Fatalf("after a reply: Outcome() = %+v, %v", body, ok)
+	}
+	do(t, sess, send("2", "b"))
+	if body, ok := sess.State().Outcome(); ok {
+		t.Fatalf("after new input: Outcome() = %+v, want none", body)
+	}
+	evs, err := Drain(context.Background(), sess)
+	if err != nil {
+		t.Fatalf("run error = %v, want the model error in Done.Err", err)
+	}
+	if done := evs[len(evs)-1]; done.Kind != agent.Done || !errors.Is(done.Err, boom) {
+		t.Fatalf("last event = %+v, want Done with %v", done, boom)
+	}
+	want := session.SettledBody{Reason: session.ReasonError, Error: boom.Error()}
+	if body, ok := sess.State().Outcome(); !ok || body != want {
+		t.Fatalf("after a model error: Outcome() = %+v, %v; want %+v", body, ok, want)
+	}
+}
+
 func TestAmbiguousMarkSurvivesStore(t *testing.T) {
 	charge := Tool{
 		ToolSpec: agent.ToolSpec{Name: "charge"},

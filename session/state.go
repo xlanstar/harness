@@ -61,6 +61,7 @@ type State struct {
 	lastRole          ai.Role          // role of the last conversation entry
 	batchTerminated   bool             // the last complete batch terminated
 	failure           string           // model error that ended the turn, not settled yet
+	outcome           *SettledBody     // body of the last Settled step while Settled
 }
 
 // TurnStats counts what happened in a turn. A turn starts at the first user
@@ -118,6 +119,18 @@ func (s State) LastUserText() string { return s.lastUserText }
 // A Send an OnInput hook handled wrote nothing, so it is not reported.
 func (s State) Sent(id string) bool { return id != "" && s.sendIDs[id] }
 
+// Outcome returns how the last turn ended: the body of the last Settled
+// step, while Settled. It reports false when nothing is settled (no Settled
+// step yet, or new input or a Resume since) and when that body does not
+// decode. A model error that ended the turn without a Settled step yet is
+// not reported: recovery writes that Settled.
+func (s State) Outcome() (SettledBody, bool) {
+	if s.outcome == nil {
+		return SettledBody{}, false
+	}
+	return *s.outcome, true
+}
+
 // LastAnswer returns the text of the last assistant message.
 func (s State) LastAnswer() string { return s.lastAnswer }
 
@@ -172,6 +185,7 @@ type projector struct {
 	contextEdits      map[string]ContextEditBody
 	usage             ai.Usage
 	settled           bool
+	outcome           *SettledBody // body of the last Settled step; read only while settled
 	customs           []customRecord
 	lastUserText      string
 	lastAnswer        string
@@ -226,7 +240,7 @@ func (p *projector) apply(step Step) {
 	p.endsIteration = false
 	switch step.Kind {
 	case KindMessage:
-		if body, ok := decodeBody[MessageBody](step); ok {
+		if body, ok := step.Message(); ok {
 			p.applyMessage(step.ID, body)
 		}
 	case KindLoadout:
@@ -272,6 +286,10 @@ func (p *projector) apply(step Step) {
 		}
 	case KindSettled:
 		p.settled = true
+		p.outcome = nil
+		if body, ok := step.Settled(); ok {
+			p.outcome = &body
+		}
 		p.failure = ""
 		p.isBetweenTurns = true
 	}
@@ -640,6 +658,9 @@ func (p *projector) state() State {
 		sendIDs:           make(map[string]bool, len(p.sendIDs)),
 		batchTerminated:   p.batchTerminated,
 		failure:           p.failure,
+	}
+	if p.settled {
+		st.outcome = p.outcome
 	}
 	maps.Copy(st.contextEdits, p.contextEdits)
 	maps.Copy(st.sendIDs, p.sendIDs)

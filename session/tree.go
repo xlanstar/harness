@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 
 	"github.com/xlanstar/harness/ai"
@@ -96,8 +95,7 @@ type Turn struct {
 func Turns(path []Step) []Turn {
 	var turns []Turn
 	for _, step := range path {
-		var body MessageBody
-		isMessage := step.Kind == KindMessage && json.Unmarshal(step.Body, &body) == nil
+		body, isMessage := step.Message()
 		if isMessage && body.Msg.Role == ai.RoleUser {
 			turns = append(turns, Turn{ID: step.ID, ParentID: step.ParentID, EndID: step.ID, Text: body.Msg.Text()})
 			continue
