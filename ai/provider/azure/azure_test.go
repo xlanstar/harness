@@ -9,6 +9,7 @@ import (
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // env clears the variables the package reads, then sets kv.
@@ -73,5 +74,10 @@ func TestNew(t *testing.T) {
 	if c := NewCompletions("k", "res", "deepseek"); c.Provider != Provider || c.BaseURL != "https://res.openai.azure.com/openai/v1" ||
 		c.Compat != (openaicompletions.Compat{}) || c.Reasoning {
 		t.Fatalf("completions = %+v", c)
+	}
+	for _, c := range []*http.Client{New("k", "res", "prod").HTTPClient, NewCompletions("k", "res", "deepseek").HTTPClient} {
+		if tr, ok := c.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
+			t.Fatalf("transport = %+v", tr)
+		}
 	}
 }

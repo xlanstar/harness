@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // request is what the fake server received.
@@ -250,5 +252,28 @@ func TestNewClassifier(t *testing.T) {
 	}
 	if m := NewClassifier("k", "gpt-6-luna"); m.APIKey != "k" {
 		t.Fatalf("APIKey = %q", m.APIKey)
+	}
+}
+
+// Every model bounds the wait for its response to start; only chat replies
+// start before they are complete.
+func TestConstructorsHeaderTimeout(t *testing.T) {
+	env(t)
+	for name, tc := range map[string]struct {
+		client *http.Client
+		want   time.Duration
+	}{
+		"New":            {New("k", "gpt-5.5").HTTPClient, httpclient.ResponseHeaderTimeout},
+		"NewCompletions": {NewCompletions("k", "gpt-5.5").HTTPClient, httpclient.ResponseHeaderTimeout},
+		"NewCompatible":  {NewCompatible("http://localhost/v1", "", "qwen").HTTPClient, httpclient.ResponseHeaderTimeout},
+		"NewImages":      {NewImages("k", "gpt-image-1").HTTPClient, httpclient.ResultTimeout},
+		"NewEmbeddings":  {NewEmbeddings("k", "text-embedding-3-small").HTTPClient, httpclient.ResultTimeout},
+		"NewClassifier":  {NewClassifier("k", "gpt-6-luna").HTTPClient, httpclient.ResultTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tr, ok := tc.client.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != tc.want {
+				t.Fatalf("http client = %+v, want header timeout %v", tc.client, tc.want)
+			}
+		})
 	}
 }

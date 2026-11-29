@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // sampleStream is a short text reply.
@@ -60,6 +61,10 @@ func TestNew(t *testing.T) {
 	env(t)
 	if m := New("k", "gemini-x"); m.BaseURL != BaseURL || m.Provider != Provider || m.Compat.MaxImages != maxImages {
 		t.Fatalf("model = %+v", m)
+	}
+	if tr, ok := New("k", "gemini-x").HTTPClient.Transport.(*http.Transport); !ok ||
+		tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
+		t.Fatalf("transport = %+v", tr)
 	}
 }
 

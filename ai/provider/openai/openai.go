@@ -12,6 +12,10 @@
 // through openaicompletions.Classifier. NewImages serves image models
 // through the Images API (package openaiimages), and NewEmbeddings
 // embedding models through the Embeddings API (package openaiembeddings).
+//
+// The constructors' HTTPClient fails a response that has not started within
+// two minutes, or ten for classifier, image and embedding models, whose
+// results are sent only once they are ready.
 package openai
 
 import (
@@ -28,6 +32,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/openairesponses"
 	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/gpt"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // Provider is the provider name reported on messages.
@@ -54,6 +59,7 @@ func New(apiKey, id string) *openairesponses.Model {
 	m := &openairesponses.Model{
 		Provider: Provider, BaseURL: BaseURL, APIKey: apiKeyOrEnv(apiKey), ID: id,
 		Reasoning: gpt.IsReasoning(id), Options: accountOptions(),
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 	if info, ok := catalog.Lookup(Provider, ai.ModelTypeChat, id); ok {
 		m.ContextWindow, m.MaxOutput, m.Pricing, m.Reasoning = info.ContextWindow, info.MaxOutput, info.Pricing, info.Thinking
@@ -69,6 +75,7 @@ func NewCompletions(apiKey, id string) *openaicompletions.Model {
 	m := &openaicompletions.Model{
 		Provider: Provider, BaseURL: BaseURL, APIKey: apiKeyOrEnv(apiKey), ID: id,
 		Reasoning: gpt.IsReasoning(id), Documents: true, Compat: completionsCompat, Options: accountOptions(),
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 	if info, ok := catalog.Lookup(Provider, ai.ModelTypeChat, id); ok {
 		m.ContextWindow, m.MaxOutput, m.Pricing = info.ContextWindow, info.MaxOutput, info.Pricing
@@ -85,6 +92,7 @@ func NewCompletions(apiKey, id string) *openaicompletions.Model {
 func NewCompatible(baseURL, apiKey, id string) *openaicompletions.Model {
 	return &openaicompletions.Model{
 		Provider: Provider, BaseURL: baseURL, APIKey: apiKey, ID: id, Reasoning: gpt.IsReasoning(id),
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 }
 
@@ -93,6 +101,7 @@ func NewCompatible(baseURL, apiKey, id string) *openaicompletions.Model {
 func NewImages(apiKey, id string) *openaiimages.Model {
 	return &openaiimages.Model{
 		Provider: Provider, BaseURL: BaseURL, APIKey: apiKeyOrEnv(apiKey), ID: id, Options: accountOptions(),
+		HTTPClient: httpclient.New(httpclient.ResultTimeout),
 	}
 }
 
@@ -103,6 +112,7 @@ func NewImages(apiKey, id string) *openaiimages.Model {
 func NewEmbeddings(apiKey, id string) *openaiembeddings.Model {
 	return &openaiembeddings.Model{
 		Provider: Provider, BaseURL: BaseURL, APIKey: apiKeyOrEnv(apiKey), ID: id, Options: accountOptions(),
+		HTTPClient: httpclient.New(httpclient.ResultTimeout),
 	}
 }
 
@@ -113,6 +123,7 @@ func NewEmbeddings(apiKey, id string) *openaiembeddings.Model {
 func NewClassifier(apiKey, id string) *openaidecisions.Model {
 	m := &openaidecisions.Model{
 		Provider: Provider, BaseURL: BaseURL, APIKey: apiKeyOrEnv(apiKey), ID: id, Options: accountOptions(),
+		HTTPClient: httpclient.New(httpclient.ResultTimeout),
 	}
 	if info, ok := catalog.Lookup(Provider, ai.ModelTypeClassifier, id); ok {
 		m.Pricing = info.Pricing

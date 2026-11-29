@@ -49,12 +49,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
-	"time"
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 	"github.com/xlanstar/harness/ai/provider/anthropic"
 	"github.com/xlanstar/harness/ai/provider/azure"
 	"github.com/xlanstar/harness/ai/provider/bedrock"
@@ -93,14 +92,16 @@ const (
 )
 
 // ResponseHeaderTimeout bounds the wait for a chat model's response to
-// start. There is no overall timeout: a streamed reply may legitimately
-// take minutes.
-const ResponseHeaderTimeout = 2 * time.Minute
+// start, in the HTTPClient the provider constructors give their models.
+// There is no overall timeout: a streamed reply may legitimately take
+// minutes.
+const ResponseHeaderTimeout = httpclient.ResponseHeaderTimeout
 
 // ResultTimeout bounds the wait for a classifier, image or embedding
-// model's response to start. Their responses are not streamed: they start only once the
-// whole result is ready, and generating images may take minutes.
-const ResultTimeout = 10 * time.Minute
+// model's response to start, in the HTTPClient the provider constructors
+// give their models. Their responses are not streamed: they start only
+// once the whole result is ready, and generating images may take minutes.
+const ResultTimeout = httpclient.ResultTimeout
 
 // FromEnv returns model id of provider name.
 //
@@ -140,7 +141,7 @@ func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 			return nil, err
 		}
 		m := anthropic.New(key, cmp.Or(id, DefaultAnthropicModel))
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case OpenAI:
 		key, err := requireEnv("OPENAI_API_KEY")
@@ -149,11 +150,11 @@ func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 		}
 		if base := os.Getenv("OPENAI_BASE_URL"); base != "" {
 			m := openai.NewCompatible(base, key, cmp.Or(id, DefaultOpenAIModel))
-			m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+			m.MaxRetries = c.maxRetries
 			return m, nil
 		}
 		m := openai.New(key, cmp.Or(id, DefaultOpenAIModel))
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case OpenRouter:
 		key, err := requireEnv("OPENROUTER_API_KEY")
@@ -161,7 +162,7 @@ func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 			return nil, err
 		}
 		m := openrouter.New(key, cmp.Or(id, DefaultOpenRouterModel))
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case Azure:
 		key, err := requireEnv("AZURE_OPENAI_API_KEY")
@@ -175,11 +176,11 @@ func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 			return nil, errors.New("azure needs the deployment name as the model id")
 		}
 		m := azure.New(key, "", id)
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case Bedrock:
 		m := bedrock.New(os.Getenv("AWS_REGION"), cmp.Or(id, DefaultBedrockModel))
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case Google:
 		key, err := googleKey()
@@ -187,7 +188,7 @@ func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 			return nil, err
 		}
 		m := google.New(key, cmp.Or(id, DefaultGoogleModel))
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResponseHeaderTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case TypeSafe:
 		return nil, servesNo(name, "chat")
@@ -233,11 +234,13 @@ func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
 		id = cmp.Or(id, DefaultOpenAIClassifierModel)
 		if base := os.Getenv("OPENAI_BASE_URL"); base != "" {
 			m := openai.NewCompatible(base, key, id)
-			m.HTTPClient, m.MaxRetries = newHTTPClient(ResultTimeout), c.maxRetries
+			// A chat constructor, but a classifier's reply starts only once
+			// the whole result is ready.
+			m.HTTPClient, m.MaxRetries = httpclient.New(ResultTimeout), c.maxRetries
 			return &openaicompletions.Classifier{Model: m}, nil
 		}
 		m := openai.NewClassifier(key, id)
-		m.HTTPClient, m.MaxRetries = newHTTPClient(ResultTimeout), c.maxRetries
+		m.MaxRetries = c.maxRetries
 		return m, nil
 	case TypeSafe:
 		key, err := requireEnv("TYPESAFE_API_KEY")
@@ -245,7 +248,6 @@ func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
 			return nil, err
 		}
 		m := typesafe.New(key, cmp.Or(id, DefaultTypeSafeClassifierModel))
-		m.HTTPClient = newHTTPClient(ResultTimeout)
 		return m, nil
 	case OpenRouter:
 		key, err := requireEnv("OPENROUTER_API_KEY")
@@ -253,7 +255,6 @@ func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
 			return nil, err
 		}
 		m := openrouter.NewClassifier(key, cmp.Or(id, DefaultOpenRouterClassifierModel))
-		m.HTTPClient = newHTTPClient(ResultTimeout)
 		return m, nil
 	case Anthropic, Azure, Bedrock, Google:
 		return nil, servesNo(name, "classifier")
@@ -294,7 +295,7 @@ func ImageFromEnv(name, id string, opts ...Option) (ai.ImageModel, error) {
 		// another server.
 		m.BaseURL, m.Options = base, nil
 	}
-	m.HTTPClient, m.MaxRetries = newHTTPClient(ResultTimeout), c.maxRetries
+	m.MaxRetries = c.maxRetries
 	if c.editInfo != nil {
 		return editImageInfo(m, c.editInfo), nil
 	}
@@ -321,7 +322,7 @@ func EmbeddingFromEnv(name, id string, opts ...Option) (ai.EmbeddingModel, error
 		// another server.
 		m.BaseURL, m.Options = base, nil
 	}
-	m.HTTPClient, m.MaxRetries = newHTTPClient(ResultTimeout), c.maxRetries
+	m.MaxRetries = c.maxRetries
 	if c.editInfo != nil {
 		return editEmbeddingInfo(m, c.editInfo), nil
 	}
@@ -417,12 +418,4 @@ func requireEnv(env string) (string, error) {
 		return v, nil
 	}
 	return "", fmt.Errorf("%s is not set", env)
-}
-
-// newHTTPClient returns a client whose responses must start within
-// headerTimeout.
-func newHTTPClient(headerTimeout time.Duration) *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.ResponseHeaderTimeout = headerTimeout
-	return &http.Client{Transport: t}
 }

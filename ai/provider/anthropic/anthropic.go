@@ -10,6 +10,7 @@ import (
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/anthropicmessages"
 	"github.com/xlanstar/harness/ai/catalog"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // Provider is the provider name reported on messages.
@@ -27,14 +28,16 @@ const maxImages = 100
 // ANTHROPIC_AUTH_TOKEN, sent as a bearer token. The base URL is
 // ANTHROPIC_BASE_URL when set, else BaseURL. The environment is read once,
 // here. The context window, output limit and prices of a model the catalog
-// knows come from it (package catalog).
+// knows come from it (package catalog). The HTTPClient fails a response
+// that has not started within two minutes.
 func New(apiKey, id string) *anthropicmessages.Model {
 	m := &anthropicmessages.Model{
-		Provider: Provider,
-		BaseURL:  cmp.Or(os.Getenv("ANTHROPIC_BASE_URL"), BaseURL),
-		APIKey:   cmp.Or(apiKey, os.Getenv("ANTHROPIC_API_KEY")),
-		ID:       id,
-		Compat:   anthropicmessages.Compat{MaxImages: maxImages},
+		Provider:   Provider,
+		BaseURL:    cmp.Or(os.Getenv("ANTHROPIC_BASE_URL"), BaseURL),
+		APIKey:     cmp.Or(apiKey, os.Getenv("ANTHROPIC_API_KEY")),
+		ID:         id,
+		Compat:     anthropicmessages.Compat{MaxImages: maxImages},
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 	if m.APIKey == "" {
 		m.AuthToken = os.Getenv("ANTHROPIC_AUTH_TOKEN")

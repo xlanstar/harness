@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // sampleStream is a short text reply that reports a cost.
@@ -73,6 +74,10 @@ func TestNew(t *testing.T) {
 	if m := New("k", "claude-x"); m.BaseURL != BaseURL || m.Provider != Provider || m.Info().Provider != Provider ||
 		m.Compat.MaxImages != maxImages {
 		t.Fatalf("model = %+v", m)
+	}
+	if tr, ok := New("k", "claude-x").HTTPClient.Transport.(*http.Transport); !ok ||
+		tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
+		t.Fatalf("transport = %+v", tr)
 	}
 }
 

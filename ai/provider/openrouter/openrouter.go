@@ -30,6 +30,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
 	"github.com/xlanstar/harness/ai/api/systemone"
 	"github.com/xlanstar/harness/ai/catalog"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // Provider is the provider name reported on messages.
@@ -66,9 +67,10 @@ type Model struct {
 
 // New returns model id with defaults. The context window, output limit,
 // prices and image input of a model the catalog knows come from it
-// (package catalog).
+// (package catalog). The HTTPClient fails a response that has not started
+// within two minutes.
 func New(apiKey, id string) *Model {
-	m := &Model{APIKey: apiKey, ID: id}
+	m := &Model{APIKey: apiKey, ID: id, HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout)}
 	if info, ok := catalog.Lookup(Provider, ai.ModelTypeChat, id); ok {
 		m.ContextWindow, m.MaxOutput, m.Pricing, m.TextOnly = info.ContextWindow, info.MaxOutput, info.Pricing, !info.Images
 	}
@@ -81,11 +83,13 @@ func New(apiKey, id string) *Model {
 // An empty apiKey defaults to OPENROUTER_API_KEY, read once, here. Images
 // go as image_url parts in the state, the only way OpenRouter takes them;
 // set the model's ImageInput to systemone.ImageInputNone for models without
-// image input. Pricing is left to the caller.
+// image input. Pricing is left to the caller. The HTTPClient fails a
+// response that has not started within ten minutes: a result is sent only
+// once it is ready.
 func NewClassifier(apiKey, id string) *systemone.Model {
 	return &systemone.Model{
 		Provider: Provider, BaseURL: BaseURL, APIKey: cmp.Or(apiKey, os.Getenv("OPENROUTER_API_KEY")), ID: id,
-		ImageInput: systemone.ImageInputStateURLs,
+		ImageInput: systemone.ImageInputStateURLs, HTTPClient: httpclient.New(httpclient.ResultTimeout),
 	}
 }
 

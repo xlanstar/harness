@@ -10,6 +10,7 @@ import (
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/googlegenai"
 	"github.com/xlanstar/harness/ai/catalog"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // Provider is the provider name reported on messages.
@@ -28,14 +29,16 @@ const maxImages = 3600
 // base URL is GOOGLE_GEMINI_BASE_URL when set (the SDK's variable), else
 // BaseURL. The environment is read once, here. The context window, output
 // limit and prices of a model the catalog knows come from it (package
-// catalog).
+// catalog). The HTTPClient fails a response that has not started within
+// two minutes.
 func New(apiKey, id string) *googlegenai.Model {
 	m := &googlegenai.Model{
-		Provider: Provider,
-		BaseURL:  cmp.Or(os.Getenv("GOOGLE_GEMINI_BASE_URL"), BaseURL),
-		APIKey:   cmp.Or(apiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY")),
-		ID:       id,
-		Compat:   googlegenai.Compat{MaxImages: maxImages},
+		Provider:   Provider,
+		BaseURL:    cmp.Or(os.Getenv("GOOGLE_GEMINI_BASE_URL"), BaseURL),
+		APIKey:     cmp.Or(apiKey, os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY")),
+		ID:         id,
+		Compat:     googlegenai.Compat{MaxImages: maxImages},
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 	if info, ok := catalog.Lookup(Provider, ai.ModelTypeChat, id); ok {
 		m.ContextWindow, m.MaxOutput, m.Pricing = info.ContextWindow, info.MaxOutput, info.Pricing

@@ -18,6 +18,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
 	"github.com/xlanstar/harness/ai/api/openairesponses"
 	"github.com/xlanstar/harness/ai/internal/gpt"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 // Provider is the provider name reported on messages.
@@ -32,11 +33,13 @@ const Provider = "azure"
 // the api-version query parameter, which the v1 API does not need.
 //
 // Without an endpoint the model fails each request with an error. The
-// environment is read once, here.
+// environment is read once, here. The HTTPClient fails a response that has
+// not started within two minutes.
 func New(apiKey, endpoint, deployment string) *openairesponses.Model {
 	return &openairesponses.Model{
 		Provider: Provider, BaseURL: BaseURL(endpoint), ID: deployment,
 		Reasoning: gpt.IsReasoning(deployment), Options: requestOptions(apiKey),
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 }
 
@@ -50,6 +53,7 @@ func NewCompletions(apiKey, endpoint, deployment string) *openaicompletions.Mode
 	return &openaicompletions.Model{
 		Provider: Provider, BaseURL: BaseURL(endpoint), ID: deployment,
 		Reasoning: gpt.IsReasoning(deployment), Options: requestOptions(apiKey),
+		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
 	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
 const messagesStream = `event: message_start
@@ -111,7 +112,11 @@ func TestCompletionsCompat(t *testing.T) {
 }
 
 func TestNew_catalog(t *testing.T) {
-	info := New("k", "anthropic/claude-sonnet-4.6").Info()
+	m := New("k", "anthropic/claude-sonnet-4.6")
+	if tr, ok := m.HTTPClient.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
+		t.Fatalf("transport = %+v", tr)
+	}
+	info := m.Info()
 	if info.ContextWindow != 1_000_000 || info.MaxOutput != 128_000 || info.Pricing.Input != 3 || !info.Images || !info.Documents {
 		t.Fatalf("info = %+v", info)
 	}
@@ -139,9 +144,12 @@ func TestNewClassifier(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := NewClassifier(tt.apiKey, "typesafe/jev-1.14")
 
+			if tr, ok := m.HTTPClient.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != httpclient.ResultTimeout {
+				t.Fatalf("transport = %+v", tr)
+			}
 			want := systemone.Model{
 				Provider: Provider, BaseURL: BaseURL, APIKey: tt.expected, ID: "typesafe/jev-1.14",
-				ImageInput: systemone.ImageInputStateURLs,
+				ImageInput: systemone.ImageInputStateURLs, HTTPClient: m.HTTPClient,
 			}
 			if !reflect.DeepEqual(*m, want) {
 				t.Errorf("NewClassifier() = %+v, want %+v", *m, want)

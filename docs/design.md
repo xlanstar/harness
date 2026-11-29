@@ -87,7 +87,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 - **取樣與結構化輸出**（`Temperature`、`TopP`、`Stop`、`OutputSchema`、`CacheKey`）是每次請求的選項，零值為模型預設，不寫入 Path（7.3、第 10 章）。模型或設定拒收取樣時，adapter **丟棄取樣、不回報錯誤**：取樣是偏好，而 thinking 與模型會隨 `SetModel`、`ai/fallback` 改變，回報錯誤會讓同一個請求時好時壞。`Stop` 與 `OutputSchema` 是輸出的合約，**不丟棄**：API 沒有欄位時送出前失敗，默默丟掉會讓呼叫者收到它要求截斷或不是 JSON 的文字。
 - **Thinking 等級**依序排列；模型沒有所要求的等級時取**較低的最近等級**，沒有更低的才往上：寧可少想，也不默默花更多錢。各模型支援的等級依模型 ID 寫在 adapter 內，不放進 `ModelInfo`（多數模型的 `ModelInfo` 由應用程式提供，要求它宣告等級只會缺資料）。
 
-**Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0。
+**Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0。Provider 的建構子預設的 HTTP client 限制回應開始前的等待（對話 2 分鐘；分類、圖片、embedding 的結果完成才開始回應，10 分鐘）：沒有它，卡住的連線要等到呼叫者自己的逾時才失敗；不設整體逾時，因為串流回覆可能持續數分鐘。
 
 **模型目錄**（`ai/catalog`）是靜態、唯讀的資料，不連網：建構模型不做 I/O、結果可重現。它不提供註冊、查詢回傳副本，所以不是全域註冊表，也不在 Kernel 內。只收錄資料來源有數字的模型、不推估：錯的價格比零更難察覺；應用程式可以覆寫。
 
