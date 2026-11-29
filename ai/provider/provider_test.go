@@ -1,10 +1,13 @@
 package provider_test
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/systemone"
 	"github.com/xlanstar/harness/ai/provider"
 	"github.com/xlanstar/harness/ai/provider/openrouter"
+	"github.com/xlanstar/harness/ai/retry"
 )
 
 func TestFromEnvAzureNeedsEndpointAndDeployment(t *testing.T) {
@@ -58,6 +62,177 @@ func checkHeaderTimeout(t *testing.T, c *http.Client, want time.Duration) {
 	tr, ok := c.Transport.(*http.Transport)
 	if !ok || tr.ResponseHeaderTimeout != want {
 		t.Fatalf("http client = %+v", c)
+	}
+}
+
+// leakyEnv sets every variable the provider packages and SDKs read to a
+// value that starts with "env-", which New must not send.
+func leakyEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID",
+		"OPENROUTER_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_VERSION",
+		"AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_PROFILE", "TYPESAFE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+	} {
+		t.Setenv(k, "env-"+strings.ToLower(k))
+	}
+	for _, k := range []string{
+		"ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "AZURE_OPENAI_BASE_URL", "GOOGLE_GEMINI_BASE_URL",
+		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+	} {
+		t.Setenv(k, "http://env-host.invalid")
+	}
+}
+
+// The request goes to the WithBaseURL server with the WithAPIKey key, and
+// nothing from the environment.
+func TestNew(t *testing.T) {
+	leakyEnv(t)
+	var got *http.Request
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"bad request"}}`)
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	// The AWS SDK sends bearer tokens over HTTPS only.
+	tlsSrv := httptest.NewTLSServer(handler)
+	defer tlsSrv.Close()
+	for _, tc := range []struct {
+		name, id string
+		opts     []provider.Option
+		path     string
+		header   string // carries the key
+		key      string // header value
+	}{
+		{name: provider.Anthropic, id: "claude-x", path: "/v1/messages", header: "X-Api-Key", key: "k"},
+		{name: provider.OpenAI, id: "qwen", path: "/chat/completions", header: "Authorization", key: "Bearer k"},
+		{name: provider.OpenRouter, id: "google/gemini-x", path: "/chat/completions", header: "Authorization", key: "Bearer k"},
+		{name: provider.Azure, id: "prod", path: "/responses", header: "api-key", key: "k"},
+		{name: provider.Google, id: "gemini-x", path: "/v1beta/models/gemini-x:streamGenerateContent", header: "x-goog-api-key", key: "k"},
+		{
+			name: provider.Bedrock, id: "amazon.nova-x",
+			opts: []provider.Option{provider.WithRegion("us-east-1"), provider.WithBaseURL(tlsSrv.URL)},
+			path: "/model/amazon.nova-x/converse-stream", header: "Authorization", key: "Bearer k",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got = nil
+			opts := append([]provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL(srv.URL)}, tc.opts...)
+			m, err := provider.New(tc.name, tc.id, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, ok := m.(*bedrockconverse.Model); ok {
+				checkHeaderTimeout(t, b.HTTPClient, provider.ResponseHeaderTimeout)
+				b.HTTPClient = tlsSrv.Client()
+			}
+			if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}})); err == nil {
+				t.Fatal("no error from a failing server")
+			}
+			if got == nil {
+				t.Fatal("no request reached the server")
+			}
+			if got.URL.Path != tc.path || got.Header.Get(tc.header) != tc.key {
+				t.Errorf("request %s %v, want %s with %s: %s", got.URL, got.Header, tc.path, tc.header, tc.key)
+			}
+			if sent := fmt.Sprint(got.URL.RawQuery, got.Header); strings.Contains(sent, "env-") {
+				t.Errorf("the environment leaked into the request: %s", sent)
+			}
+		})
+	}
+}
+
+// Without WithBaseURL, the provider's own endpoint, whatever the
+// environment says.
+func TestNew_defaultEndpoints(t *testing.T) {
+	leakyEnv(t)
+	key := provider.WithAPIKey("k")
+
+	m, err := provider.New(provider.Anthropic, "", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := m.(*anthropicmessages.Model); a.BaseURL != "https://api.anthropic.com" || a.APIKey != "k" || a.AuthToken != "" ||
+		a.ID != provider.DefaultAnthropicModel {
+		t.Fatalf("anthropic = %+v", a)
+	}
+	checkHeaderTimeout(t, m.(*anthropicmessages.Model).HTTPClient, provider.ResponseHeaderTimeout)
+
+	m, err = provider.New(provider.OpenAI, "", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := m.(*openairesponses.Model); o.BaseURL != "https://api.openai.com/v1" || o.APIKey != "k" || o.Options != nil {
+		t.Fatalf("openai = %+v", o)
+	}
+
+	m, err = provider.New(provider.Google, "", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := m.(*googlegenai.Model); g.BaseURL != "https://generativelanguage.googleapis.com" || g.APIKey != "k" {
+		t.Fatalf("google = %+v", g)
+	}
+
+	m, err = provider.New(provider.OpenRouter, "", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := m.(*openrouter.Model); r.BaseURL != "" || r.APIKey != "k" || r.ID != provider.DefaultOpenRouterModel {
+		t.Fatalf("openrouter = %+v", r)
+	}
+
+	m, err = provider.New(provider.Bedrock, "", key, provider.WithRegion("eu-west-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := m.(*bedrockconverse.Model); b.Region != "eu-west-1" || b.APIKey != "k" || b.BaseURL != "" || b.Config == nil {
+		t.Fatalf("bedrock = %+v", b)
+	}
+
+	// A compatible server may take no key.
+	m, err = provider.New(provider.OpenAI, "qwen", provider.WithBaseURL("http://localhost:1234/v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := m.(*openaicompletions.Model); c.APIKey != "" || c.BaseURL != "http://localhost:1234/v1" {
+		t.Fatalf("compatible = %+v", c)
+	}
+}
+
+// A missing key is an error even when the environment has one.
+func TestNew_errors(t *testing.T) {
+	leakyEnv(t)
+	for _, tc := range []struct {
+		name string
+		id   string
+		opts []provider.Option
+		want string
+	}{
+		{name: "", want: "provider name"},
+		{name: provider.Anthropic, want: "WithAPIKey"},
+		{name: provider.Anthropic, opts: []provider.Option{provider.WithAPIKey("")}, want: "WithAPIKey"},
+		{name: provider.OpenAI, want: "WithAPIKey"},
+		{name: provider.OpenRouter, want: "WithAPIKey"},
+		{name: provider.Google, want: "WithAPIKey"},
+		{name: provider.Azure, id: "prod", opts: []provider.Option{provider.WithBaseURL("res")}, want: "WithAPIKey"},
+		{name: provider.Azure, id: "prod", opts: []provider.Option{provider.WithAPIKey("k")}, want: "WithBaseURL"},
+		{
+			name: provider.Azure, opts: []provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL("res")},
+			want: "deployment",
+		},
+		{name: provider.Bedrock, opts: []provider.Option{provider.WithRegion("us-east-1")}, want: "WithAPIKey"},
+		{name: provider.Bedrock, opts: []provider.Option{provider.WithAPIKey("k")}, want: "WithRegion"},
+		{name: provider.TypeSafe, opts: []provider.Option{provider.WithAPIKey("k")}, want: "serves no chat models"},
+		{name: "gemini", opts: []provider.Option{provider.WithAPIKey("k")}, want: "unknown provider"},
+	} {
+		m, err := provider.New(tc.name, tc.id, tc.opts...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || m != nil {
+			t.Errorf("New(%q) = %v, %v; want error about %s", tc.name, m, err, tc.want)
+		}
 	}
 }
 
@@ -200,6 +375,25 @@ func TestFromEnvErrors(t *testing.T) {
 		m, err := provider.FromEnv(name, "")
 		if err == nil || !strings.Contains(err.Error(), want) || m != nil {
 			t.Errorf("FromEnv(%q) = %v, %v; want error about %s", name, m, err, want)
+		}
+	}
+}
+
+// Options for New are not mixed with the environment's keys.
+func TestFromEnvRejectsNewOptions(t *testing.T) {
+	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o")
+	for _, opt := range []provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL("http://x"), provider.WithRegion("r")} {
+		if m, err := provider.FromEnv(provider.Anthropic, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+			t.Errorf("FromEnv = %v, %v; want an error", m, err)
+		}
+		if m, err := provider.ClassifierFromEnv(provider.OpenAI, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+			t.Errorf("ClassifierFromEnv = %v, %v; want an error", m, err)
+		}
+		if m, err := provider.ImageFromEnv(provider.OpenAI, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+			t.Errorf("ImageFromEnv = %v, %v; want an error", m, err)
+		}
+		if m, err := provider.EmbeddingFromEnv(provider.OpenAI, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+			t.Errorf("EmbeddingFromEnv = %v, %v; want an error", m, err)
 		}
 	}
 }
@@ -512,6 +706,106 @@ event: message_stop
 data: {"type":"message_stop"}
 
 `
+
+// countingServer fails the first failures requests with a 503, then
+// answers with reply; it returns the number of requests it got.
+func countingServer(t *testing.T, failures int, reply string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if int(n.Add(1)) <= failures {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"message":"overloaded"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+var fastRetry = retry.Policy{MaxRetries: 1, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+
+func TestWithRetry(t *testing.T) {
+	env(t)
+	t.Run("transient failure", func(t *testing.T) {
+		srv, n := countingServer(t, 1, usageStream)
+		m, err := provider.New(provider.Anthropic, "claude-x", provider.WithAPIKey("k"), provider.WithBaseURL(srv.URL),
+			provider.WithRetry(fastRetry), provider.WithInfo(func(info *ai.ModelInfo) { info.ContextWindow = 1234 }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info := m.Info(); info.ContextWindow != 1234 || info.ID != "claude-x" {
+			t.Fatalf("info = %+v, want the edited one", info)
+		}
+		if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}})); err != nil {
+			t.Fatal(err)
+		}
+		if got := n.Load(); got != 2 {
+			t.Fatalf("requests = %d, want 2", got)
+		}
+	})
+	// WithRetry overrides WithMaxRetries: the SDK does not retry by itself.
+	t.Run("no SDK retries", func(t *testing.T) {
+		srv, n := countingServer(t, 100, "")
+		m, err := provider.New(provider.Anthropic, "claude-x", provider.WithAPIKey("k"), provider.WithBaseURL(srv.URL),
+			provider.WithRetry(fastRetry), provider.WithMaxRetries(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}})); !errors.Is(err, ai.ErrTransient) {
+			t.Fatalf("err = %v, want a transient error", err)
+		}
+		if got := n.Load(); got != 2 {
+			t.Fatalf("requests = %d, want 2: one attempt and one retry", got)
+		}
+	})
+}
+
+// WithRetry means the same for every kind of model.
+func TestWithRetry_otherModels(t *testing.T) {
+	for name, call := range map[string]func(opts ...provider.Option) error{
+		"classifier": func(opts ...provider.Option) error {
+			m, err := provider.ClassifierFromEnv(provider.OpenAI, "qwen", opts...)
+			if err != nil {
+				return err
+			}
+			_, err = m.Classify(t.Context(), ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{
+				"q": ai.BoolQuestion{Instructions: "is it?", True: "yes", False: "no"},
+			}})
+			return err
+		},
+		"image": func(opts ...provider.Option) error {
+			m, err := provider.ImageFromEnv(provider.OpenAI, "", opts...)
+			if err != nil {
+				return err
+			}
+			_, err = m.Generate(t.Context(), ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}})
+			return err
+		},
+		"embedding": func(opts ...provider.Option) error {
+			m, err := provider.EmbeddingFromEnv(provider.OpenAI, "", opts...)
+			if err != nil {
+				return err
+			}
+			_, err = m.Embed(t.Context(), ai.EmbeddingRequest{Input: []string{"a cat"}})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, n := countingServer(t, 100, "")
+			env(t, "OPENAI_API_KEY", "o", "OPENAI_BASE_URL", srv.URL)
+			if err := call(provider.WithRetry(fastRetry), provider.WithMaxRetries(3)); !errors.Is(err, ai.ErrTransient) {
+				t.Fatalf("err = %v, want a transient error", err)
+			}
+			if got := n.Load(); got != 2 {
+				t.Fatalf("requests = %d, want 2: one attempt and one retry", got)
+			}
+		})
+	}
+}
 
 func TestWithInfo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

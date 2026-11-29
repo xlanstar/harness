@@ -1,7 +1,9 @@
-// Package provider picks an LLM adapter from the environment, for programs
+// Package provider picks an LLM adapter by provider name, for programs
 // that let the user or operator choose the provider and model at run time:
 // FromEnv for chat models, ClassifierFromEnv for classifier models,
-// ImageFromEnv for image models and EmbeddingFromEnv for embedding models.
+// ImageFromEnv for image models and EmbeddingFromEnv for embedding models,
+// with keys from the environment; New for chat models with the keys a
+// program holds.
 //
 // The adapters follow pi's split between APIs and providers. An API is a
 // wire format, implemented once in a package under ai/api that reads no
@@ -37,12 +39,15 @@
 // (openai.NewImages, openai.NewEmbeddings).
 //
 // The constructors fill in the limits, prices and capabilities of the
-// models package catalog knows; WithInfo edits them for the models
+// models package catalog knows; WithInfo edits them for the models New,
 // FromEnv, ClassifierFromEnv, ImageFromEnv and EmbeddingFromEnv return.
 //
-// API keys are read only from the environment, never from flags, which
-// would show them in ps. Programs that need more control construct the
-// adapters directly.
+// The …FromEnv functions are for CLIs and operators: they read keys only
+// from the environment, never from flags, which would show them in ps. New
+// is for programs that hold keys themselves, e.g. one per tenant: the key
+// and endpoint come only from its options, so a tenant without a key gets
+// an error, not the operator's key. Programs that need more control
+// construct the adapters directly.
 package provider
 
 import (
@@ -51,8 +56,13 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/openai/openai-go/v3/option"
+
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/api/openaiembeddings"
+	"github.com/xlanstar/harness/ai/api/openaiimages"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
 	"github.com/xlanstar/harness/ai/provider/anthropic"
 	"github.com/xlanstar/harness/ai/provider/azure"
@@ -61,10 +71,11 @@ import (
 	"github.com/xlanstar/harness/ai/provider/openai"
 	"github.com/xlanstar/harness/ai/provider/openrouter"
 	"github.com/xlanstar/harness/ai/provider/typesafe"
+	"github.com/xlanstar/harness/ai/retry"
 )
 
-// Provider names accepted by FromEnv, ClassifierFromEnv, ImageFromEnv and
-// EmbeddingFromEnv.
+// Provider names accepted by New, FromEnv, ClassifierFromEnv, ImageFromEnv
+// and EmbeddingFromEnv.
 const (
 	Anthropic  = anthropic.Provider
 	OpenAI     = openai.Provider
@@ -75,9 +86,9 @@ const (
 	Google     = google.Provider
 )
 
-// Default model IDs, used when FromEnv, ClassifierFromEnv, ImageFromEnv or
-// EmbeddingFromEnv is given no ID. Azure has none: its models are deployments, named by the
-// resource's owner.
+// Default model IDs, used when New, FromEnv, ClassifierFromEnv,
+// ImageFromEnv or EmbeddingFromEnv is given no ID. Azure has none: its
+// models are deployments, named by the resource's owner.
 const (
 	DefaultAnthropicModel            = "claude-sonnet-5-5"
 	DefaultOpenAIModel               = "gpt-6-astra"
@@ -103,6 +114,33 @@ const ResponseHeaderTimeout = httpclient.ResponseHeaderTimeout
 // once the whole result is ready, and generating images may take minutes.
 const ResultTimeout = httpclient.ResultTimeout
 
+// New returns model id of provider name, built from the key, endpoint and
+// region the options give; nothing is read from the environment, so a
+// missing key is an error rather than the operator's key. name is
+// required.
+//
+// Every provider needs WithAPIKey but OpenAI with WithBaseURL: a compatible
+// server, over Chat Completions, may take no key. Azure needs WithBaseURL,
+// its resource, and id is the deployment name. Bedrock takes a Bedrock API
+// key, sent as a bearer token, and needs WithRegion; for the AWS credential
+// chain (AWS_PROFILE, an IAM role…), which is read from the environment,
+// use FromEnv or bedrock.New. An empty id selects the provider's
+// Default…Model.
+//
+// New does no I/O.
+func New(name, id string, opts ...Option) (ai.ChatModel, error) {
+	c := newConfig(opts)
+	e, err := optionEndpoint(name, c)
+	if err != nil {
+		return nil, err
+	}
+	m, err := chatModel(name, id, e, c)
+	if err != nil {
+		return nil, err
+	}
+	return c.wrapChat(m), nil
+}
+
 // FromEnv returns model id of provider name.
 //
 // An empty name picks the first provider whose key is set:
@@ -120,75 +158,152 @@ const ResultTimeout = httpclient.ResultTimeout
 // FromEnv does no I/O beyond reading the environment.
 func FromEnv(name, id string, opts ...Option) (ai.ChatModel, error) {
 	c := newConfig(opts)
-	m, err := chatFromEnv(name, id, c)
-	if err != nil || c.editInfo == nil {
-		return m, err
+	if err := c.checkEnvOnly("FromEnv"); err != nil {
+		return nil, err
 	}
-	return editChatInfo(m, c.editInfo), nil
-}
-
-func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 	if name == "" {
 		var err error
 		if name, err = providerWithKey(); err != nil {
 			return nil, err
 		}
 	}
+	e, err := envEndpoint(name)
+	if err != nil {
+		return nil, err
+	}
+	m, err := chatModel(name, id, e, c)
+	if err != nil {
+		return nil, err
+	}
+	return c.wrapChat(m), nil
+}
+
+// chatEndpoint is where a chat model sends its requests and the key they
+// carry.
+type chatEndpoint struct {
+	apiKey string
+	// baseURL replaces the provider's default endpoint; for OpenAI it is a
+	// compatible server, for Azure the resource (required).
+	baseURL string
+	region  string // Bedrock's; "" is the AWS configuration's
+	// isExplicit keeps out what the provider packages and SDKs take from
+	// the environment on their own: OpenAI's account headers, Azure's API
+	// version and the AWS configuration.
+	isExplicit bool
+}
+
+// optionEndpoint returns the endpoint of provider name the options give, or
+// what New is missing to build it.
+func optionEndpoint(name string, c config) (chatEndpoint, error) {
+	e := chatEndpoint{apiKey: c.apiKey, baseURL: c.baseURL, region: c.region, isExplicit: true}
+	switch name {
+	case "":
+		return e, errors.New("New needs the provider name")
+	case OpenAI:
+		if e.baseURL != "" {
+			return e, nil
+		}
+	case Azure:
+		if e.baseURL == "" {
+			return e, errors.New("azure needs WithBaseURL: the resource's endpoint or name")
+		}
+	case Bedrock:
+		if e.apiKey == "" || e.region == "" {
+			return e, errors.New("bedrock needs WithAPIKey and WithRegion; " +
+				"use FromEnv or bedrock.New for the AWS credential chain")
+		}
+	case Anthropic, OpenRouter, Google:
+	case TypeSafe:
+		return e, servesNo(name, "chat")
+	default:
+		return e, unknownProvider(name)
+	}
+	if e.apiKey == "" {
+		return e, fmt.Errorf("%s needs WithAPIKey: New does not read the environment", name)
+	}
+	return e, nil
+}
+
+// envEndpoint returns the endpoint of provider name from the environment,
+// or which variable is missing. Names that serve no chat models get no
+// error here: chatModel reports them.
+func envEndpoint(name string) (chatEndpoint, error) {
+	var (
+		e   chatEndpoint
+		err error
+	)
 	switch name {
 	case Anthropic:
-		key, err := requireEnv("ANTHROPIC_API_KEY")
-		if err != nil {
-			return nil, err
+		e.apiKey, err = requireEnv("ANTHROPIC_API_KEY")
+		e.baseURL = os.Getenv("ANTHROPIC_BASE_URL")
+	case OpenAI:
+		e.apiKey, err = requireEnv("OPENAI_API_KEY")
+		e.baseURL = os.Getenv("OPENAI_BASE_URL")
+	case OpenRouter:
+		e.apiKey, err = requireEnv("OPENROUTER_API_KEY")
+	case Azure:
+		if e.apiKey, err = requireEnv("AZURE_OPENAI_API_KEY"); err != nil {
+			return e, err
 		}
-		m := anthropic.New(key, cmp.Or(id, DefaultAnthropicModel))
-		m.MaxRetries = c.maxRetries
+		if e.baseURL = azure.BaseURL(""); e.baseURL == "" {
+			err = errors.New("AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME is not set")
+		}
+	case Bedrock:
+		e.region = os.Getenv("AWS_REGION")
+	case Google:
+		e.apiKey, err = googleKey()
+		e.baseURL = os.Getenv("GOOGLE_GEMINI_BASE_URL")
+	}
+	return e, err
+}
+
+// chatModel returns model id of provider name at e, for New and FromEnv
+// alike.
+func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) {
+	switch name {
+	case Anthropic:
+		m := anthropic.New(e.apiKey, cmp.Or(id, DefaultAnthropicModel))
+		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, anthropic.BaseURL), c.maxRetries
 		return m, nil
 	case OpenAI:
-		key, err := requireEnv("OPENAI_API_KEY")
-		if err != nil {
-			return nil, err
-		}
-		if base := os.Getenv("OPENAI_BASE_URL"); base != "" {
-			m := openai.NewCompatible(base, key, cmp.Or(id, DefaultOpenAIModel))
+		id = cmp.Or(id, DefaultOpenAIModel)
+		if e.baseURL != "" {
+			m := openai.NewCompatible(e.baseURL, e.apiKey, id)
 			m.MaxRetries = c.maxRetries
 			return m, nil
 		}
-		m := openai.New(key, cmp.Or(id, DefaultOpenAIModel))
+		m := openai.New(e.apiKey, id)
+		if e.isExplicit {
+			m.Options = nil
+		}
 		m.MaxRetries = c.maxRetries
 		return m, nil
 	case OpenRouter:
-		key, err := requireEnv("OPENROUTER_API_KEY")
-		if err != nil {
-			return nil, err
-		}
-		m := openrouter.New(key, cmp.Or(id, DefaultOpenRouterModel))
-		m.MaxRetries = c.maxRetries
+		m := openrouter.New(e.apiKey, cmp.Or(id, DefaultOpenRouterModel))
+		m.BaseURL, m.MaxRetries = e.baseURL, c.maxRetries
 		return m, nil
 	case Azure:
-		key, err := requireEnv("AZURE_OPENAI_API_KEY")
-		if err != nil {
-			return nil, err
-		}
-		if azure.BaseURL("") == "" {
-			return nil, errors.New("AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME is not set")
-		}
 		if id == "" {
 			return nil, errors.New("azure needs the deployment name as the model id")
 		}
-		m := azure.New(key, "", id)
+		m := azure.New(e.apiKey, e.baseURL, id)
+		if e.isExplicit {
+			// Only the key: azure.New also sends AZURE_OPENAI_API_VERSION,
+			// which the v1 API does not need.
+			m.Options = []option.RequestOption{option.WithHeader("api-key", e.apiKey)}
+		}
 		m.MaxRetries = c.maxRetries
 		return m, nil
 	case Bedrock:
-		m := bedrock.New(os.Getenv("AWS_REGION"), cmp.Or(id, DefaultBedrockModel))
-		m.MaxRetries = c.maxRetries
+		m := bedrock.New(e.region, cmp.Or(id, DefaultBedrockModel))
+		m.APIKey, m.BaseURL, m.MaxRetries = e.apiKey, e.baseURL, c.maxRetries
+		if e.isExplicit {
+			m.Config = &aws.Config{}
+		}
 		return m, nil
 	case Google:
-		key, err := googleKey()
-		if err != nil {
-			return nil, err
-		}
-		m := google.New(key, cmp.Or(id, DefaultGoogleModel))
-		m.MaxRetries = c.maxRetries
+		m := google.New(e.apiKey, cmp.Or(id, DefaultGoogleModel))
+		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, google.BaseURL), c.maxRetries
 		return m, nil
 	case TypeSafe:
 		return nil, servesNo(name, "chat")
@@ -205,17 +320,20 @@ func chatFromEnv(name, id string, c config) (ai.ChatModel, error) {
 // there that classifies from the logprobs of its answer
 // (openaicompletions.Classifier). TypeSafe and OpenRouter serve decision
 // models through System One, which does not retry: WithMaxRetries does not
-// apply to them. An empty id selects the provider's
+// apply to them, WithRetry does. An empty id selects the provider's
 // Default…ClassifierModel.
 //
 // ClassifierFromEnv does no I/O beyond reading the environment.
 func ClassifierFromEnv(name, id string, opts ...Option) (ai.ClassifierModel, error) {
 	c := newConfig(opts)
-	m, err := classifierFromEnv(name, id, c)
-	if err != nil || c.editInfo == nil {
-		return m, err
+	if err := c.checkEnvOnly("ClassifierFromEnv"); err != nil {
+		return nil, err
 	}
-	return editClassifierInfo(m, c.editInfo), nil
+	m, err := classifierFromEnv(name, id, c)
+	if err != nil {
+		return nil, err
+	}
+	return c.wrapClassifier(m), nil
 }
 
 func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
@@ -285,6 +403,9 @@ func classifierProviderWithKey() (string, error) {
 // ImageFromEnv does no I/O beyond reading the environment.
 func ImageFromEnv(name, id string, opts ...Option) (ai.ImageModel, error) {
 	c := newConfig(opts)
+	if err := c.checkEnvOnly("ImageFromEnv"); err != nil {
+		return nil, err
+	}
 	key, err := openAIOnly(name, "image")
 	if err != nil {
 		return nil, err
@@ -296,10 +417,7 @@ func ImageFromEnv(name, id string, opts ...Option) (ai.ImageModel, error) {
 		m.BaseURL, m.Options = base, nil
 	}
 	m.MaxRetries = c.maxRetries
-	if c.editInfo != nil {
-		return editImageInfo(m, c.editInfo), nil
-	}
-	return m, nil
+	return c.wrapImage(m), nil
 }
 
 // EmbeddingFromEnv returns embedding model id of provider name. Only OpenAI
@@ -312,6 +430,9 @@ func ImageFromEnv(name, id string, opts ...Option) (ai.ImageModel, error) {
 // EmbeddingFromEnv does no I/O beyond reading the environment.
 func EmbeddingFromEnv(name, id string, opts ...Option) (ai.EmbeddingModel, error) {
 	c := newConfig(opts)
+	if err := c.checkEnvOnly("EmbeddingFromEnv"); err != nil {
+		return nil, err
+	}
 	key, err := openAIOnly(name, "embedding")
 	if err != nil {
 		return nil, err
@@ -323,10 +444,7 @@ func EmbeddingFromEnv(name, id string, opts ...Option) (ai.EmbeddingModel, error
 		m.BaseURL, m.Options = base, nil
 	}
 	m.MaxRetries = c.maxRetries
-	if c.editInfo != nil {
-		return editEmbeddingInfo(m, c.editInfo), nil
-	}
-	return m, nil
+	return c.wrapEmbedding(m), nil
 }
 
 // openAIOnly returns the OpenAI key for a kind of model that only OpenAI
@@ -350,13 +468,20 @@ func unknownProvider(name string) error {
 		name, Anthropic, OpenAI, OpenRouter, Azure, Bedrock, Google, TypeSafe)
 }
 
-// An Option configures the model FromEnv, ClassifierFromEnv, ImageFromEnv
-// or EmbeddingFromEnv returns.
+// An Option configures the model New, FromEnv, ClassifierFromEnv,
+// ImageFromEnv or EmbeddingFromEnv returns. WithAPIKey, WithBaseURL and
+// WithRegion are for New: the …FromEnv functions fail with them rather
+// than mix a key the program holds with the environment's.
 type Option func(*config)
 
 type config struct {
 	maxRetries *int
 	editInfo   func(*ai.ModelInfo)
+	retry      *retry.Policy
+
+	apiKey, baseURL, region string
+	// hasNewOnlyOption reports WithAPIKey, WithBaseURL or WithRegion.
+	hasNewOnlyOption bool
 }
 
 func newConfig(opts []Option) config {
@@ -364,13 +489,94 @@ func newConfig(opts []Option) config {
 	for _, o := range opts {
 		o(&c)
 	}
+	if c.retry != nil {
+		c.maxRetries = new(0)
+	}
 	return c
 }
 
+// checkEnvOnly reports options that fn, a …FromEnv function, does not take.
+func (c config) checkEnvOnly(fn string) error {
+	if c.hasNewOnlyOption {
+		return fmt.Errorf("%s reads keys and endpoints from the environment: WithAPIKey, WithBaseURL and WithRegion are for New", fn)
+	}
+	return nil
+}
+
+func (c config) wrapChat(m ai.ChatModel) ai.ChatModel {
+	if c.editInfo != nil {
+		m = editChatInfo(m, c.editInfo)
+	}
+	if c.retry != nil {
+		m = retry.Wrap(m, *c.retry)
+	}
+	return m
+}
+
+func (c config) wrapClassifier(m ai.ClassifierModel) ai.ClassifierModel {
+	if c.editInfo != nil {
+		m = editClassifierInfo(m, c.editInfo)
+	}
+	if c.retry != nil {
+		m = retry.WrapClassifier(m, *c.retry)
+	}
+	return m
+}
+
+func (c config) wrapImage(a *openaiimages.Model) ai.ImageModel {
+	var m ai.ImageModel = a
+	if c.editInfo != nil {
+		m = editImageInfo(a, c.editInfo)
+	}
+	if c.retry != nil {
+		m = retry.WrapImage(m, *c.retry)
+	}
+	return m
+}
+
+func (c config) wrapEmbedding(a *openaiembeddings.Model) ai.EmbeddingModel {
+	var m ai.EmbeddingModel = a
+	if c.editInfo != nil {
+		m = editEmbeddingInfo(a, c.editInfo)
+	}
+	if c.retry != nil {
+		m = retry.WrapEmbedding(m, *c.retry)
+	}
+	return m
+}
+
+// WithAPIKey sets the key New sends; for Bedrock, a Bedrock API key sent as
+// a bearer token. New fails without one, but for OpenAI with WithBaseURL.
+func WithAPIKey(key string) Option {
+	return func(c *config) { c.apiKey, c.hasNewOnlyOption = key, true }
+}
+
+// WithBaseURL sets the server New sends requests to. For OpenAI it is a
+// compatible server, served over Chat Completions as FromEnv does at
+// OPENAI_BASE_URL. For Azure it is the resource's endpoint or name
+// (azure.BaseURL), which New requires. For the other providers it replaces
+// the default endpoint (a proxy, a regional or VPC endpoint).
+func WithBaseURL(url string) Option {
+	return func(c *config) { c.baseURL, c.hasNewOnlyOption = url, true }
+}
+
+// WithRegion sets Bedrock's AWS region, which New requires for it. Other
+// providers have no region.
+func WithRegion(region string) Option {
+	return func(c *config) { c.region, c.hasNewOnlyOption = region, true }
+}
+
+// WithRetry repeats the model's failed calls under p (package retry) and
+// sets the SDK's MaxRetries to 0, as the two would multiply: it overrides
+// WithMaxRetries. It wraps every model, System One's too, after WithInfo,
+// so the model reports the edited info.
+func WithRetry(p retry.Policy) Option {
+	return func(c *config) { c.retry = &p }
+}
+
 // WithMaxRetries sets how many times the SDK repeats a request that fails
-// before the reply starts. Without it the SDK's default applies. Set 0
-// when wrapping the model in ai/retry: the two would multiply. Models
-// without an SDK (System One) never repeat a request.
+// before the reply starts. Without it the SDK's default applies. WithRetry
+// overrides it. Models without an SDK (System One) never repeat a request.
 func WithMaxRetries(n int) Option {
 	return func(c *config) { c.maxRetries = &n }
 }

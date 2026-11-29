@@ -37,7 +37,7 @@ go get github.com/xlanstar/harness/ai@latest
 
 四種模型共用的能力：
 
-- **環境變數選模型**：`provider.FromEnv`、`ClassifierFromEnv`、`ImageFromEnv`、`EmbeddingFromEnv` 讓使用者在執行時選 provider 與模型。金鑰只從環境變數讀取。
+- **依名稱選模型**：`provider.FromEnv`、`ClassifierFromEnv`、`ImageFromEnv`、`EmbeddingFromEnv` 讓使用者在執行時選 provider 與模型，金鑰只從環境變數讀取。自己持有金鑰的程式（例如每個租戶一把）用 `provider.New`：金鑰與端點只取自參數，不讀環境變數。`provider.WithRetry` 包上 `ai/retry` 並關掉 SDK 自己的重試。
 - **包裝器**：`ai/retry` 重試暫時性失敗（指數退避）；`ai/fallback` 依序改用下一個模型（例如另一家 provider）；`ai/otelmodel` 用 OpenTelemetry 記錄每次呼叫。對話模型只在回覆內容開始之前重試或切換，畫面上不會出現重複的內容。
 - **統一的錯誤分類**：context 超限（`ErrContextOverflow`，Kernel 會壓縮後重試）、暫時性失敗（`ErrTransient`）、拒答（`ErrRefused`），用 `errors.Is` 判斷。
 - **用量與成本**：每次呼叫回報實際回應的 provider 與 model、token 用量與美元成本；provider 回報實際收費時（OpenRouter）以它為準。

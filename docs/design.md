@@ -87,7 +87,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 - **取樣與結構化輸出**（`Temperature`、`TopP`、`Stop`、`OutputSchema`、`CacheKey`）是每次請求的選項，零值為模型預設，不寫入 Path（7.3、第 10 章）。模型或設定拒收取樣時，adapter **丟棄取樣、不回報錯誤**：取樣是偏好，而 thinking 與模型會隨 `SetModel`、`ai/fallback` 改變，回報錯誤會讓同一個請求時好時壞。`Stop` 與 `OutputSchema` 是輸出的合約，**不丟棄**：API 沒有欄位時送出前失敗，默默丟掉會讓呼叫者收到它要求截斷或不是 JSON 的文字。
 - **Thinking 等級**依序排列；模型沒有所要求的等級時取**較低的最近等級**，沒有更低的才往上：寧可少想，也不默默花更多錢。各模型支援的等級依模型 ID 寫在 adapter 內，不放進 `ModelInfo`（多數模型的 `ModelInfo` 由應用程式提供，要求它宣告等級只會缺資料）。
 
-**Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0。Provider 的建構子預設的 HTTP client 限制回應開始前的等待（對話 2 分鐘；分類、圖片、embedding 的結果完成才開始回應，10 分鐘）：沒有它，卡住的連線要等到呼叫者自己的逾時才失敗；不設整體逾時，因為串流回覆可能持續數分鐘。
+**Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。`provider.FromEnv` 給 CLI 與操作者，金鑰只取自環境變數；`provider.New` 給自己持有金鑰的程式（例如每個租戶一把），金鑰與端點只取自參數、完全不讀環境變數：租戶漏給金鑰時回報錯誤，而不是默默用上操作者的金鑰。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0；`provider.WithRetry` 同時做這兩件事。Provider 的建構子預設的 HTTP client 限制回應開始前的等待（對話 2 分鐘；分類、圖片、embedding 的結果完成才開始回應，10 分鐘）：沒有它，卡住的連線要等到呼叫者自己的逾時才失敗；不設整體逾時，因為串流回覆可能持續數分鐘。
 
 **模型目錄**（`ai/catalog`）是靜態、唯讀的資料，不連網：建構模型不做 I/O、結果可重現。它不提供註冊、查詢回傳副本，所以不是全域註冊表，也不在 Kernel 內。只收錄資料來源有數字的模型、不推估：錯的價格比零更難察覺；應用程式可以覆寫。
 
@@ -388,7 +388,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 ### 9.1 模型：路由、重試、備援、代理
 
-路由與代理就是實作 `ai.ChatModel`。重試與備援（`ai/retry`、`ai/fallback`）包住模型，在 `AddModel` 之前組合；Kernel 與 `WrapModel` 只看到一次呼叫。
+路由與代理就是實作 `ai.ChatModel`。重試與備援（`ai/retry`、`ai/fallback`）包住模型，在 `AddModel` 之前組合；Kernel 與 `WrapModel` 只看到一次呼叫。`provider.WithRetry` 包上 `retry` 並把 SDK 的重試設為 0（4.2），四種模型都一樣。
 
 - 對話只在**第一個帶內容的 Chunk 交出之前**重來：內容一交出，Accumulator 與畫面都已看到，重來會讓回覆重複或前後不一。ctx 已結束或 overflow（交給 Kernel 壓縮）一律不重來。重試沿用同一個 ctx，冪等鍵不變。
 - `retry` 依 `RetryAfter` 等待：早送只會再被拒。要求超過上限時**立即放棄**而不是截短：截短的等待注定失敗，放棄則讓外層的 fallback 換另一家。
