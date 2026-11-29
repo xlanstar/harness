@@ -10,7 +10,6 @@ import (
 	"github.com/xlanstar/harness/ai"
 	. "github.com/xlanstar/harness/ai/aitest"
 	"github.com/xlanstar/harness/session"
-	"github.com/xlanstar/harness/session/filestore"
 	"github.com/xlanstar/harness/session/memstore"
 	. "github.com/xlanstar/harness/session/sessiontest"
 )
@@ -147,7 +146,7 @@ func TestCheckoutErrors(t *testing.T) {
 
 	head := sess.State().Head
 	var storeErr *session.StoreError
-	if err := sess.Checkout(ctx, "missing"); !errors.As(err, &storeErr) {
+	if err := sess.Checkout(ctx, "missing"); !errors.As(err, &storeErr) || !errors.Is(err, session.ErrUnknownStep) {
 		t.Fatalf("Checkout(missing) = %v", err)
 	}
 	if sess.State().Head != head {
@@ -181,61 +180,6 @@ func TestTurns(t *testing.T) {
 	}
 	if path[0].ID != first.ID || second.Answer != "re: thanks" {
 		t.Fatalf("second turn = %+v", second)
-	}
-}
-
-func TestStoreSteps(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		name   string
-		open   func(t *testing.T, dir string) session.Store
-		reopen bool
-	}{
-		{name: "memstore", open: func(*testing.T, string) session.Store { return memstore.New() }},
-		{name: "filestore", reopen: true, open: func(t *testing.T, dir string) session.Store {
-			st, err := filestore.Open(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = st.Close() })
-			return st
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			st := tc.open(t, dir)
-			steps := []session.Step{
-				{ID: "r", Kind: session.KindCustom},
-				{ID: "a", ParentID: "r", Kind: session.KindCustom},
-				{ID: "b", ParentID: "r", Kind: session.KindCustom},
-				{ID: "a1", ParentID: "a", Kind: session.KindCustom},
-				{ID: "r2", Kind: session.KindCustom},
-			}
-			for _, s := range append(steps, steps[1]) { // the duplicate is ignored
-				if err := st.Append(ctx, s); err != nil {
-					t.Fatal(err)
-				}
-			}
-			check := func(st session.Store) {
-				t.Helper()
-				tree, ok := st.(session.Tree)
-				if !ok {
-					t.Fatal("store does not implement session.Tree")
-				}
-				steps, err := tree.Steps(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got := stepIDs(steps); !slices.Equal(got, []string{"r", "a", "b", "a1", "r2"}) {
-					t.Fatalf("steps = %q", got)
-				}
-			}
-			check(st)
-			if tc.reopen {
-				_ = st.(*filestore.Store).Close()
-				check(tc.open(t, dir))
-			}
-		})
 	}
 }
 

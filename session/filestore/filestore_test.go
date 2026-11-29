@@ -10,6 +10,7 @@ import (
 
 	"github.com/xlanstar/harness/session"
 	"github.com/xlanstar/harness/session/filestore"
+	"github.com/xlanstar/harness/session/sessiontest"
 )
 
 func step(id, parent string) session.Step {
@@ -79,6 +80,14 @@ func TestTornLastLine(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStore(t *testing.T) {
+	sessiontest.CheckStore(t, func(t *testing.T) session.Store {
+		s := open(t, t.TempDir())
+		t.Cleanup(func() { closeStore(t, s) })
+		return s
+	})
 }
 
 func open(t *testing.T, dir string) *filestore.Store {

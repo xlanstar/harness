@@ -1,6 +1,7 @@
-// Package sessiontest provides harnesses for testing sessions and
-// extensions: function tools, a store that crashes after N appends, and the
-// recovery-equivalence check.
+// Package sessiontest provides harnesses for testing sessions, extensions
+// and stores: function tools, a store that crashes after N appends, the
+// recovery-equivalence check (CheckRecovery) and the store conformance check
+// (CheckStore).
 package sessiontest
 
 import (

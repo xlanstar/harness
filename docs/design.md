@@ -106,7 +106,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 ### 4.4 `session`：Step 與 Store
 
-**Store** 只有三個操作：讀 root → head 的 Path（head 為空時取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`：一次讀出命名空間的所有 Step（寫入順序）；Kernel 只讀 Path，不用它。
+**Store** 只有三個操作：讀 root → head 的 Path（head 為空時取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`：一次讀出命名空間的所有 Step（寫入順序）；Kernel 只讀 Path，不用它。Path 的 head、Append 的 parent 不存在時，回傳 wrap `ErrUnknownStep` 的錯誤，呼叫者用 `errors.Is` 判斷，不比對各實作的訊息。`sessiontest.CheckStore` 檢查實作是否符合這些合約（與 `CheckRecovery` 並列），應用程式自己的 Store 也能用。
 
 | Kind | 意義 | 進 context | 寫入者 |
 |---|---|---|---|

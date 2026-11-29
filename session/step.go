@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -59,12 +60,19 @@ const (
 	KindSettled       StepKind = "settled"
 )
 
+// ErrUnknownStep is wrapped by the error a Store returns for a step ID it
+// does not have: a Path head or the parent of an appended step.
+var ErrUnknownStep = errors.New("session: unknown step")
+
 // Store persists steps. Append is the only durability point.
+// sessiontest.CheckStore checks an implementation against this contract.
 type Store interface {
 	// Path returns the steps from the root to head. An empty head means the
-	// last step written. An empty store returns an empty path.
+	// last step written. An empty store returns an empty path. An unknown
+	// head returns an error wrapping ErrUnknownStep.
 	Path(ctx context.Context, head string) ([]Step, error)
-	// Append writes s. It is idempotent by s.ID.
+	// Append writes s. It is idempotent by s.ID. An unknown s.ParentID
+	// returns an error wrapping ErrUnknownStep, and s is not written.
 	Append(ctx context.Context, s Step) error
 	// Child returns the independent (linear) namespace, used by sub-agents.
 	Child(namespace string) Store

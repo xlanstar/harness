@@ -41,7 +41,7 @@ func (s *Store) Path(_ context.Context, head string) ([]session.Step, error) {
 	for id := head; id != ""; {
 		step, ok := s.steps[id]
 		if !ok {
-			return nil, fmt.Errorf("memstore: unknown step %q", id)
+			return nil, fmt.Errorf("memstore: step %q: %w", id, session.ErrUnknownStep)
 		}
 		path = append(path, step)
 		id = step.ParentID
@@ -59,7 +59,7 @@ func (s *Store) Append(_ context.Context, step session.Step) error {
 	}
 	if step.ParentID != "" {
 		if _, exists := s.steps[step.ParentID]; !exists {
-			return fmt.Errorf("memstore: unknown parent %q", step.ParentID)
+			return fmt.Errorf("memstore: parent %q: %w", step.ParentID, session.ErrUnknownStep)
 		}
 	}
 	s.steps[step.ID] = step
