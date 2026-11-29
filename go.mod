@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/dop251/goja v0.0.0-20261027234916-5f913d1693d9
 	github.com/modelcontextprotocol/go-sdk v1.8.0
-	github.com/xlanstar/harness/ai v0.1.0
+	github.com/xlanstar/harness/ai v0.2.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/net v0.62.0
