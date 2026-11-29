@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -159,6 +160,27 @@ func TestDoValidation(t *testing.T) {
 	dup := tools(Echo("x"), Echo("x"))
 	if _, err := session.Open(context.Background(), memstore.New(), "", model(Script()), dup); err == nil {
 		t.Error("duplicate tools accepted")
+	}
+}
+
+func TestDoAbortWhileIdle(t *testing.T) {
+	abortOnInput := ext(func(b *session.Builder) error {
+		b.OnInput(func(context.Context, session.Input) session.InputAction {
+			return session.InputAction{Commands: []session.Command{session.Abort{Reason: "hook"}}}
+		})
+		return nil
+	})
+	sess := open(t, memstore.New(), model(Script(Reply("hi"))), abortOnInput)
+	if err := sess.Do(context.Background(), session.Abort{Reason: "user"}); !errors.Is(err, session.ErrNotRunning) {
+		t.Fatalf("Do(Abort) while idle = %v, want ErrNotRunning", err)
+	}
+	// An Abort an OnInput hook attaches to an idle Send has no run to cancel.
+	do(t, sess, send("u", "go"))
+	if !sess.State().Sent("u") {
+		t.Fatal("the Send was not written")
+	}
+	if e := last(drain(t, sess)); e.Reason != agent.ReasonStop || e.Text != "hi" {
+		t.Fatalf("run after the Send = %+v", e)
 	}
 }
 

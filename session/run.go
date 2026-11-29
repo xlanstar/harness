@@ -24,7 +24,9 @@ const (
 
 var errStopped = errors.New("session: run consumer stopped")
 
-// AbortError is the cancellation cause of an Abort.
+// AbortError is the cancellation cause of an Abort. Cancelling the ctx of
+// Run with it as the cause (context.WithCancelCause) aborts the run as
+// Abort{Reason} does; the run records the cause's Error in Settled.
 type AbortError struct{ Reason string }
 
 func (e AbortError) Error() string {
@@ -45,7 +47,10 @@ func (e AbortError) Error() string {
 //
 // Only one Run may be in progress. If the Path is settled and there is no
 // new input, it yields Done at once. Breaking out of the loop aborts the
-// run.
+// run. So does cancelling ctx, even before Run starts: a run with work to
+// do ends with Done{Reason: ReasonAborted} and records context.Cause(ctx)
+// in Settled, so a cause of AbortError{Reason} records what Abort{Reason}
+// does.
 func (s *Session) Run(ctx context.Context) iter.Seq2[agent.Event, error] {
 	return func(yield func(agent.Event, error) bool) {
 		r, err := s.beginRun(ctx, yield)

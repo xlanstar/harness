@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,99 @@ func TestAbort(t *testing.T) {
 	}
 	if !s.Messages[4].IsError || !strings.Contains(s.Messages[4].Text(), "aborted") { // c2 never started
 		t.Fatalf("c2 = %+v", s.Messages[4])
+	}
+}
+
+// blockingModel streams one text delta, then blocks until its call is
+// cancelled.
+type blockingModel struct{ streaming chan struct{} }
+
+func (blockingModel) Info() ai.ModelInfo { return ai.ModelInfo{ID: "blocking"} }
+
+func (m blockingModel) Stream(ctx context.Context, _ ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	return func(yield func(ai.Chunk, error) bool) {
+		if !yield(ai.Chunk{Type: ai.PartText, Text: "partial"}, nil) {
+			return
+		}
+		close(m.streaming)
+		<-ctx.Done()
+		yield(ai.Chunk{}, ctx.Err())
+	}
+}
+
+func lastSettled(t *testing.T, st *memstore.Store) session.SettledBody {
+	t.Helper()
+	steps := st.Steps()
+	step := steps[len(steps)-1]
+	var body session.SettledBody
+	if step.Kind != session.KindSettled || json.Unmarshal(step.Body, &body) != nil {
+		t.Fatalf("last step = %s %s", step.Kind, step.Body)
+	}
+	return body
+}
+
+func TestAbortCauseIsAbort(t *testing.T) {
+	abortDuringStream := func(t *testing.T, stop func(*session.Session, context.CancelCauseFunc)) (session.SettledBody, string) {
+		t.Helper()
+		m := blockingModel{streaming: make(chan struct{})}
+		st := memstore.New()
+		sess := open(t, st, model(m))
+		do(t, sess, send("u", "go"))
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		go func() {
+			<-m.streaming
+			stop(sess, cancel)
+		}()
+		evs, err := Drain(ctx, sess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonAborted {
+			t.Fatalf("done = %+v", e)
+		}
+		msgs := sess.State().Messages
+		if reply := msgs[len(msgs)-1]; reply.StopReason != ai.StopAborted || reply.Text() != "partial" {
+			t.Fatalf("reply = %+v, want the aborted partial reply", reply)
+		}
+		return lastSettled(t, st), Snapshot(sess.State())
+	}
+	viaDo, doState := abortDuringStream(t, func(sess *session.Session, _ context.CancelCauseFunc) {
+		if err := sess.Do(context.Background(), session.Abort{Reason: "user"}); err != nil {
+			t.Errorf("Do(Abort): %v", err)
+		}
+	})
+	viaCause, causeState := abortDuringStream(t, func(_ *session.Session, cancel context.CancelCauseFunc) {
+		cancel(session.AbortError{Reason: "user"})
+	})
+	want := session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}
+	if viaDo != want || viaCause != want {
+		t.Fatalf("Settled via Do = %+v, via cause = %+v, want %+v", viaDo, viaCause, want)
+	}
+	if doState != causeState {
+		t.Fatalf("states differ\n  via Do: %s\nvia cause: %s", doState, causeState)
+	}
+}
+
+func TestAbortCauseBeforeRun(t *testing.T) {
+	m := Script(Reply("never"))
+	st := memstore.New()
+	sess := open(t, st, model(m))
+	do(t, sess, send("u", "go"))
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(session.AbortError{Reason: "user"})
+	evs, err := Drain(ctx, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonAborted {
+		t.Fatalf("done = %+v", e)
+	}
+	if got, want := lastSettled(t, st), (session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}); got != want {
+		t.Fatalf("Settled = %+v, want %+v", got, want)
+	}
+	if n := len(m.Requests()); n != 0 {
+		t.Fatalf("%d model calls after the ctx was cancelled", n)
 	}
 }
 

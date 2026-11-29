@@ -144,7 +144,7 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 | Command | 閒置時 `Do` | Run 中 `Do` | Hook 回傳 |
 |---|---|---|---|
 | `Send` | 寫入 user 訊息 | `Steer`：下一個安全點 ② 或 ③；`FollowUp`：安全點 ③ | 於該點寫入 |
-| `Abort` | 無作用 | 立即取消 | 立即取消 |
+| `Abort` | 回傳 `ErrNotRunning` | 立即取消 | 立即取消（閒置時 `OnInput` 附帶的無作用） |
 | `Resume` | 寫入 `Resume` Step | 下一個安全點 | ✗ |
 | `SetModel` / `SetSection` / `SetTools` | 寫入 `Config` Step | 下一個安全點 | 於該點寫入 |
 | `Compact` | 寫入 `Compaction` Step | 安全點 ① | 於該點寫入 |
@@ -231,7 +231,7 @@ flowchart TD
 
 1. **每個 tool call 最終都有一個 result**，包括被阻擋、驗證失敗、取消與 ambiguous 的情況。所有 result 齊備之前不呼叫模型；暫停中的 call 以 `Suspend` Step 佔位。
 2. **先記錄再前進**：訊息、`ToolStarted`、`Suspend`、`Resume`、`Config`、`Compaction`，以及 hook 回傳的 `End`（`Settled`）都先 Append 成功才繼續；`End` 寫入後的取消不再改寫結束原因。
-3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。取消時，已收到的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
+3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。以 `context.WithCancelCause` 取消傳給 `Run` 的 ctx、cause 為 `session.AbortError{Reason}`，與 `Do(Abort{Reason})` 相同，記為 `Settled{Reason: "aborted", Error: cause.Error()}`；不同的是在 `Run` 開始前取消也有效，應用程式不必持有 `*Session`、也不必和 Run 的開始搶時間，就能停止它。閒置時的 `Do(Abort)` 回傳 `ErrNotRunning`：沒有 Run 可取消，默默成功會讓應用程式以為已經停住接下來的 Run。取消時，已收到的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
 4. **結果依 assistant 輸出中的原始順序寫入**，與實際執行順序無關。暫停後才回填的結果在 Path 上必然較晚寫入，投影時仍放回原始順序、緊接在它的 tool call 之後。
 5. **Run 中的 Command 只在三個安全點套用**；`Abort` 立即生效。
 6. **狀態 = `Project(Path)`**。測試要求：在任意一次 Append 之後中斷並恢復，最後的 `Project` 結果必須與不中斷時相同（`sessiontest.CheckRecovery`）。唯一的例外是同一次 `AfterIteration` 中與 `End` 並存的寫入（6.1）。

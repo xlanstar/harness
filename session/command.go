@@ -29,7 +29,15 @@ type (
 		Msg  ai.Message
 		Mode Mode
 	}
-	// Abort cancels the current Run immediately. It does nothing when idle.
+	// Abort cancels the current Run immediately, recorded as
+	// Settled{Reason: ReasonAborted, Error: AbortError{Reason}.Error()}.
+	// From Do while no Run is in progress it returns ErrNotRunning;
+	// attached by an OnInput hook to an idle Send it does nothing.
+	//
+	// Cancelling the ctx passed to Run with cause AbortError{Reason}
+	// (context.WithCancelCause) is equivalent, and also works when the ctx
+	// is cancelled before Run starts: an application can stop a run
+	// without holding the *Session.
 	Abort struct{ Reason string }
 	// Resume answers a suspended call; the next Run re-enters the layer that
 	// suspended with Payload.

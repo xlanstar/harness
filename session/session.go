@@ -16,6 +16,9 @@ import (
 var (
 	// ErrRunning is returned by Run when the session is already running.
 	ErrRunning = errors.New("session: already running")
+	// ErrNotRunning is returned by Do for an Abort while no Run is in
+	// progress: there is nothing to abort.
+	ErrNotRunning = errors.New("session: not running")
 	// ErrNotAllowed is returned for a command used where it is not allowed.
 	ErrNotAllowed = errors.New("session: command not allowed here")
 	// ErrPending is returned by Compact while calls wait for Resume.
@@ -123,7 +126,8 @@ func (s *Session) ModelInfo() (ai.ModelInfo, bool) {
 
 // Do applies a command. It may be called from any goroutine. While idle it
 // is applied at once; during a Run it is queued and applied at the next
-// suitable safe point (Abort takes effect immediately).
+// suitable safe point (Abort takes effect immediately; while idle it
+// returns ErrNotRunning).
 func (s *Session) Do(ctx context.Context, cmd Command) error {
 	if err := s.validate(cmd, fromApp, anywhere); err != nil {
 		return err
@@ -244,8 +248,11 @@ func (s *Session) apply(ctx context.Context, r *runner, cmd Command, from origin
 	case Send:
 		return s.send(ctx, r, c, from)
 	case Abort:
-		if r != nil {
+		switch {
+		case r != nil:
 			r.abort(c.Reason)
+		case from == fromApp:
+			return effect{}, ErrNotRunning
 		}
 	case Resume:
 		isWaiting := func(pending PendingCall) bool { return pending.CallID == c.CallID && !pending.Resumed }
