@@ -226,8 +226,8 @@ func TestConversationBudgetSpent(t *testing.T) {
 		t.Fatalf("first turn: reason %q, err %v", done.Reason, err)
 	}
 	done, err := turn(t, sess, "u2")
-	if !errors.Is(err, limit.ErrExhausted) || done.Reason != session.ReasonError {
-		t.Fatalf("second turn: reason %q, err %v", done.Reason, err)
+	if err != nil || done.Reason != session.ReasonError || !errors.Is(done.Err, limit.ErrExhausted) {
+		t.Fatalf("second turn: done %+v, err %v", done, err)
 	}
 	if n := len(m.Requests()); n != 2 {
 		t.Fatalf("%d model calls, want 2", n)

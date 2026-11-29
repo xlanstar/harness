@@ -37,6 +37,12 @@ func (e AbortError) Error() string {
 // Run runs the agent loop until the turn settles or suspends, yielding
 // events. A Run that does not yield an error ends with exactly one Done
 // event, its last; Done.Reason says why (agent.Reason* or session.Reason*).
+// A model error ends the turn: it is reported only as Done{Reason:
+// ReasonError, Err}, never yielded. Run yields an error, as its last
+// element and without a Done, only when it stops without settling the
+// turn: a failed Store write (*StoreError; recover with Open and Run), an
+// invalid command from a hook, or ErrRunning.
+//
 // Only one Run may be in progress. If the Path is settled and there is no
 // new input, it yields Done at once. Breaking out of the loop aborts the
 // run.
@@ -316,11 +322,10 @@ func (r *runner) settle(ctx context.Context, body SettledBody, failure error) er
 	return nil
 }
 
+// done emits the Done that ends the run. A model failure is reported only
+// in Done.Err: the turn is settled, so the run did not fail to record it.
 func (r *runner) done(body SettledBody, failure error) {
 	r.emit(agent.Event{Kind: agent.Done, Text: r.session.State().LastAnswer(), Reason: body.Reason, Err: failure})
-	if failure != nil {
-		r.fail(failure)
-	}
 }
 
 // failureText is how a model error is recorded. It is never empty, since an

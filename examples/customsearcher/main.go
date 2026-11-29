@@ -103,6 +103,9 @@ func run(ctx context.Context, question string) error {
 			fmt.Fprintf(os.Stderr, "→ %s %s\n", ev.Tool, ev.Args)
 		}
 		if ev.Kind == agent.Done {
+			if ev.Err != nil {
+				return ev.Err
+			}
 			fmt.Println(ev.Text)
 		}
 	}

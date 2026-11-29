@@ -213,8 +213,8 @@ func TestOverflowRecovery(t *testing.T) {
 	m.ByCall = true
 	sess = open(t, memstore.New(), model(m), compactOnOverflow)
 	do(t, sess, send("u1", "one"))
-	if _, err := Drain(context.Background(), sess); !errors.Is(err, ai.ErrContextOverflow) {
-		t.Fatalf("second overflow: %v", err)
+	if done := last(drain(t, sess)); done.Reason != session.ReasonError || !errors.Is(done.Err, ai.ErrContextOverflow) {
+		t.Fatalf("second overflow: %+v", done)
 	}
 
 	// Without a compaction there is no retry.
@@ -227,8 +227,8 @@ func TestOverflowRecovery(t *testing.T) {
 	} {
 		sess := open(t, memstore.New(), exts...)
 		do(t, sess, send("u1", "one"))
-		if _, err := Drain(context.Background(), sess); !errors.Is(err, ai.ErrContextOverflow) {
-			t.Fatalf("%s: err = %v", name, err)
+		if done := last(drain(t, sess)); done.Reason != session.ReasonError || !errors.Is(done.Err, ai.ErrContextOverflow) {
+			t.Fatalf("%s: done = %+v", name, done)
 		}
 	}
 }

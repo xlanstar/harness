@@ -179,8 +179,11 @@ func run(ctx context.Context, opts options) (err error) {
 			final = ev
 		}
 	}
-	if final.Reason == session.ReasonAborted {
+	switch final.Reason {
+	case session.ReasonAborted:
 		return errInterrupted
+	case session.ReasonError:
+		return final.Err
 	}
 	_, err = fmt.Println(final.Text)
 	return err

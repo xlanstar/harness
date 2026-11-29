@@ -185,7 +185,7 @@ Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O
 
 - `Do` 可從任何 goroutine 呼叫；Run 進行中送來的 Command 先排隊，在安全點套用。同一個 Session 同一時間只能有一個 `Run`。
 - 沒有回傳 error 的 `Run` 以恰好一個 `Done` 結束，它是最後一個事件，`Reason` 說明原因（`agent.Reason*`、`session.Reason*`，暫停也是）。應用程式只看最後一個事件就知道 Run 怎麼結束，不必另外辨認暫停的事件。
-- 模型錯誤以 `Settled{Reason: "error"}` 結束 Turn，`Run` 在 `Done` 之後回傳該 error；記錄失敗（`Store.Append` 失敗）時 `Run` 直接回傳 error、不再寫入任何 Step，之後以 `Open` + `Run` 恢復。中途 `break` 出 `Run` 的迴圈等同 `Abort`。
+- 模型錯誤（包括 `PrepareModel` 的 `FailTurn` 與恢復時補寫的錯誤）以 `Settled{Reason: "error"}` 結束 Turn，只記在 `Done.Err`，`Run` 不另外回傳 error：Turn 已經結束並記錄，是結果而不是失敗，同一個失敗不報兩次。`Run` 回傳的 error 只留給**沒有結束 Turn 就停下**的失敗，之後沒有 `Done`：記錄失敗（`*StoreError`，不再寫入任何 Step，之後以 `Open` + `Run` 恢復）、Hook 回傳不合法的 Command（Extension 的錯誤）、`ErrRunning`。中途 `break` 出 `Run` 的迴圈等同 `Abort`。
 - 換分支用 `Checkout`（6.3），不是 Command；開新對話用另一個 Store 命名空間。
 
 ### 4.9 `session`：Compact
@@ -206,7 +206,7 @@ flowchart TD
   M -- 該次呼叫首次 ErrContextOverflow --> OV[BeforeModel（Overflow）]
   OV -- 寫入了 Compaction --> M
   OV -- 沒有 --> ERR
-  M -- 其他錯誤 --> ERR[有文字時 Append assistant（stopReason=error）→ Append Settled（error）]
+  M -- 其他錯誤 --> ERR[有文字時 Append assistant（stopReason=error）→ Append Settled（error）→ Done（Err）]
   M --> S1[Append assistant Message]
   S1 --> TC{有 tool call?}
   TC -- 是 --> G[驗證 → ToolGate（依序）]
@@ -252,7 +252,7 @@ crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`
 | 有 `ToolStarted`，沒有 result | `ReplaySafe`：重跑；`ReplayNever`：記為 ambiguous 錯誤結果，不重跑 |
 | 有 `Suspend`，沒有 `Resume` | 立即以 `Done{Reason: "suspended"}` 結束，等待 Resume |
 | 有 `Resume`，沒有 result | 從暫停的那一層重新進入（6.2） |
-| assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`，不呼叫模型 |
+| assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`、以帶該錯誤的 `Done` 結束，不呼叫模型 |
 | Path 剛好停在某個 Iteration 的結尾 | `AfterIteration` 可能還沒執行：先執行它與安全點 ②，再照常前進 |
 | assistant 沒有 tool call，之後還有其他 Step，也沒有 `Settled` | 執行安全點 ③ 與 `BeforeSettle` |
 | `Settled` | 立即回傳 `Done`；有新輸入才繼續 |

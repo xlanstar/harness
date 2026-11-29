@@ -198,8 +198,9 @@ func TestOverflowCompactsAndRetries(t *testing.T) {
 	do(t, sess, send("u1", "one"))
 	drain(t, sess)
 	do(t, sess, send("u2", "two"))
-	if _, err := Drain(t.Context(), sess); !errors.Is(err, ai.ErrContextOverflow) {
-		t.Fatalf("err = %v", err)
+	evs = drain(t, sess)
+	if done := evs[len(evs)-1]; done.Reason != session.ReasonError || !errors.Is(done.Err, ai.ErrContextOverflow) {
+		t.Fatalf("done = %+v", done)
 	}
 }
 

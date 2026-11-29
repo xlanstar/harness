@@ -1042,6 +1042,8 @@ func (t *term) showEvent(ev agent.Event) {
 		switch ev.Reason {
 		case session.ReasonAborted:
 			t.printf("  (stopped)\n")
+		case session.ReasonError:
+			t.printf("error: %v\n", ev.Err)
 		case validate.ReasonLength:
 			t.printf("  (the reply was cut at the output limit)\n")
 		case validate.ReasonEmpty:

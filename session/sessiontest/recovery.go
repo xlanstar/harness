@@ -120,20 +120,8 @@ func runScenario(ctx context.Context, store session.Store, sc Scenario, isRecove
 			return err
 		}
 	}
-	events, err := Drain(ctx, sess)
-	if err != nil && hasTurnFailed(events) {
-		return nil // a model error ending the turn is an outcome, not a failure to record
-	}
+	_, err = Drain(ctx, sess)
 	return err
-}
-
-// hasTurnFailed reports whether the run ended with Done after a model error.
-func hasTurnFailed(events []agent.Event) bool {
-	if len(events) == 0 {
-		return false
-	}
-	last := events[len(events)-1]
-	return last.Kind == agent.Done && last.Reason == session.ReasonError
 }
 
 // CheckRecovery verifies recovery equivalence: interrupting after any

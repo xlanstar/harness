@@ -677,6 +677,8 @@ func (t *term) show(ev agent.Event) {
 		switch ev.Reason {
 		case session.ReasonAborted:
 			t.printf("  (stopped)\n")
+		case session.ReasonError:
+			t.printf("error: %v\n", ev.Err)
 		case uncertain.Reason:
 			t.printf("  (stopped: a tool's outcome is unknown; check what it did, then tell the assistant)\n")
 		}

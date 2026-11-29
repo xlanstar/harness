@@ -305,8 +305,11 @@ func (c *console) turn(ctx context.Context, sess *session.Session) error {
 				}
 			}
 		case agent.Done:
-			if ev.Reason == session.ReasonAborted {
+			switch ev.Reason {
+			case session.ReasonAborted:
 				c.printLine("(stopped)")
+			case session.ReasonError:
+				c.printLine("error: %v", ev.Err)
 			}
 			c.endText()
 		}

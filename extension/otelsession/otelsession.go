@@ -262,8 +262,9 @@ func observe(ctx context.Context, ev agent.Event) {
 // Run runs sess inside an invoke_agent span ("invoke_agent {Agent}"), the
 // parent of the run's model and tool spans and the span of its events. The
 // span holds the usage of the run (what State.Usage grew by: model calls,
-// compaction and tools) and fails with the error Run returns. Stopping the
-// loop early aborts the run, as with sess.Run.
+// compaction and tools) and fails with the error that ended the run: the
+// model error of Done.Err, or the error Run yields. Stopping the loop early
+// aborts the run, as with sess.Run.
 //
 // Applications that want other attributes on the span start their own and
 // call sess.Run under it: the extension records the same spans and events.
@@ -280,8 +281,11 @@ func (t Tracing) Run(ctx context.Context, sess *session.Session) iter.Seq2[agent
 		var runErr error
 		defer func() { endRun(span, before, sess.State().Usage, runErr) }()
 		for ev, err := range sess.Run(ctx) {
-			if err != nil {
+			switch {
+			case err != nil:
 				runErr = err
+			case ev.Kind == agent.Done && ev.Err != nil:
+				runErr = ev.Err
 			}
 			if !yield(ev, err) {
 				return

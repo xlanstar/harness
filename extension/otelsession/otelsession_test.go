@@ -3,7 +3,6 @@ package otelsession_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -231,8 +230,8 @@ func TestRun(t *testing.T) {
 func TestRunError(t *testing.T) {
 	p := &provider{}
 	m := Script(Fail(fmt.Errorf("api: %w", ai.ErrTransient)))
-	if _, err := run(t, otelsession.Tracing{TracerProvider: p}, setup(m)); !errors.Is(err, ai.ErrTransient) {
-		t.Fatalf("err = %v", err)
+	if _, err := run(t, otelsession.Tracing{TracerProvider: p}, setup(m)); err != nil {
+		t.Fatalf("a model error ends the run with Done, Run yielded %v", err)
 	}
 	for _, name := range []string{"invoke_agent", "chat fake-1"} {
 		if s := p.one(t, name); s.status != codes.Error || s.str("error.type") != "transient" {

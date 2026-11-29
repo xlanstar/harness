@@ -77,17 +77,12 @@ func TestModelErrorEndsTurn(t *testing.T) {
 	m := Script(Fail(boom))
 	sess := open(t, memstore.New(), model(m))
 	do(t, sess, send("u", "go"))
-	var done agent.Event
-	var runErr error
-	for ev, err := range sess.Run(context.Background()) {
-		if err != nil {
-			runErr = err
-			break
-		}
-		done = ev
+	evs, err := Drain(context.Background(), sess)
+	if err != nil {
+		t.Fatalf("a model error is reported in Done only, Run yielded %v", err)
 	}
-	if !errors.Is(runErr, boom) || done.Kind != agent.Done || done.Reason != session.ReasonError {
-		t.Fatalf("err=%v done=%+v", runErr, done)
+	if done := last(evs); done.Kind != agent.Done || done.Reason != session.ReasonError || !errors.Is(done.Err, boom) {
+		t.Fatalf("done = %+v", done)
 	}
 	if !sess.State().Settled {
 		t.Fatal("not settled")
@@ -290,9 +285,9 @@ func TestModelErrorKeepsPartialText(t *testing.T) {
 	m := Script(FailAfter(partial, boom), Reply("again"))
 	sess := open(t, memstore.New(), model(m), tools(echo))
 	do(t, sess, send("u1", "hi"))
-	evs, err := Drain(context.Background(), sess)
-	if !errors.Is(err, boom) || last(evs).Reason != session.ReasonError || last(evs).Text != "Hello, wor" {
-		t.Fatalf("err = %v, done = %+v", err, last(evs))
+	evs := drain(t, sess)
+	if done := last(evs); done.Reason != session.ReasonError || !errors.Is(done.Err, boom) || done.Text != "Hello, wor" {
+		t.Fatalf("done = %+v", done)
 	}
 	st := sess.State()
 	reply := st.Messages[len(st.Messages)-1]
@@ -315,8 +310,8 @@ func TestModelErrorWithoutTextRecordsNothing(t *testing.T) {
 	blank := ai.Message{Content: []ai.Part{{Type: ai.PartThinking, Text: "hmm"}, ai.TextPart(" \n")}}
 	sess := open(t, memstore.New(), model(Script(FailAfter(blank, errors.New("boom")))))
 	do(t, sess, send("u", "hi"))
-	if _, err := Drain(context.Background(), sess); err == nil {
-		t.Fatal("expected the model error")
+	if done := last(drain(t, sess)); done.Reason != session.ReasonError || done.Err == nil {
+		t.Fatalf("done = %+v, want the model error", done)
 	}
 	if st := sess.State(); roles(st.Messages) != "system,user" || !st.Settled {
 		t.Fatalf("messages = %s, settled = %v", roles(st.Messages), st.Settled)

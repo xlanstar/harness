@@ -53,6 +53,9 @@ func run(ctx context.Context, prompt string) error {
 		if ev.Kind == agent.TextDelta && !ev.Thinking {
 			fmt.Print(ev.Text)
 		}
+		if ev.Kind == agent.Done && ev.Err != nil {
+			return ev.Err
+		}
 	}
 	fmt.Println()
 	return nil

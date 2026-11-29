@@ -300,8 +300,11 @@ func (t *term) show(ev agent.Event) {
 		t.printf("  (older messages summarized to fit the context window)\n")
 	case agent.Done:
 		t.endLine()
-		if ev.Reason == session.ReasonAborted {
+		switch ev.Reason {
+		case session.ReasonAborted:
 			t.printf("  (stopped)\n")
+		case session.ReasonError:
+			t.printf("error: %v\n", ev.Err)
 		}
 	}
 }

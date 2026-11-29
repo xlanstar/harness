@@ -46,7 +46,8 @@ const (
 
 // ErrExhausted is the model error of a turn that starts with the
 // conversation's budget (MaxTokens, MaxUSD) already spent: the model is not
-// called at all. Run returns it after the Done event.
+// called at all. The run reports it as the Err of its Done event, with
+// session.ReasonError.
 var ErrExhausted = errors.New("limit: conversation budget exhausted")
 
 // DefaultFinalPrompt tells the model its last call has come.
