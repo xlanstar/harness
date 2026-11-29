@@ -104,12 +104,12 @@ const (
 // cancelled model call does, unless it is ambiguous.
 //
 // Run events go to the span in the context of the run, whether Run made it
-// or the application did: run_start, compacted, suspended and done, with
-// what the event says (agent.* attributes). Observers run inside the
-// kernel's event delivery, so they do nothing but add span events. A
-// failed automatic compaction is not an event; to see it, record it from
-// compact.Compactor.OnFailure, for example with
-// trace.SpanFromContext(ctx).RecordError(err).
+// or the application did: run_start, compacted and done, with what the
+// event says (agent.* attributes; a suspended run's done lists the pending
+// calls). Observers run inside the kernel's event delivery, so they do
+// nothing but add span events. A failed automatic compaction is not an
+// event; to see it, record it from compact.Compactor.OnFailure, for
+// example with trace.SpanFromContext(ctx).RecordError(err).
 type Tracing struct {
 	// TracerProvider creates the spans. Nil means otel.GetTracerProvider();
 	// the global provider forwards to the one set later with
@@ -242,20 +242,21 @@ func observe(ctx context.Context, ev agent.Event) {
 	if !span.IsRecording() {
 		return
 	}
-	var attr attribute.KeyValue
+	var attrs []attribute.KeyValue
 	switch ev.Kind {
 	case agent.RunStart:
-		attr = attribute.String(keyRunCause, ev.Reason)
+		attrs = append(attrs, attribute.String(keyRunCause, ev.Reason))
 	case agent.Compacted:
-		attr = attribute.String(keyStepID, ev.StepID)
-	case agent.Suspended:
-		attr = attribute.StringSlice(keyPendingCalls, ev.Pending)
+		attrs = append(attrs, attribute.String(keyStepID, ev.StepID))
 	case agent.Done:
-		attr = attribute.String(keyDoneReason, ev.Reason)
+		attrs = append(attrs, attribute.String(keyDoneReason, ev.Reason))
+		if len(ev.Pending) > 0 {
+			attrs = append(attrs, attribute.StringSlice(keyPendingCalls, ev.Pending))
+		}
 	default:
 		return
 	}
-	span.AddEvent(string(ev.Kind), trace.WithAttributes(attr))
+	span.AddEvent(string(ev.Kind), trace.WithAttributes(attrs...))
 }
 
 // Run runs sess inside an invoke_agent span ("invoke_agent {Agent}"), the

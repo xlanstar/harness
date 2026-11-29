@@ -59,8 +59,8 @@ func start(t *testing.T, sess *session.Session) session.PendingCall {
 	if err := sess.Do(t.Context(), session.Send{ID: "u", Msg: ai.UserText("set it up")}); err != nil {
 		t.Fatal(err)
 	}
-	if ev := run(t, sess); ev.Kind != agent.Suspended {
-		t.Fatalf("last event = %v, want suspended", ev.Kind)
+	if ev := run(t, sess); ev.Reason != session.ReasonSuspended {
+		t.Fatalf("last event = %v, want suspended", ev.Reason)
 	}
 	w := askuser.Waiting(sess.State())
 	if len(w) != 1 {
@@ -134,8 +134,8 @@ func TestRefusedAnswerIsAskedAgain(t *testing.T) {
 	start(t, sess)
 
 	for _, answer := range []string{"SQLite", "  "} {
-		if ev := reply(t, sess, askuser.Reply{Answer: answer}); ev.Kind != agent.Suspended {
-			t.Fatalf("%q: last event = %v, want suspended", answer, ev.Kind)
+		if ev := reply(t, sess, askuser.Reply{Answer: answer}); ev.Reason != session.ReasonSuspended {
+			t.Fatalf("%q: last event = %v, want suspended", answer, ev.Reason)
 		}
 		w := askuser.Waiting(sess.State())
 		if len(w) != 1 || askuser.QuestionOf(w[0]).Rejected != answer {

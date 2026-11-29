@@ -179,7 +179,7 @@ func TestHookEndWaitsForPendingCalls(t *testing.T) {
 	st := memstore.New()
 	sess := open(t, st, exts()...)
 	do(t, sess, send("u", "go"))
-	if e := last(drain(t, sess)); e.Kind != agent.Suspended || sess.State().Settled {
+	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended || sess.State().Settled {
 		t.Fatalf("suspended: %+v, path %s", e, kinds(st))
 	}
 	seed := st.Steps()

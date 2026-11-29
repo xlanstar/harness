@@ -108,8 +108,8 @@ func TestDeclineAndApprove(t *testing.T) {
 	var runs atomic.Int32
 	m := Script(Calls("", Call("c1", "rm", `{"path":"a"}`), Call("c2", "rm", `{"path":"b"}`)), Reply("done"))
 	sess := open(t, memstore.New(), exts(m, &runs)...)
-	if ev := turn(t, sess, "u", "go"); ev.Kind != agent.Suspended {
-		t.Fatalf("last event = %v, want suspended", ev.Kind)
+	if ev := turn(t, sess, "u", "go"); ev.Reason != session.ReasonSuspended {
+		t.Fatalf("last event = %v, want suspended", ev.Reason)
 	}
 	if w := approval.Waiting(sess.State()); len(w) != 2 || w[0].Layer != approval.Name {
 		t.Fatalf("waiting = %+v", w)

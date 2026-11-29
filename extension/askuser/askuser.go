@@ -10,9 +10,9 @@
 //
 //	sess, err := session.Open(ctx, store, head, assistant, askuser.Tool{})
 //	for {
-//		evs := run(ctx, sess) // until the turn ends or pauses
-//		if len(askuser.Waiting(sess.State())) == 0 {
-//			break
+//		done := run(ctx, sess) // the Done event that ends the run
+//		if done.Reason != session.ReasonSuspended || len(askuser.Waiting(sess.State())) == 0 {
+//			break // the turn ended, or only calls of other extensions wait
 //		}
 //		if err := askuser.Answer(ctx, sess, prompt); err != nil {
 //			return err // the questions stay waiting; they are asked again later

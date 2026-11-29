@@ -52,9 +52,9 @@ const (
 // wait at most Window after the first of them, and text is published once
 // MaxBytes of it waits. Any other event first publishes the deltas waiting
 // before it, so the published events are the emitted ones in order, with
-// superseded updates left out and text deltas joined. Done and Suspended
-// end a Run: everything waiting is published with them, and no timer is
-// left running.
+// superseded updates left out and text deltas joined. Done ends a Run
+// (suspended ones too): everything waiting is published with it, and no
+// timer is left running.
 //
 // Each Open installs its own coalescing state, so a Bridge may serve
 // several sessions (for example a sub-agent's too); Publish may then be
@@ -162,7 +162,7 @@ func (s *stream) observe(_ context.Context, ev agent.Event) {
 			s.publish(ev)
 		}
 	}
-	if ev.Kind == agent.Done || ev.Kind == agent.Suspended {
+	if ev.Kind == agent.Done {
 		s.flush() // the Run is over; nothing may be published after it by a timer
 	}
 }

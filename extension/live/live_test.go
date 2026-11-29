@@ -208,17 +208,17 @@ func TestStaleTimerDoesNothing(t *testing.T) {
 }
 
 func TestRunEndFlushes(t *testing.T) {
-	for _, end := range []agent.EventKind{agent.Done, agent.Suspended} {
-		t.Run(string(end), func(t *testing.T) {
+	for _, reason := range []string{agent.ReasonStop, session.ReasonSuspended} {
+		t.Run(reason, func(t *testing.T) {
 			r := &recorder{}
 			emit, c := observe(&live.Bridge{Publish: r.publish})
 			emit(text(1, "a"))
 			emit(update("a", "1"))
-			emit(agent.Event{Kind: end})
-			want := fmt.Sprintf(`1"a" a=1 %s:`, end)
+			emit(agent.Event{Kind: agent.Done, Reason: reason})
+			want := `1"a" a=1 done:`
 			wantShown(t, r, want)
 			if c.running() != 0 {
-				t.Fatalf("%d timers running after %s", c.running(), end)
+				t.Fatalf("%d timers running after done", c.running())
 			}
 			for _, tm := range c.timers {
 				tm.f() // a timer that fired as the run ended

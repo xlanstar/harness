@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -203,8 +204,12 @@ func TestGateSuspendResume(t *testing.T) {
 		sess := open(t, st, exts(m)...)
 		do(t, sess, send("u", "clean up"))
 		evs := drain(t, sess)
-		if e := last(evs); e.Kind != agent.Suspended || len(e.Pending) != 1 || e.Pending[0] != "c1" {
+		if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonSuspended || len(e.Pending) != 1 || e.Pending[0] != "c1" {
 			t.Fatalf("expected suspension, got %+v", e)
+		}
+		isDone := func(ev agent.Event) bool { return ev.Kind == agent.Done }
+		if i := slices.IndexFunc(evs, isDone); i != len(evs)-1 {
+			t.Fatalf("Done at %d of %d events", i, len(evs))
 		}
 		s := sess.State()
 		if len(s.Pending) != 1 || s.Pending[0].Reason != "approval" || s.Settled {
@@ -214,7 +219,7 @@ func TestGateSuspendResume(t *testing.T) {
 			t.Fatalf("roles = %s", roles(s.Messages))
 		}
 		// Rerun without Resume: still suspended.
-		if e := last(drain(t, open(t, st, exts(m)...))); e.Kind != agent.Suspended {
+		if e := last(drain(t, open(t, st, exts(m)...))); e.Reason != session.ReasonSuspended {
 			t.Fatalf("rerun = %+v", e)
 		}
 
@@ -257,7 +262,7 @@ func TestToolSuspendResume(t *testing.T) {
 	// Idle: the Run ends suspended and a Resume continues it.
 	sess := open(t, memstore.New(), model(Script(Calls("", Call("c1", "ask", `{}`)), Reply("end"))), tools(ask))
 	do(t, sess, send("u", "go"))
-	if e := last(drain(t, sess)); e.Kind != agent.Suspended {
+	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended {
 		t.Fatalf("got %+v", e)
 	}
 	if p := sess.State().Pending; len(p) != 1 || p[0].Layer != agent.LayerTool || p[0].Token != "t1" {

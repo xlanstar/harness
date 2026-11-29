@@ -176,7 +176,7 @@ func TestHeldWhileSuspended(t *testing.T) {
 	push(t, q, msg("u", "go", session.Prompt))
 	flush(t, q, sess)
 	push(t, q, msg("s", "steer", session.Steer))
-	if ev := run(t, sess); ev.Kind != agent.Suspended {
+	if ev := run(t, sess); ev.Reason != session.ReasonSuspended {
 		t.Fatalf("last = %+v", ev)
 	}
 	if got := flush(t, q, sess); len(got) != 0 {

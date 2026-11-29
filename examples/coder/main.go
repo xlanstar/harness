@@ -840,7 +840,7 @@ func (t *term) turn(ctx context.Context, sess *session.Session) error {
 			lastEvent = ev
 		}
 		st := sess.State()
-		waitsForUser := lastEvent.Kind == agent.Suspended && len(approval.Waiting(st))+len(askuser.Waiting(st)) > 0
+		waitsForUser := lastEvent.Reason == session.ReasonSuspended && len(approval.Waiting(st))+len(askuser.Waiting(st)) > 0
 		if !waitsForUser {
 			if u := st.Usage; u.Output > before.Output {
 				t.printf("  %s\n", turnUsage(before, u))

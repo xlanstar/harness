@@ -10,9 +10,9 @@
 //
 //	sess, err := session.Open(ctx, store, head, assistant, tools, approval.Gate{})
 //	for {
-//		evs := run(ctx, sess) // until the turn ends or pauses
-//		if len(approval.Waiting(sess.State())) == 0 {
-//			break
+//		done := run(ctx, sess) // the Done event that ends the run
+//		if done.Reason != session.ReasonSuspended || len(approval.Waiting(sess.State())) == 0 {
+//			break // the turn ended, or only calls of other extensions wait
 //		}
 //		if err := approval.Answer(ctx, sess, askUser); err != nil {
 //			return err // the calls stay waiting; they are asked again later

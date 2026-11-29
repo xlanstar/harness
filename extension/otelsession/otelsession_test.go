@@ -324,8 +324,9 @@ func TestSuspended(t *testing.T) {
 		t.Fatalf("tool events = %+v", s.events)
 	}
 	agentSpan := p.one(t, "invoke_agent")
-	i := slices.Index(agentSpan.eventNames(), "suspended")
-	if i < 0 || !slices.Equal(agentSpan.events[i].attrs["agent.pending_calls"].AsStringSlice(), []string{"c1"}) {
+	i := slices.Index(agentSpan.eventNames(), "done")
+	if i < 0 || agentSpan.events[i].attrs["agent.done.reason"].AsString() != session.ReasonSuspended ||
+		!slices.Equal(agentSpan.events[i].attrs["agent.pending_calls"].AsStringSlice(), []string{"c1"}) {
 		t.Fatalf("agent events = %+v", agentSpan.events)
 	}
 }

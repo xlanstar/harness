@@ -372,8 +372,8 @@ func TestResumedCallSkipped(t *testing.T) {
 		return nil
 	})
 	sess := open(t, memstore.New(), uncertain.Stop{}, pause, setup(m, unsure("send", false), counter("write", false, &runs)))
-	if ev := turn(t, sess, "go"); ev.Kind != agent.Suspended {
-		t.Fatalf("last event = %v, want suspended", ev.Kind)
+	if ev := turn(t, sess, "go"); ev.Reason != session.ReasonSuspended {
+		t.Fatalf("last event = %v, want suspended", ev.Reason)
 	}
 	if err := sess.Do(t.Context(), session.Resume{CallID: "c2"}); err != nil {
 		t.Fatal(err)

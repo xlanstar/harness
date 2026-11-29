@@ -552,7 +552,7 @@ func (t *term) turn(ctx context.Context, sess *session.Session) error {
 			last = ev
 		}
 		st := sess.State()
-		isWaitingForUser := last.Kind == agent.Suspended && len(approval.Waiting(st))+len(askuser.Waiting(st)) > 0
+		isWaitingForUser := last.Reason == session.ReasonSuspended && len(approval.Waiting(st))+len(askuser.Waiting(st)) > 0
 		if !isWaitingForUser {
 			return nil
 		}

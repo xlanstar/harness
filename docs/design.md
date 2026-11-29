@@ -58,7 +58,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 | 名詞 | 意義 |
 |---|---|
-| **Turn** | 從一個新輸入（或恢復）開始，到停下（Settled 或 Suspended）為止。對應產品上的「一輪」。 |
+| **Turn** | 從一個新輸入（或恢復）開始，到停下（Settled，或有 call 等待 Resume）為止。對應產品上的「一輪」。 |
 | **Iteration** | Turn 內的一次模型呼叫，加上它產生的那批工具呼叫。 |
 | **Step** | Store 中的一筆紀錄。帶 `ParentID`，形成樹。 |
 | **Path / Head** | 從 root 到 Head 的線性 Step 序列；Head 決定目前所在的分支。 |
@@ -184,6 +184,7 @@ Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O
 ### 4.8 `session`：Session
 
 - `Do` 可從任何 goroutine 呼叫；Run 進行中送來的 Command 先排隊，在安全點套用。同一個 Session 同一時間只能有一個 `Run`。
+- 沒有回傳 error 的 `Run` 以恰好一個 `Done` 結束，它是最後一個事件，`Reason` 說明原因（`agent.Reason*`、`session.Reason*`，暫停也是）。應用程式只看最後一個事件就知道 Run 怎麼結束，不必另外辨認暫停的事件。
 - 模型錯誤以 `Settled{Reason: "error"}` 結束 Turn，`Run` 在 `Done` 之後回傳該 error；記錄失敗（`Store.Append` 失敗）時 `Run` 直接回傳 error、不再寫入任何 Step，之後以 `Open` + `Run` 恢復。中途 `break` 出 `Run` 的迴圈等同 `Abort`。
 - 換分支用 `Checkout`（6.3），不是 Command；開新對話用另一個 Store 命名空間。
 
@@ -213,7 +214,7 @@ flowchart TD
   T --> IT
   TC -- 否 --> IT[AfterIteration（End 立即 Append Settled）→ 沒有 End 時安全點 ②]
   IT --> SUS{有 Suspend 待回填?}
-  SUS -- 是 --> PAUSE[Run 結束：Suspended]
+  SUS -- 是 --> PAUSE[Done（suspended，Pending 列出等待的 call）]
   SUS -- 否 --> E{End?}
   E -- 是 --> ENDED[Done]
   E -- 否 --> NX{有工具結果（且非全部 Terminate）或 Continue?}
@@ -249,7 +250,7 @@ crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`
 | user 訊息，或某個 Iteration 的所有 tool result 都已齊備 | 呼叫模型（全部 `Terminate` 時改為安全點 ③） |
 | assistant 有 tool call，但該 call 沒有 `ToolStarted` | 確定還沒開始：正常執行（驗證 → Gate → 執行） |
 | 有 `ToolStarted`，沒有 result | `ReplaySafe`：重跑；`ReplayNever`：記為 ambiguous 錯誤結果，不重跑 |
-| 有 `Suspend`，沒有 `Resume` | 回傳 `Suspended`，等待 Resume |
+| 有 `Suspend`，沒有 `Resume` | 立即以 `Done{Reason: "suspended"}` 結束，等待 Resume |
 | 有 `Resume`，沒有 result | 從暫停的那一層重新進入（6.2） |
 | assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`，不呼叫模型 |
 | Path 剛好停在某個 Iteration 的結尾 | `AfterIteration` 可能還沒執行：先執行它與安全點 ②，再照常前進 |
@@ -266,7 +267,7 @@ crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`
 
 Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批、長時間任務），回傳 `Suspend`。
 
-- **同一批的其他 call 照常執行**；整批結束後，只要還有待回填的項目，Run 就以 `Suspended` 結束。應用程式收到外部事件後送出 `Resume`、再呼叫 `Run`，中間可以跨 process 重啟。
+- **同一批的其他 call 照常執行**；整批結束後，只要還有待回填的項目，Run 就以 `Done{Reason: "suspended"}` 結束，`Pending` 列出等待的 call；Turn 沒有結束，不寫入 `Settled`。應用程式收到外部事件後送出 `Resume`、再呼叫 `Run`，中間可以跨 process 重啟。
 - **Resume 從暫停的那一層重新進入**，而不是直接回填結果：「審批後執行」必須能在恢復後真的執行工具。
   - 在 Gate 暫停：重跑該 Gate（帶 Payload）、之後的 Gate，再執行工具；之前的 Gate 不重跑。
   - 在工具暫停：只重跑 WrapTool 與工具（帶 Payload），Gate 不重跑。
@@ -428,7 +429,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4）。
 
-- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。重新連線的 client 先從 Store 讀對話，再接即時事件。
+- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。
 - **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。
 - **`extension/otelsession`**（OpenTelemetry）要**最先註冊**，span 才涵蓋其他 middleware 的作為。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。
 - Session 外的模型呼叫（例如壓縮的摘要）不經過 `WrapModel`，要另外包住那個模型。

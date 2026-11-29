@@ -15,10 +15,11 @@ import (
 
 // Done reasons besides agent.Reason*.
 const (
-	ReasonSettled = "settled" // nothing to do: the Path was already settled
-	ReasonIdle    = "idle"    // nothing to do: no input
-	ReasonAborted = "aborted"
-	ReasonError   = "error"
+	ReasonSettled   = "settled"   // nothing to do: the Path was already settled
+	ReasonIdle      = "idle"      // nothing to do: no input
+	ReasonSuspended = "suspended" // calls wait for Resume (Done.Pending); the turn is not settled
+	ReasonAborted   = "aborted"
+	ReasonError     = "error"
 )
 
 var errStopped = errors.New("session: run consumer stopped")
@@ -34,9 +35,11 @@ func (e AbortError) Error() string {
 }
 
 // Run runs the agent loop until the turn settles or suspends, yielding
-// events. Only one Run may be in progress. If the Path is settled and there
-// is no new input, it yields Done at once. Breaking out of the loop aborts
-// the run.
+// events. A Run that does not yield an error ends with exactly one Done
+// event, its last; Done.Reason says why (agent.Reason* or session.Reason*).
+// Only one Run may be in progress. If the Path is settled and there is no
+// new input, it yields Done at once. Breaking out of the loop aborts the
+// run.
 func (s *Session) Run(ctx context.Context) iter.Seq2[agent.Event, error] {
 	return func(yield func(agent.Event, error) bool) {
 		r, err := s.beginRun(ctx, yield)
@@ -244,7 +247,7 @@ func (r *runner) exitIfNothingToDo(st State) bool {
 	case startNoInput:
 		r.emit(agent.Event{Kind: agent.Done, Reason: ReasonIdle})
 	case startSuspended:
-		r.emit(agent.Event{Kind: agent.Suspended, Pending: pendingCallIDs(st)})
+		r.emit(agent.Event{Kind: agent.Done, Text: st.LastAnswer(), Reason: ReasonSuspended, Pending: pendingCallIDs(st)})
 	default:
 		return false
 	}
@@ -259,7 +262,8 @@ func (r *runner) finish(outcome agent.Outcome) error {
 	ctx := context.WithoutCancel(r.ctx)
 	switch outcome.Status {
 	case agent.StatusSuspended:
-		r.emit(agent.Event{Kind: agent.Suspended, Pending: outcome.Pending})
+		st := r.session.State()
+		r.emit(agent.Event{Kind: agent.Done, Text: st.LastAnswer(), Reason: ReasonSuspended, Pending: outcome.Pending})
 		return nil
 	case agent.StatusSettled:
 		return r.settle(ctx, SettledBody{Reason: outcome.Reason}, nil)

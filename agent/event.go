@@ -21,7 +21,6 @@ const (
 	ToolDone       EventKind = "tool_done"
 	StepAppended   EventKind = "step_appended"
 	Compacted      EventKind = "compacted"
-	Suspended      EventKind = "suspended"
 	Done           EventKind = "done"
 )
 
@@ -45,8 +44,8 @@ type Event struct {
 
 	StepID, StepKind string // StepAppended
 
-	Pending []string // Suspended: calls waiting for Resume
+	Pending []string // Done when the run suspended: calls waiting for Resume
 
-	Reason string // RunStart: cause; Done: why the turn ended
+	Reason string // RunStart: cause; Done: why the run ended (Reason* here and in package session)
 	Err    error  // Done after a failure
 }
