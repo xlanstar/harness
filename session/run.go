@@ -93,7 +93,9 @@ func (s *Session) beginRun(ctx context.Context, yield func(agent.Event, error) b
 }
 
 // endRun applies commands that were queued but never reached a safe point, as
-// if they had been sent while idle.
+// if they had been sent while idle. A Send is written even while calls wait
+// for Resume, which an idle Do refuses: Do already accepted it, and nothing
+// is left to report the refusal to, so refusing would lose it.
 func (s *Session) endRun(ctx context.Context, r *runner) {
 	s.idleMu.Lock()
 	defer s.idleMu.Unlock()

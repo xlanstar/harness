@@ -41,8 +41,9 @@
 //
 // Messages written at a safe point are returned by a hook, so OnInput hooks
 // do not see them; messages written by Flush go through OnInput as any Send
-// from the application. While calls wait for Resume, messages are held:
-// they enter the conversation after the calls are answered.
+// from the application. While calls wait for Resume, messages are held
+// (the session refuses an idle Send then, with session.ErrPending): they
+// enter the conversation after the calls are answered.
 //
 // Use one Queue per conversation, installed on its top-level session only.
 package steer

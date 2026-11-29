@@ -21,7 +21,10 @@ var (
 	ErrNotRunning = errors.New("session: not running")
 	// ErrNotAllowed is returned for a command used where it is not allowed.
 	ErrNotAllowed = errors.New("session: command not allowed here")
-	// ErrPending is returned by Compact while calls wait for Resume.
+	// ErrPending is returned by Compact while calls wait for Resume or to
+	// re-run after it, and by an idle Do(Send) while calls wait for Resume
+	// (calls already resumed do not block it): the message would only sit
+	// on the Path until they are answered.
 	ErrPending = errors.New("session: tool calls are waiting for Resume")
 	// ErrStaleCompaction is returned by Compact when another compaction was
 	// recorded after the one it builds on (Compact.Base).
@@ -127,7 +130,8 @@ func (s *Session) ModelInfo() (ai.ModelInfo, bool) {
 // Do applies a command. It may be called from any goroutine. While idle it
 // is applied at once; during a Run it is queued and applied at the next
 // suitable safe point (Abort takes effect immediately; while idle it
-// returns ErrNotRunning).
+// returns ErrNotRunning). An idle Send returns ErrPending while calls wait
+// for Resume.
 func (s *Session) Do(ctx context.Context, cmd Command) error {
 	if err := s.validate(cmd, fromApp, anywhere); err != nil {
 		return err
@@ -141,8 +145,23 @@ func (s *Session) Do(ctx context.Context, cmd Command) error {
 	if s.enqueueIfRunning(cmd) {
 		return nil
 	}
+	if send, ok := cmd.(Send); ok && s.isSendBlockedByResume(send) {
+		return ErrPending
+	}
 	_, err := s.apply(ctx, nil, cmd, fromApp, atIdle)
 	return err
+}
+
+// isSendBlockedByResume reports whether an idle Send must wait for calls
+// to be resumed. A Send already written stays a no-op, so recovery can
+// re-apply it.
+func (s *Session) isSendBlockedByResume(send Send) bool {
+	st := s.State()
+	if st.Sent(send.ID) {
+		return false
+	}
+	isWaiting := func(pending PendingCall) bool { return !pending.Resumed }
+	return slices.ContainsFunc(st.Pending, isWaiting)
 }
 
 // enqueueIfRunning hands cmd to the Run in progress, if any. Abort is not

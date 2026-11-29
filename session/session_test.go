@@ -313,3 +313,60 @@ func TestToolSuspendResume(t *testing.T) {
 		t.Fatalf("c1 = %q", got)
 	}
 }
+
+func TestSendWhileWaitingForResume(t *testing.T) {
+	exts := func() []session.Extension {
+		return []session.Extension{model(Script(Calls("", Call("c1", "ask", `{}`)), Reply("end"))), tools(ask)}
+	}
+	st := memstore.New()
+	sess := open(t, st, exts()...)
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended {
+		t.Fatalf("got %+v", e)
+	}
+	suspended := st.Steps()
+	if err := sess.Do(context.Background(), send("u2", "and then?")); !errors.Is(err, session.ErrPending) {
+		t.Fatalf("Send while a call waits = %v, want ErrPending", err)
+	}
+	if sess.State().Sent("u2") {
+		t.Fatal("the refused Send was written")
+	}
+	// Re-applied after a crash, a Send already written is still a no-op.
+	do(t, sess, send("u", "go"))
+
+	// A resumed call waits only to re-run: it does not block a Send.
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"blue"`)}, send("u2", "and then?"))
+	if e := last(drain(t, sess)); e.Reason != agent.ReasonStop || e.Text != "end" {
+		t.Fatalf("after resume = %+v", e)
+	}
+	if got := roles(sess.State().Messages); got != "system,user,assistant,tool,user,assistant" {
+		t.Fatalf("roles = %s", got)
+	}
+	// Recovery re-applies the Resume, then the Send it no longer blocks.
+	CheckRecovery(t, Scenario{
+		Extensions: exts,
+		Seed:       suspended,
+		Inputs:     []session.Command{session.Resume{CallID: "c1", Payload: json.RawMessage(`"blue"`)}, send("u2", "and then?")},
+	})
+}
+
+func TestFollowUpLeftWhenRunSuspends(t *testing.T) {
+	var sess *session.Session
+	ask := ask
+	ask.Fn = func(ctx context.Context, args json.RawMessage) agent.Result {
+		// Queued during the Run, the FollowUp waits for safe point ③,
+		// which a suspended turn never reaches.
+		if err := sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("also"), Mode: session.FollowUp}); err != nil {
+			t.Errorf("Do(FollowUp): %v", err)
+		}
+		return agent.Result{Suspend: &agent.Suspend{Reason: "q"}}
+	}
+	sess = open(t, memstore.New(), model(Script(Calls("", Call("c1", "ask", `{}`)))), tools(ask))
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended {
+		t.Fatalf("got %+v", e)
+	}
+	if st := sess.State(); !st.Sent("f") || len(st.Pending) != 1 {
+		t.Fatalf("the FollowUp left when the Run ended was lost: sent=%v pending=%+v", st.Sent("f"), st.Pending)
+	}
+}

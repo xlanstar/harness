@@ -143,7 +143,7 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 
 | Command | 閒置時 `Do` | Run 中 `Do` | Hook 回傳 |
 |---|---|---|---|
-| `Send` | 寫入 user 訊息 | `Steer`：下一個安全點 ② 或 ③；`FollowUp`：安全點 ③ | 於該點寫入 |
+| `Send` | 寫入 user 訊息；有 call 等待 `Resume` 時回傳 `ErrPending` | `Steer`：下一個安全點 ② 或 ③；`FollowUp`：安全點 ③ | 於該點寫入 |
 | `Abort` | 回傳 `ErrNotRunning` | 立即取消 | 立即取消（閒置時 `OnInput` 附帶的無作用） |
 | `Resume` | 寫入 `Resume` Step | 下一個安全點 | ✗ |
 | `SetModel` / `SetSection` / `SetTools` | 寫入 `Config` Step | 下一個安全點 | 於該點寫入 |
@@ -154,7 +154,8 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 三個安全點：① 呼叫模型前；② 一批工具結束後；③ 準備結束前。這張表就是 `session/command.go` 的 `ruleOf`；改表時兩邊一起改。
 
 - Run 中送來的 `Send{Mode: Prompt}` 視同 `FollowUp`。在 ② 寫入的 `Send` 會讓 Loop 再呼叫一次模型。
-- Run 結束時還沒遇到適用安全點的 Command，在 Run 結束後依閒置規則套用（Run 以 error 結束時也是）。
+- 閒置時有 call 等待 `Resume`，應用程式的 `Send` 回傳 `ErrPending`：訊息寫入後只會停在 Path 上，下一次 Run 立即以 suspended 結束，應用程式以為送出了卻等不到回答。已記錄 `Resume`、只等重新執行的 call 不擋。`Send.ID` 已寫入時仍先視為無作用，恢復時重送的輸入照常成功。Hook 回傳的 `Send` 不受影響。
+- Run 結束時還沒遇到適用安全點的 Command，在 Run 結束後依閒置規則套用（Run 以 error 結束時也是）。唯一的例外是 `Send`：有 call 等待 `Resume` 時仍寫入。`Do` 已經接受它，這時拒絕沒有人收得到錯誤，等於默默遺失。
 - `AfterIteration` 回傳的 `End` 立即寫入 `Settled`（6.1），之後的 Command 與 hook 照常寫在它之後，但不再經過安全點 ②。同一次 `AfterIteration` 中 `End` 優先於 `Continue` 與寫入的 `Send`，多個 `End` 以第一個為準；有 call 等待 `Resume` 時 `End` 無作用。寫在 `Settled` 之後的 user 訊息開始新的 Turn，由下一次 Run 回答。
 - 寫入 Path 之後每次呼叫都會失敗的值，寫入前就拒絕（例如 `SetModel` 的 thinking 以 `ai.ChatRequest.Validate` 檢查）；檢查之前已寫入的未知值，投影時視為模型預設，舊 session 照舊能恢復。
 - `Resume` 只接受等待中的 CallID。Hook 回傳不合法的 Command 是 Extension 的錯誤，Run 以 error 結束。
