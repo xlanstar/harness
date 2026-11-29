@@ -70,12 +70,13 @@ type Store interface {
 	Child(namespace string) Store
 }
 
-// Tree is implemented by stores that can list the conversation tree. It is
-// optional: the kernel only reads Paths.
+// Tree is implemented by stores that can list the whole conversation tree
+// in one read, for Leaves, LatestLeaf and MessageTree. It is optional: the
+// kernel only reads Paths.
 type Tree interface {
-	// Children returns the steps whose parent is id, in write order. An
-	// empty id returns the roots.
-	Children(ctx context.Context, id string) ([]Step, error)
+	// Steps returns every step of the store's namespace in write order, so
+	// a parent comes before its children.
+	Steps(ctx context.Context) ([]Step, error)
 }
 
 // Step bodies.

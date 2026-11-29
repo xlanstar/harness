@@ -80,9 +80,20 @@ func roles(msgs []ai.Message) string {
 	return strings.Join(out, ",")
 }
 
-func kinds(st *memstore.Store) string {
+// stepsOf returns every step of st in write order.
+func stepsOf(t testing.TB, st session.Tree) []session.Step {
+	t.Helper()
+	steps, err := st.Steps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return steps
+}
+
+func kinds(t testing.TB, st *memstore.Store) string {
+	t.Helper()
 	var out []string
-	for _, s := range st.Steps() {
+	for _, s := range stepsOf(t, st) {
 		out = append(out, string(s.Kind))
 	}
 	return strings.Join(out, ",")
@@ -113,7 +124,7 @@ func TestSimpleTurn(t *testing.T) {
 	if !s.Settled || roles(s.Messages) != "system,user,assistant" {
 		t.Fatalf("state: settled=%v roles=%s", s.Settled, roles(s.Messages))
 	}
-	if got := kinds(st); got != "message,loadout,message,settled" {
+	if got := kinds(t, st); got != "message,loadout,message,settled" {
 		t.Fatalf("steps = %s", got)
 	}
 	req := m.Requests()[0]
@@ -324,7 +335,7 @@ func TestSendWhileWaitingForResume(t *testing.T) {
 	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended {
 		t.Fatalf("got %+v", e)
 	}
-	suspended := st.Steps()
+	suspended := stepsOf(t, st)
 	if err := sess.Do(context.Background(), send("u2", "and then?")); !errors.Is(err, session.ErrPending) {
 		t.Fatalf("Send while a call waits = %v, want ErrPending", err)
 	}

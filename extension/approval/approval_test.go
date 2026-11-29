@@ -253,9 +253,13 @@ func TestRecoveryEquivalence(t *testing.T) {
 	if err := sess.Do(t.Context(), approval.Allow("rm")); err != nil {
 		t.Fatal(err)
 	}
+	seed, err := st.Steps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	CheckRecovery(t, Scenario{
 		Extensions: newExts,
-		Seed:       st.Steps(),
+		Seed:       seed,
 		Inputs: []session.Command{
 			session.Resume{CallID: waiting[0].CallID, Payload: agent.JSON(approval.Decision{Always: true})},
 			session.Resume{CallID: waiting[1].CallID, Payload: agent.JSON(approval.Decision{Reason: "no"})},

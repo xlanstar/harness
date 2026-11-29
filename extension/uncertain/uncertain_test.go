@@ -302,7 +302,11 @@ func crashAfter(t *testing.T, exts func() []session.Extension, kind session.Step
 	t.Helper()
 	base := memstore.New()
 	turn(t, open(t, base, exts()...), "go")
-	limit := slices.IndexFunc(base.Steps(), func(s session.Step) bool {
+	steps, err := base.Steps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := slices.IndexFunc(steps, func(s session.Step) bool {
 		var body struct {
 			CallID string     `json:"callId"`
 			Msg    ai.Message `json:"msg"`
@@ -409,8 +413,12 @@ func TestRecoveryEquivalence(t *testing.T) {
 		m := Script(Calls("", Call("c1", "send", `{}`), Call("c2", "write", `{}`)), Reply("never"))
 		return []session.Extension{uncertain.Stop{}, setup(m, send, counter("write", false, new(atomic.Int32)))}
 	}
+	seed, err := crashAfter(t, crashedExts, session.KindToolStarted, "c1").Steps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	CheckRecovery(t, Scenario{
 		Extensions: crashedExts,
-		Seed:       crashAfter(t, crashedExts, session.KindToolStarted, "c1").Steps(),
+		Seed:       seed,
 	})
 }

@@ -232,7 +232,10 @@ func TestRecoveryEquivalence(t *testing.T) {
 	}
 	run(t, sess)
 	w := askuser.Waiting(sess.State())
-	paused := st.Steps()
+	paused, err := st.Steps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Both answered.
 	CheckRecovery(t, Scenario{
 		Extensions: newExts,
@@ -248,9 +251,13 @@ func TestRecoveryEquivalence(t *testing.T) {
 	if err := sess.Do(t.Context(), askuser.Respond(w[0], askuser.Reply{Answer: "SQLite"})); err != nil {
 		t.Fatal(err)
 	}
+	refused, err := st.Steps(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	CheckRecovery(t, Scenario{
 		Extensions: newExts,
-		Seed:       st.Steps(),
+		Seed:       refused,
 		Inputs:     []session.Command{askuser.Respond(w[1], askuser.Reply{Answer: "Postgres"})},
 	})
 }

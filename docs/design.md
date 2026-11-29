@@ -106,7 +106,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 ### 4.4 `session`：Step 與 Store
 
-**Store** 只有三個操作：讀 root → head 的 Path（head 為空時取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`；Kernel 只讀 Path，不用它。
+**Store** 只有三個操作：讀 root → head 的 Path（head 為空時取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`：一次讀出命名空間的所有 Step（寫入順序）；Kernel 只讀 Path，不用它。
 
 | Kind | 意義 | 進 context | 寫入者 |
 |---|---|---|---|
@@ -286,6 +286,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 - **目前位置不寫入**：重新 `Open` 空 head 會回到最後寫入的那一步。需要記住位置的應用程式自己保存 Head。
 - **內容定址的合流**：從同一點送出與既有 child 完全相同的內容，會得到同一個 Step ID，Session 直接走進既有的那一步。
 - 子 Agent 的 `Child` 命名空間是線性的，不參與分支。
+- **列出整棵樹**：`Tree.Steps` 一次讀出所有 Step，`Leaves`（各分支的尾端）、`LatestLeaf`（某一步之後最後寫入的尾端，即「到這個分支的最後」）、`MessageTree`（訊息樹與各訊息的版本）都是對它的純函式。不提供逐節點的 `Children`：應用程式本來就要列出整段對話，逐節點查詢是 N+1 次讀取。`MessageTree` 找上一則訊息時略過其他種類的 Step，所以重新生成的回覆、編輯過的 user 訊息，即使與上一則訊息之間隔著不同的 `Loadout`、`Config`、`Settled`，仍是同一則訊息的版本。
 
 ### 6.4 事件的耐久性
 

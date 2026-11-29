@@ -92,7 +92,7 @@ func (m blockingModel) Stream(ctx context.Context, _ ai.ChatRequest) iter.Seq2[a
 
 func lastSettled(t *testing.T, st *memstore.Store) session.SettledBody {
 	t.Helper()
-	steps := st.Steps()
+	steps := stepsOf(t, st)
 	step := steps[len(steps)-1]
 	var body session.SettledBody
 	if step.Kind != session.KindSettled || json.Unmarshal(step.Body, &body) != nil {

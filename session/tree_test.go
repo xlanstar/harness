@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
@@ -69,9 +70,9 @@ func TestCheckoutForksAndSwitches(t *testing.T) {
 		t.Fatalf("fork turns = %q", got)
 	}
 
-	leaves, err := session.Leaves(ctx, st)
-	if err != nil || len(leaves) != 2 || leaves[0].ID != oldEnd {
-		t.Fatalf("leaves = %v, %v; want the old branch first", leaves, err)
+	leaves := session.Leaves(stepsOf(t, st))
+	if len(leaves) != 2 || leaves[0].ID != oldEnd {
+		t.Fatalf("leaves = %v; want the old branch first", leaves)
 	}
 
 	// A restart finds the branch written last.
@@ -114,9 +115,14 @@ func TestCheckoutRoot(t *testing.T) {
 	if got := turnTexts(t, sess); !slices.Equal(got, []string{"fresh → re: fresh"}) {
 		t.Fatalf("turns = %q", got)
 	}
-	roots, err := st.Children(ctx, "")
-	if err != nil || len(roots) != 2 {
-		t.Fatalf("roots = %v, %v", roots, err)
+	var roots int
+	for _, step := range stepsOf(t, st) {
+		if step.ParentID == "" {
+			roots++
+		}
+	}
+	if roots != 2 {
+		t.Fatalf("roots = %d, want 2", roots)
 	}
 }
 
@@ -178,7 +184,7 @@ func TestTurns(t *testing.T) {
 	}
 }
 
-func TestStoreChildren(t *testing.T) {
+func TestStoreSteps(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name   string
@@ -216,39 +222,12 @@ func TestStoreChildren(t *testing.T) {
 				if !ok {
 					t.Fatal("store does not implement session.Tree")
 				}
-				ids := func(id string) []string {
-					children, err := tree.Children(ctx, id)
-					if err != nil {
-						t.Fatal(err)
-					}
-					var out []string
-					for _, c := range children {
-						out = append(out, c.ID)
-					}
-					return out
-				}
-				if got := ids(""); !slices.Equal(got, []string{"r", "r2"}) {
-					t.Fatalf("roots = %q", got)
-				}
-				if got := ids("r"); !slices.Equal(got, []string{"a", "b"}) {
-					t.Fatalf("children of r = %q", got)
-				}
-				if got := ids("b"); len(got) != 0 {
-					t.Fatalf("children of b = %q", got)
-				}
-				if _, err := tree.Children(ctx, "missing"); err == nil {
-					t.Fatal("Children(missing) should fail")
-				}
-				leaves, err := session.Leaves(ctx, tree)
+				steps, err := tree.Steps(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
-				var got []string
-				for _, l := range leaves {
-					got = append(got, l.ID)
-				}
-				if !slices.Equal(got, []string{"a1", "b", "r2"}) {
-					t.Fatalf("leaves = %q", got)
+				if got := stepIDs(steps); !slices.Equal(got, []string{"r", "a", "b", "a1", "r2"}) {
+					t.Fatalf("steps = %q", got)
 				}
 			}
 			check(st)
@@ -257,6 +236,247 @@ func TestStoreChildren(t *testing.T) {
 				check(tc.open(t, dir))
 			}
 		})
+	}
+}
+
+// fork is a tree written in this order:
+//
+//	r ─┬─ a ─── a1
+//	   └─ b ─┬─ b1
+//	         └─ b2
+//	r2 ─── c
+func fork() []session.Step {
+	return []session.Step{
+		{ID: "r"},
+		{ID: "a", ParentID: "r"},
+		{ID: "b", ParentID: "r"},
+		{ID: "r2"},
+		{ID: "b1", ParentID: "b"},
+		{ID: "a1", ParentID: "a"},
+		{ID: "c", ParentID: "r2"},
+		{ID: "b2", ParentID: "b"},
+	}
+}
+
+func TestLeaves(t *testing.T) {
+	tests := []struct {
+		name     string
+		steps    []session.Step
+		expected []string
+	}{
+		{name: "empty", expected: []string{}},
+		{name: "one branch", steps: []session.Step{{ID: "r"}, {ID: "a", ParentID: "r"}}, expected: []string{"a"}},
+		{name: "branches and roots", steps: fork(), expected: []string{"a1", "b1", "b2", "c"}},
+		{
+			name:     "repeated id ignored",
+			steps:    []session.Step{{ID: "r"}, {ID: "a", ParentID: "r"}, {ID: "r", ParentID: "a"}},
+			expected: []string{"a"},
+		},
+		{
+			name:     "parent not before it is a root",
+			steps:    []session.Step{{ID: "a", ParentID: "missing"}, {ID: "r"}},
+			expected: []string{"a", "r"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stepIDs(session.Leaves(tt.steps)); !slices.Equal(got, tt.expected) {
+				t.Fatalf("Leaves() = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestLatestLeaf(t *testing.T) {
+	tests := []struct {
+		name     string
+		steps    []session.Step
+		id       string
+		expected string
+	}{
+		{name: "leaf", steps: fork(), id: "a1", expected: "a1"},
+		{name: "one branch below", steps: fork(), id: "a", expected: "a1"},
+		{name: "branch written last", steps: fork(), id: "b", expected: "b2"},
+		{name: "root step", steps: fork(), id: "r", expected: "b2"},
+		{name: "another root", steps: fork(), id: "r2", expected: "c"},
+		{name: "empty id is the last step written", steps: fork(), id: "", expected: "b2"},
+		{name: "empty id without steps", id: "", expected: ""},
+		{name: "unknown id unchanged", steps: fork(), id: "missing", expected: "missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := session.LatestLeaf(tt.steps, tt.id); got != tt.expected {
+				t.Fatalf("LatestLeaf(%q) = %q, want %q", tt.id, got, tt.expected)
+			}
+		})
+	}
+}
+
+// messageNode is the comparable part of a MessageNode.
+type messageNode struct {
+	id, parentID, text string
+	versions           string
+}
+
+func messageNodes(nodes []session.MessageNode) []messageNode {
+	out := []messageNode{}
+	for _, n := range nodes {
+		out = append(out, messageNode{id: n.ID, parentID: n.ParentID, text: n.Msg.Text(), versions: strings.Join(n.Versions, ",")})
+	}
+	return out
+}
+
+func TestMessageTree(t *testing.T) {
+	user := func(id, parentID, text string) session.Step { return messageStep(t, id, parentID, ai.UserText(text)) }
+	reply := func(id, parentID, text string) session.Step {
+		return messageStep(t, id, parentID, ai.AssistantText(text))
+	}
+	other := func(id, parentID string, kind session.StepKind) session.Step {
+		return newStep(t, id, parentID, kind, session.CustomBody{Type: "x"})
+	}
+	settled := func(id, parentID string) session.Step {
+		return settledStep(t, id, parentID, session.SettledBody{Reason: "stop"})
+	}
+	tests := []struct {
+		name     string
+		steps    []session.Step
+		expected []messageNode
+	}{
+		{name: "empty", expected: []messageNode{}},
+		{
+			name: "edited user message",
+			steps: []session.Step{
+				user("u1", "", "a"), reply("a1", "u1", "A"), settled("s1", "a1"),
+				user("u2", "s1", "b"),
+				other("c", "s1", session.KindConfig), user("u2b", "c", "b edited"),
+			},
+			expected: []messageNode{
+				{id: "u1", text: "a", versions: "u1"},
+				{id: "a1", parentID: "u1", text: "A", versions: "a1"},
+				{id: "u2", parentID: "a1", text: "b", versions: "u2,u2b"},
+				{id: "u2b", parentID: "a1", text: "b edited", versions: "u2,u2b"},
+			},
+		},
+		{
+			name: "regenerated reply",
+			steps: []session.Step{
+				user("u1", "", "a"), other("l", "u1", session.KindLoadout), reply("a1", "l", "A"),
+				other("x", "l", session.KindCustom), reply("a2", "x", "A again"),
+				reply("a3", "u1", "A once more"),
+			},
+			expected: []messageNode{
+				{id: "u1", text: "a", versions: "u1"},
+				{id: "a1", parentID: "u1", text: "A", versions: "a1,a2,a3"},
+				{id: "a2", parentID: "u1", text: "A again", versions: "a1,a2,a3"},
+				{id: "a3", parentID: "u1", text: "A once more", versions: "a1,a2,a3"},
+			},
+		},
+		{
+			name: "several roots",
+			steps: []session.Step{
+				user("u1", "", "a"), other("l", "", session.KindLoadout), user("u2", "l", "b"),
+			},
+			expected: []messageNode{
+				{id: "u1", text: "a", versions: "u1,u2"},
+				{id: "u2", text: "b", versions: "u1,u2"},
+			},
+		},
+		{
+			name: "tool results",
+			steps: []session.Step{
+				user("u1", "", "a"), reply("a1", "u1", ""),
+				messageStep(t, "t1", "a1", ai.Message{Role: ai.RoleTool, ToolCallID: "c1", Content: []ai.Part{ai.TextPart("x")}}),
+				reply("a2", "t1", "done"),
+			},
+			expected: []messageNode{
+				{id: "u1", text: "a", versions: "u1"},
+				{id: "a1", parentID: "u1", versions: "a1"},
+				{id: "t1", parentID: "a1", text: "x", versions: "t1"},
+				{id: "a2", parentID: "t1", text: "done", versions: "a2"},
+			},
+		},
+		{
+			name: "same parent, other role",
+			steps: []session.Step{
+				user("u1", "", "a"), reply("a1", "u1", "A"), user("u2", "u1", "steer"),
+			},
+			expected: []messageNode{
+				{id: "u1", text: "a", versions: "u1"},
+				{id: "a1", parentID: "u1", text: "A", versions: "a1"},
+				{id: "u2", parentID: "u1", text: "steer", versions: "u2"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := messageNodes(session.MessageTree(tt.steps)); !slices.Equal(got, tt.expected) {
+				t.Fatalf("MessageTree() =\n%+v\nwant\n%+v", got, tt.expected)
+			}
+		})
+	}
+}
+
+// TestMessageTreeEditRegenerateSwitch builds the shapes a chat UI makes with
+// a real Session: edit a user message, regenerate a reply, switch versions.
+func TestMessageTreeEditRegenerateSwitch(t *testing.T) {
+	m := Script(Reply("A"), Reply("B"), Reply("B edited"), Reply("B again"))
+	m.ByCall = true // the regenerated reply differs from the first
+	st := memstore.New()
+	sess := open(t, st, model(m))
+	do(t, sess, send("1", "a"))
+	drain(t, sess)
+	do(t, sess, send("2", "b"))
+	drain(t, sess)
+	path, err := sess.Path(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := session.Turns(path)
+
+	// Edit: a Config step on the new branch sits before the edited message.
+	checkout(t, sess, turns[1].ParentID)
+	do(t, sess, session.SetSection{Name: "base", Text: "edited"}, send("3", "b2"))
+	drain(t, sess)
+	path, err = sess.Path(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	editedID := session.Turns(path)[1].ID
+
+	// Regenerate: back to the step before the reply.
+	checkout(t, sess, path[len(path)-2].ParentID)
+	drain(t, sess)
+
+	steps := stepsOf(t, st)
+	byText := map[string]session.MessageNode{}
+	for _, n := range session.MessageTree(steps) {
+		byText[n.Msg.Text()] = n
+	}
+	edited, original := byText["b2"], byText["b"]
+	if want := []string{original.ID, edited.ID}; !slices.Equal(edited.Versions, want) || edited.ParentID != byText["A"].ID {
+		t.Fatalf("edited = %+v; want versions %q after %q", edited, want, byText["A"].ID)
+	}
+	regenerated := byText["B again"]
+	if want := []string{byText["B edited"].ID, regenerated.ID}; !slices.Equal(regenerated.Versions, want) || regenerated.ParentID != editedID {
+		t.Fatalf("regenerated = %+v; want versions %q after %q", regenerated, want, editedID)
+	}
+
+	// Switch versions: each goes to the end of its branch written last.
+	for _, tc := range []struct {
+		versionID string
+		expected  []string
+	}{
+		{versionID: original.ID, expected: []string{"a → A", "b → B"}},
+		{versionID: edited.ID, expected: []string{"a → A", "b2 → B again"}},
+		{versionID: byText["B edited"].ID, expected: []string{"a → A", "b2 → B edited"}},
+	} {
+		checkout(t, sess, session.LatestLeaf(steps, tc.versionID))
+		if got := turnTexts(t, sess); !slices.Equal(got, tc.expected) {
+			t.Fatalf("after switching to %q: turns = %q, want %q", tc.versionID, got, tc.expected)
+		}
+	}
+	if leaves := session.Leaves(steps); len(leaves) != 3 {
+		t.Fatalf("leaves = %q, want 3", stepIDs(leaves))
 	}
 }
 
@@ -269,7 +489,7 @@ func seedTwoTurns(t *testing.T) []session.Step {
 	drain(t, sess)
 	do(t, sess, send("2", "b"))
 	drain(t, sess)
-	return st.Steps()
+	return stepsOf(t, st)
 }
 
 func TestRecoveryEquivalenceOnFork(t *testing.T) {

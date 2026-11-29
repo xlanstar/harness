@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,12 +26,12 @@ func step(id, parent string) session.Step {
 // is not joined to it and lost on the next load.
 func TestTornLastLine(t *testing.T) {
 	for _, tail := range []struct {
-		name         string
-		text         string
-		wantChildren int // of b; a complete x is kept
+		name    string
+		text    string
+		wantIDs []string // a complete x is kept
 	}{
-		{name: "torn", text: `{"id":"torn","parentId":"b","ki`, wantChildren: 1},
-		{name: "complete without newline", text: mustJSON(t, step("x", "b")), wantChildren: 2},
+		{name: "torn", text: `{"id":"torn","parentId":"b","ki`, wantIDs: []string{"a", "b", "c"}},
+		{name: "complete without newline", text: mustJSON(t, step("x", "b")), wantIDs: []string{"a", "b", "x", "c"}},
 	} {
 		t.Run(tail.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -65,12 +66,16 @@ func TestTornLastLine(t *testing.T) {
 			if err != nil || len(path) != 3 {
 				t.Fatalf("Path(c) = %d steps, %v", len(path), err)
 			}
-			children, err := s.Children(ctx, "b")
+			steps, err := s.Steps(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(children) != tail.wantChildren {
-				t.Fatalf("children of b = %d, want %d", len(children), tail.wantChildren)
+			var ids []string
+			for _, st := range steps {
+				ids = append(ids, st.ID)
+			}
+			if !slices.Equal(ids, tail.wantIDs) {
+				t.Fatalf("steps = %q, want %q", ids, tail.wantIDs)
 			}
 		})
 	}

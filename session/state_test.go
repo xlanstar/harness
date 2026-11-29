@@ -188,7 +188,7 @@ func TestConfigAndLoadoutDiff(t *testing.T) {
 
 	// Config follows the branch: reopening at the first answer brings back the defaults.
 	firstHead := ""
-	for _, step := range st.Steps() {
+	for _, step := range stepsOf(t, st) {
 		if step.Kind == session.KindSettled {
 			firstHead = step.ID
 			break
@@ -329,7 +329,7 @@ func TestRecoveryEquivalenceWithResume(t *testing.T) {
 	drain(t, sess)
 	CheckRecovery(t, Scenario{
 		Extensions: exts,
-		Seed:       st.Steps(),
+		Seed:       stepsOf(t, st),
 		Inputs:     []session.Command{session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)}},
 	})
 }
@@ -345,7 +345,7 @@ func TestRecoveryEquivalenceWithUnknownThinking(t *testing.T) {
 	}
 	st := memstore.New()
 	do(t, open(t, st, exts()...), session.SetModel{Thinking: ai.ThinkingHigh})
-	steps := st.Steps()
+	steps := stepsOf(t, st)
 	legacy := session.Step{
 		ID:       "legacy",
 		ParentID: steps[len(steps)-1].ID,

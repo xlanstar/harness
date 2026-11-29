@@ -32,7 +32,6 @@ type Store struct {
 	file       *os.File
 	steps      map[string]session.Step
 	order      []string
-	byParent   map[string][]string // parent ID ("" for roots) → child IDs in write order
 	namespaces map[string]*Store
 }
 
@@ -56,7 +55,6 @@ func (s *Store) load() error {
 	}
 	s.file = file
 	s.steps = map[string]session.Step{}
-	s.byParent = map[string][]string{}
 	hasUnterminatedLine, err := s.readSteps(bufio.NewReader(file))
 	if err != nil || !hasUnterminatedLine {
 		return err
@@ -171,25 +169,20 @@ func (s *Store) Append(_ context.Context, step session.Step) error {
 func (s *Store) add(step session.Step) {
 	s.steps[step.ID] = step
 	s.order = append(s.order, step.ID)
-	s.byParent[step.ParentID] = append(s.byParent[step.ParentID], step.ID)
 }
 
-// Children implements session.Tree.
-func (s *Store) Children(_ context.Context, id string) ([]session.Step, error) {
+// Steps implements session.Tree.
+func (s *Store) Steps(_ context.Context) ([]session.Step, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loadErr != nil {
 		return nil, s.loadErr
 	}
-	if _, ok := s.steps[id]; id != "" && !ok {
-		return nil, fmt.Errorf("filestore: unknown step %q", id)
+	steps := make([]session.Step, len(s.order))
+	for i, id := range s.order {
+		steps[i] = s.steps[id]
 	}
-	ids := s.byParent[id]
-	children := make([]session.Step, len(ids))
-	for i, childID := range ids {
-		children[i] = s.steps[childID]
-	}
-	return children, nil
+	return steps, nil
 }
 
 // Child implements session.Store.

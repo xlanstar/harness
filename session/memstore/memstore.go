@@ -16,7 +16,6 @@ type Store struct {
 	mu         sync.Mutex
 	steps      map[string]session.Step
 	order      []string
-	byParent   map[string][]string // parent ID ("" for roots) → child IDs in write order
 	namespaces map[string]*Store
 }
 
@@ -24,7 +23,6 @@ type Store struct {
 func New() *Store {
 	return &Store{
 		steps:      map[string]session.Step{},
-		byParent:   map[string][]string{},
 		namespaces: map[string]*Store{},
 	}
 }
@@ -66,23 +64,7 @@ func (s *Store) Append(_ context.Context, step session.Step) error {
 	}
 	s.steps[step.ID] = step
 	s.order = append(s.order, step.ID)
-	s.byParent[step.ParentID] = append(s.byParent[step.ParentID], step.ID)
 	return nil
-}
-
-// Children implements session.Tree.
-func (s *Store) Children(_ context.Context, id string) ([]session.Step, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.steps[id]; id != "" && !ok {
-		return nil, fmt.Errorf("memstore: unknown step %q", id)
-	}
-	ids := s.byParent[id]
-	children := make([]session.Step, len(ids))
-	for i, childID := range ids {
-		children[i] = s.steps[childID]
-	}
-	return children, nil
 }
 
 // Child implements session.Store.
@@ -97,15 +79,15 @@ func (s *Store) Child(namespace string) session.Store {
 	return child
 }
 
-// Steps returns all steps in write order.
-func (s *Store) Steps() []session.Step {
+// Steps implements session.Tree. It never fails.
+func (s *Store) Steps(_ context.Context) ([]session.Step, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	steps := make([]session.Step, len(s.order))
 	for i, id := range s.order {
 		steps[i] = s.steps[id]
 	}
-	return steps
+	return steps, nil
 }
 
 // Len returns the number of steps.

@@ -39,6 +39,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,24 +297,25 @@ type node struct {
 }
 
 // readTree builds the tree of user messages from the end of every branch.
-// numbered[i] is message i+1, in the order /tree draws them.
+// numbered[i] is message i+1, in the order /tree draws them. The store is
+// read once; the path to each end is followed in memory.
 func readTree(ctx context.Context, store treeStore) (roots, numbered []*node, err error) {
-	leaves, err := session.Leaves(ctx, store)
+	steps, err := store.Steps(ctx)
 	if err != nil {
 		return nil, nil, &session.StoreError{Err: err}
 	}
-	byID := map[string]*node{}
-	for _, leaf := range leaves {
-		path, err := store.Path(ctx, leaf.ID)
-		if err != nil {
-			return nil, nil, &session.StoreError{Err: err}
-		}
+	byID := make(map[string]session.Step, len(steps))
+	for _, step := range steps {
+		byID[step.ID] = step
+	}
+	nodes := map[string]*node{}
+	for _, leaf := range session.Leaves(steps) {
 		var parent *node
-		for _, turn := range session.Turns(path) {
-			n, seen := byID[turn.ID]
+		for _, turn := range session.Turns(pathTo(byID, leaf.ID)) {
+			n, seen := nodes[turn.ID]
 			if !seen {
 				n = &node{turn: turn}
-				byID[turn.ID] = n
+				nodes[turn.ID] = n
 				if parent == nil {
 					roots = append(roots, n)
 				} else {
@@ -333,6 +335,16 @@ func readTree(ctx context.Context, store treeStore) (roots, numbered []*node, er
 	}
 	numberNodes(roots)
 	return roots, numbered, nil
+}
+
+// pathTo returns the steps from the root to id.
+func pathTo(byID map[string]session.Step, id string) []session.Step {
+	var path []session.Step
+	for step, ok := byID[id]; ok; step, ok = byID[step.ParentID] {
+		path = append(path, step)
+	}
+	slices.Reverse(path)
+	return path
 }
 
 // drawTree prints nodes under prefix. A message with one reply continues

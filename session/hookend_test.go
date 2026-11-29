@@ -80,10 +80,10 @@ func TestHookEndIsDurable(t *testing.T) {
 			if e := last(drain(t, sess)); e.Reason != end.Reason || len(m.Requests()) != 1 {
 				t.Fatalf("without a crash: %+v, %d model calls", e, len(m.Requests()))
 			}
-			want := base.Steps()
+			want := stepsOf(t, base)
 			settledAt := slices.IndexFunc(want, func(s session.Step) bool { return s.Kind == session.KindSettled })
 			if settledAt < 0 || settledAt == len(want)-1 || countKind(want, session.KindSettled) != 1 {
-				t.Fatalf("want one Settled before the other writes: %s", kinds(base))
+				t.Fatalf("want one Settled before the other writes: %s", kinds(t, base))
 			}
 
 			for crashAfter := 1; crashAfter < len(want); crashAfter++ {
@@ -100,8 +100,8 @@ func TestHookEndIsDurable(t *testing.T) {
 					recovered = want[:crashAfter] // the writes after Settled are lost
 				}
 				// Another model call would show as a second assistant message.
-				if !slices.Equal(stepIDs(store.Steps()), stepIDs(recovered)) {
-					t.Fatalf("crash after %d: path %s, want the first %d steps", crashAfter, kinds(store), len(recovered))
+				if !slices.Equal(stepIDs(stepsOf(t, store)), stepIDs(recovered)) {
+					t.Fatalf("crash after %d: path %s, want the first %d steps", crashAfter, kinds(t, store), len(recovered))
 				}
 			}
 		})
@@ -160,8 +160,8 @@ func TestHookEndPrecedence(t *testing.T) {
 			st := memstore.New()
 			sess := open(t, st, exts()...)
 			do(t, sess, send("u", "go"))
-			if e := last(drain(t, sess)); e.Reason != tc.wantReason || countKind(st.Steps(), session.KindSettled) != 1 {
-				t.Fatalf("Done %+v, path %s", e, kinds(st))
+			if e := last(drain(t, sess)); e.Reason != tc.wantReason || countKind(stepsOf(t, st), session.KindSettled) != 1 {
+				t.Fatalf("Done %+v, path %s", e, kinds(t, st))
 			}
 			CheckRecovery(t, Scenario{Extensions: exts, Inputs: []session.Command{send("u", "go")}})
 		})
@@ -180,9 +180,9 @@ func TestHookEndWaitsForPendingCalls(t *testing.T) {
 	sess := open(t, st, exts()...)
 	do(t, sess, send("u", "go"))
 	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended || sess.State().Settled {
-		t.Fatalf("suspended: %+v, path %s", e, kinds(st))
+		t.Fatalf("suspended: %+v, path %s", e, kinds(t, st))
 	}
-	seed := st.Steps()
+	seed := stepsOf(t, st)
 	resume := session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)}
 	do(t, sess, resume)
 	if e := last(drain(t, sess)); e.Reason != "enough" {
@@ -227,11 +227,11 @@ func TestHookEndWithLaterSend(t *testing.T) {
 		t.Fatalf("Done %+v, %d model calls", e, len(m.Requests()))
 	}
 	const wantKinds = "message,loadout,message,tool_started,message,settled,message,message,message"
-	if got := kinds(st); got != wantKinds {
+	if got := kinds(t, st); got != wantKinds {
 		t.Fatalf("path %s, want %s", got, wantKinds)
 	}
 	state := sess.State()
-	if state.Settled || state.Turn.StartID != st.Steps()[6].ID || state.Turn.ModelCalls != 0 {
+	if state.Settled || state.Turn.StartID != stepsOf(t, st)[6].ID || state.Turn.ModelCalls != 0 {
 		t.Fatalf("the later messages must start a new turn: settled %v, turn %+v", state.Settled, state.Turn)
 	}
 
@@ -255,7 +255,7 @@ func TestHookEndBeatsAbort(t *testing.T) {
 	st := memstore.New()
 	sess = open(t, st, model(m), tools(Echo("echo")), afterTools(session.End{Reason: "enough"}), abort)
 	do(t, sess, send("u", "go"))
-	if e := last(drain(t, sess)); e.Reason != "enough" || countKind(st.Steps(), session.KindSettled) != 1 {
-		t.Fatalf("Done %+v, path %s", e, kinds(st))
+	if e := last(drain(t, sess)); e.Reason != "enough" || countKind(stepsOf(t, st), session.KindSettled) != 1 {
+		t.Fatalf("Done %+v, path %s", e, kinds(t, st))
 	}
 }

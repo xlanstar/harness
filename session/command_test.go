@@ -129,7 +129,7 @@ func TestOnInputInvalidCommand(t *testing.T) {
 			t.Fatalf("%T: Do err = %v", bad, err)
 		}
 		if st.Len() != 0 {
-			t.Fatalf("%T: steps written: %s", bad, kinds(st))
+			t.Fatalf("%T: steps written: %s", bad, kinds(t, st))
 		}
 
 		// During a Run: the Run ends with the error, the message is not written.

@@ -59,7 +59,7 @@ func BenchmarkRun(b *testing.B) {
 		if _, err := Drain(ctx, sess); err != nil {
 			b.Fatal(err)
 		}
-		path := seed.Steps()
+		path := stepsOf(b, seed)
 		b.Run(fmt.Sprintf("steps=%d", len(path)), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
