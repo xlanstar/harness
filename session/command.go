@@ -2,6 +2,8 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 
 	"github.com/xlanstar/harness/ai"
 )
@@ -21,6 +23,42 @@ const (
 	Steer                // during a Run: at safe point ② (after a batch of tools)
 	FollowUp             // during a Run: at safe point ③ (before settling)
 )
+
+// String returns the name of m: "prompt", "steer" or "follow_up", or
+// "Mode(n)" for an unknown mode.
+func (m Mode) String() string {
+	switch m {
+	case Prompt:
+		return "prompt"
+	case Steer:
+		return "steer"
+	case FollowUp:
+		return "follow_up"
+	}
+	return "Mode(" + strconv.Itoa(int(m)) + ")"
+}
+
+func (m Mode) isKnown() bool { return m >= Prompt && m <= FollowUp }
+
+// MarshalText encodes m as its name (String). An unknown mode is an error,
+// so whatever it encodes UnmarshalText decodes.
+func (m Mode) MarshalText() ([]byte, error) {
+	if !m.isKnown() {
+		return nil, fmt.Errorf("session: unknown mode %d", m)
+	}
+	return []byte(m.String()), nil
+}
+
+// UnmarshalText decodes a mode name (String). Unknown text is an error.
+func (m *Mode) UnmarshalText(text []byte) error {
+	for mode := Prompt; mode <= FollowUp; mode++ {
+		if string(text) == mode.String() {
+			*m = mode
+			return nil
+		}
+	}
+	return fmt.Errorf("session: unknown mode %q", text)
+}
 
 type (
 	// Send writes a user message. It is idempotent by ID.

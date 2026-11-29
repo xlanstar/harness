@@ -9,7 +9,7 @@
 // and are answered in the same turn. Tab turns the first waiting follow-up
 // into a steer: it enters as soon as the running tool is done, ahead of the
 // others, and the agent changes course before it answers. A line
-// "→ steer: …" or "→ follow-up: …" shows where a message entered the
+// "→ steer: …" or "→ follow_up: …" shows where a message entered the
 // conversation. The conversation is kept in memory only.
 //
 // Usage:
@@ -301,7 +301,7 @@ func (c *console) turn(ctx context.Context, sess *session.Session) error {
 			// A message written at a safe point: show where it entered.
 			if ev.StepKind == string(session.KindMessage) {
 				for _, m := range c.queue.Delivered(sess.State()) {
-					c.printLine("→ %s: %s", modeName(m.Mode), m.Msg.Text())
+					c.printLine("→ %s: %s", m.Mode, m.Msg.Text())
 				}
 			}
 		case agent.Done:
@@ -315,13 +315,6 @@ func (c *console) turn(ctx context.Context, sess *session.Session) error {
 		}
 	}
 	return nil
-}
-
-func modeName(mode session.Mode) string {
-	if mode == session.Steer {
-		return "steer"
-	}
-	return "follow-up"
 }
 
 // printLine prints a line above the input line.

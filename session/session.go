@@ -198,7 +198,7 @@ func (s *Session) validate(cmd Command, from origin, at point) error {
 		if c.Msg.Role != "" && c.Msg.Role != ai.RoleUser {
 			return fmt.Errorf("session: Send: message role must be user, got %q", c.Msg.Role)
 		}
-		if c.Mode < Prompt || c.Mode > FollowUp {
+		if !c.Mode.isKnown() {
 			return fmt.Errorf("session: Send: unknown mode %d", c.Mode)
 		}
 	case Resume:

@@ -16,6 +16,49 @@ import (
 	. "github.com/xlanstar/harness/session/sessiontest"
 )
 
+func TestModeText(t *testing.T) {
+	tests := []struct {
+		name string
+		mode session.Mode
+		text string
+	}{
+		{name: "prompt", mode: session.Prompt, text: "prompt"},
+		{name: "steer", mode: session.Steer, text: "steer"},
+		{name: "follow up", mode: session.FollowUp, text: "follow_up"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.mode.String(); got != tt.text {
+				t.Errorf("String() = %q, want %q", got, tt.text)
+			}
+			encoded, err := json.Marshal(tt.mode)
+			if err != nil || string(encoded) != `"`+tt.text+`"` {
+				t.Fatalf("json.Marshal = %s, %v", encoded, err)
+			}
+			var decoded session.Mode
+			if err := json.Unmarshal(encoded, &decoded); err != nil || decoded != tt.mode {
+				t.Fatalf("json.Unmarshal(%s) = %v, %v", encoded, decoded, err)
+			}
+		})
+	}
+}
+
+func TestModeTextUnknown(t *testing.T) {
+	unknown := session.Mode(7)
+	if got := unknown.String(); got != "Mode(7)" {
+		t.Errorf("String() = %q", got)
+	}
+	if text, err := unknown.MarshalText(); err == nil {
+		t.Errorf("MarshalText() = %q, want an error", text)
+	}
+	for _, text := range []string{"", "Steer", "follow-up", "7"} {
+		var m session.Mode
+		if err := m.UnmarshalText([]byte(text)); err == nil {
+			t.Errorf("UnmarshalText(%q) = %v, want an error", text, m)
+		}
+	}
+}
+
 func TestSteerAndFollowUp(t *testing.T) {
 	var sess *session.Session
 	var once sync.Once
