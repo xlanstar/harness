@@ -8,7 +8,8 @@
 // withdrawn, and enter the conversation at the session's safe points: a
 // Steer message after a batch of tools, a FollowUp message when the turn is
 // about to end. Between Runs, Flush writes them and the next Run answers
-// them. One goroutine per conversation drives the session:
+// them. One goroutine per conversation drives the session with Drive,
+// which flushes and runs until the messages are answered:
 //
 //	q := &steer.Queue{}
 //	sess, err := session.Open(ctx, store, head, assistant, tools, q)
@@ -18,12 +19,8 @@
 //
 //	// The driver:
 //	for {
-//		delivered, err := q.Flush(ctx, sess) // between Runs
-//		ack(delivered)
-//		for ev, err := range sess.Run(ctx) { // recovers, answers, or returns at once
-//			if ev.Kind == agent.StepAppended {
-//				ack(q.Delivered(sess.State())) // taken at a safe point
-//			}
+//		for ev, err := range steer.Drive(ctx, q, sess, ack) { // recovers, answers, or returns at once
+//			show(ev, err)
 //		}
 //		select {
 //		case <-ctx.Done():
@@ -34,7 +31,7 @@
 //
 // The Queue is in memory. A message is delivered once it is in the
 // conversation: Flush returns it, or Delivered reports it after a safe point
-// wrote it. To keep messages across restarts, the application stores them
+// wrote it; Drive hands both to its delivered function. To keep messages across restarts, the application stores them
 // where they arrive, marks them done when delivered, and pushes the rest
 // again after Open. The ID is the Send ID, so a message the conversation
 // already has is not written twice.
@@ -159,6 +156,24 @@ func (q *Queue) Withdraw(id string) bool {
 	}
 	q.pending = slices.Delete(q.pending, i, i+1)
 	return true
+}
+
+// Len returns the number of waiting messages.
+func (q *Queue) Len() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.pending)
+}
+
+// Clear removes the waiting messages and returns them in order. Messages a
+// hook already handed to the session are not waiting: they still enter
+// the conversation.
+func (q *Queue) Clear() []Message {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	cleared := q.pending
+	q.pending = nil
+	return cleared
 }
 
 // Pending returns the waiting messages in the order they will be delivered

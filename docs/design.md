@@ -462,7 +462,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 
 - **`extension/todo`**：清單放在工具結果的 `Detail`，從 `State.ToolResults` 讀回（4.5）。
 - **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
-- **`extension/steer`**：`Do(Send{Steer | FollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。
+- **`extension/steer`**：`Do(Send{Steer | FollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
 
 ### 9.12 遮蔽歷史內容
 

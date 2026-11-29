@@ -159,6 +159,55 @@ func TestEditAndWithdraw(t *testing.T) {
 	}
 }
 
+func TestQueueLenAndClear(t *testing.T) {
+	q := &steer.Queue{}
+	if q.Len() != 0 || q.Clear() != nil {
+		t.Fatal("empty queue")
+	}
+	push(t, q, msg("a", "a", session.FollowUp), msg("b", "b", session.Steer))
+	if q.Len() != 2 {
+		t.Fatalf("Len = %d, want 2", q.Len())
+	}
+	if got := ids(q.Clear()); strings.Join(got, ",") != "a,b" {
+		t.Fatalf("Clear = %v", got)
+	}
+	if q.Len() != 0 || len(q.Pending()) != 0 {
+		t.Fatal("messages left after Clear")
+	}
+	push(t, q, msg("a", "again", session.Prompt)) // its ID is free again
+	if q.Len() != 1 {
+		t.Fatalf("Len = %d after a push, want 1", q.Len())
+	}
+}
+
+// TestQueueClearKeepsTakenMessages clears the queue after a hook took a
+// message: the taken one still enters the conversation and is delivered.
+func TestQueueClearKeepsTakenMessages(t *testing.T) {
+	q := &steer.Queue{}
+	tool := work(func() { push(t, q, msg("s", "steer", session.Steer), msg("f", "follow", session.FollowUp)) })
+	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
+	sess := open(t, memstore.New(), agentExt(m, tool), q)
+	push(t, q, msg("u", "go", session.Prompt))
+	flush(t, q, sess)
+	var cleared, delivered []string
+	for ev, err := range sess.Run(t.Context()) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Kind == agent.StepAppended && sess.State().LastUserText() == "steer" && cleared == nil {
+			cleared = ids(q.Clear())
+			delivered = ids(q.Delivered(sess.State()))
+		}
+	}
+	if strings.Join(cleared, ",") != "f" || strings.Join(delivered, ",") != "s" {
+		t.Fatalf("cleared %v and delivered %v, want f and s", cleared, delivered)
+	}
+	want := "user:go\nassistant:\ntool:worked\nuser:steer\nassistant:done"
+	if got := transcript(sess.State()); got != want {
+		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestHeldWhileSuspended(t *testing.T) {
 	q := &steer.Queue{}
 	gate := ext(func(b *session.Builder) error {

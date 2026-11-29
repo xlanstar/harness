@@ -97,13 +97,8 @@ func run(ctx context.Context, providerName, modelID string, seconds int) error {
 	go c.readKeys(os.Stdin, cancel)
 
 	for ctx.Err() == nil {
-		if _, err := queue.Flush(ctx, sess); err != nil {
+		if err := c.turn(ctx, sess); err != nil {
 			return err
-		}
-		if st := sess.State(); !st.Settled && st.LastUserText() != "" {
-			if err := c.turn(ctx, sess); err != nil {
-				return err
-			}
 		}
 		select {
 		case <-ctx.Done():
@@ -275,12 +270,23 @@ func (c *console) steerFirst() {
 	c.printLine("  (no follow-up waiting)")
 }
 
-// turn runs the agent until the turn ends. A failed model call ends the
-// turn; only a failed store write ends the program.
+// turn runs the agent until the waiting messages are answered. A failed
+// model call ends the turn; only a failed store write ends the program.
 func (c *console) turn(ctx context.Context, sess *session.Session) error {
 	c.isRunning.Store(true)
 	defer c.isRunning.Store(false)
-	for ev, err := range sess.Run(ctx) {
+	isInRun := false
+	// A message written between Runs starts a turn as it was typed; only
+	// those entering a Run show where they entered.
+	showEntered := func(msgs []steer.Message) {
+		if !isInRun {
+			return
+		}
+		for _, m := range msgs {
+			c.printLine("→ %s: %s", m.Mode, m.Msg.Text())
+		}
+	}
+	for ev, err := range steer.Drive(ctx, c.queue, sess, showEntered) {
 		if err != nil {
 			if errors.As(err, new(*session.StoreError)) {
 				return err
@@ -297,14 +303,10 @@ func (c *console) turn(ctx context.Context, sess *session.Session) error {
 			c.endText()
 		case agent.ToolStart:
 			c.printLine("[%s %s]", ev.Tool, ev.Args)
-		case agent.StepAppended:
-			// A message written at a safe point: show where it entered.
-			if ev.StepKind == string(session.KindMessage) {
-				for _, m := range c.queue.Delivered(sess.State()) {
-					c.printLine("→ %s: %s", m.Mode, m.Msg.Text())
-				}
-			}
+		case agent.RunStart:
+			isInRun = true
 		case agent.Done:
+			isInRun = false
 			switch ev.Reason {
 			case session.ReasonAborted:
 				c.printLine("(stopped)")
