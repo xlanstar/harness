@@ -14,6 +14,36 @@
 //		write(w, ev)
 //	}
 //
+// A Hub serves several clients, for example browser tabs that join while
+// the agent replies; each starts from the text of the reply in progress:
+//
+//	hub := live.NewHub(0)
+//	bridge := &live.Bridge{
+//		Publish: hub.Publish,
+//		Filter:  func(ev agent.Event) bool { return ev.Kind != agent.Done }, // Close sends it
+//	}
+//	sess, err := session.Open(ctx, store, head, assistant, tools, bridge)
+//
+//	// The Run:
+//	var final agent.Event
+//	for ev, err := range sess.Run(ctx) {
+//		final = ev // Done comes last
+//		if err != nil {
+//			final = agent.Event{Kind: agent.Done, Err: err}
+//		}
+//	}
+//	hub.Close(final)
+//
+//	// The handler of each client's connection (server-sent events):
+//	snapshot, events, unsubscribe := hub.Subscribe()
+//	defer unsubscribe()
+//	writeText(w, snapshot)
+//	for ev := range events {
+//		if err := write(w, ev); err != nil {
+//			return // the client is gone
+//		}
+//	}
+//
 // Live events may be lost (docs/design.md §6.4): Publish drops what the
 // channel cannot take, and a crash loses what was not sent. A client that
 // reconnects reads the conversation from the Store, then follows the live
