@@ -106,7 +106,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 ### 4.4 `session`：Step 與 Store
 
-**Store** 只有三個操作：讀 root → head 的 Path（head 為空時取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`：一次讀出命名空間的所有 Step（寫入順序）；Kernel 只讀 Path，不用它。Path 的 head、Append 的 parent 不存在時，回傳 wrap `ErrUnknownStep` 的錯誤，呼叫者用 `errors.Is` 判斷，不比對各實作的訊息。`sessiontest.CheckStore` 檢查實作是否符合這些合約（與 `CheckRecovery` 並列），應用程式自己的 Store 也能用。
+**Store** 只有三個操作：讀 root → head 的 Path（head 為 `Latest`，即空字串時，取最後寫入的 Step）、以 Step ID 冪等地 `Append`、以 `Child` 開子 Agent 的獨立命名空間（線性）。能列出整棵樹的 Store 另實作選用的 `Tree`：一次讀出命名空間的所有 Step（寫入順序）；Kernel 只讀 Path，不用它。Path 的 head、Append 的 parent 不存在時，回傳 wrap `ErrUnknownStep` 的錯誤，呼叫者用 `errors.Is` 判斷，不比對各實作的訊息。Kernel 編碼的 Body 必須**逐位元組**保存：ID 是對它的雜湊，工具參數也原樣重播給模型，重新編碼 JSON 的 Store（例如 Postgres 的 `jsonb`）會改變模型看到的前綴、讓 prompt cache 失效。應用程式自己 `Append` 的非標準形式（例如帶空白）可能以標準形式讀回（`filestore` 一行一筆 JSON）。`sessiontest.CheckStore` 檢查實作是否符合這些合約（與 `CheckRecovery` 並列），應用程式自己的 Store 也能用。
 
 | Kind | 意義 | 進 context | 寫入者 |
 |---|---|---|---|
@@ -124,7 +124,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 **Step ID 是內容定址的**（`ParentID`、Kind、Body 的雜湊）：恢復後重寫同一步會得到同一個 ID（Append 冪等），同一個 parent 的不同分支也不會衝突。`Send.ID` 記在 user Message 上，同一條 Path 上重複的 `Send` 不會再寫入。
 
-Body 由 Kernel 以 `encoding/json` 編碼。應用程式以 `Step.Message`、`Step.Settled` 讀取，不自行解碼：規則與投影相同，種類不符或解不開時回報 false（投影是全函式，略過這種 Step）。
+Body 由 Kernel 以 `encoding/json` 的 `Marshal` 編碼。**Body 的 JSON 是穩定的格式**：各 `*Body` 型別（與其中的 `ai` 型別）的欄位名稱與型別只增不改，新版本讀得懂舊的 Body，所以 Store 與應用程式可以不經 Kernel 讀它（例如在 SQL 裡）。編碼本身（緊湊、依宣告順序、省略空的選填欄位、HTML 跳脫）也固定：ID 是對這些位元組的雜湊，改變編碼（例如不再把 `<` 寫成 `\u003c`）會讓升級後恢復時重寫的 Step 得到新的 ID，從同一步送出相同的內容也不再合流到既有的 child（6.3）。跳脫只影響外觀，解碼結果相同，所以保留。應用程式以 `Step.Message`、`Step.Settled` 讀取；只有 Body 時（例如查詢選出的欄位）用 `DecodeBody`。規則與投影相同：解不開時回報失敗（投影是全函式，略過這種 Step）。
 
 ### 4.5 `session`：State
 
@@ -134,6 +134,8 @@ Body 由 Kernel 以 `encoding/json` 編碼。應用程式以 `Step.Message`、`S
 
 - 涵蓋整條 Path：壓縮與 `ContextEdit` 只改變 `Messages`，不影響它；被遮蔽的原文 Extension 仍讀得到。
 - 依**寫入順序**：「最後一筆是最新的」；`Messages` 則依 tool call 的原始順序（第 5 章不變量 4）。巢狀呼叫不寫入 transcript，不在其中。
+
+**`ToolCalls` 是每個 tool call 的進度**：Path 上各 assistant 訊息的 tool call，依原始順序，帶著 Path 記錄的狀態（未開始、已開始、暫停、已 `Resume`、有結果）、生效的參數與結果。它與 Kernel 恢復時依據的是同一份投影，畫面不必自己從 `ToolStarted`、`Suspend`、`Resume` 再推一次。有些 provider 在之後的訊息重複使用 call ID：每個 call 各列一筆，與 `ToolResults` 一致。
 
 **`Outcome` 是上一個 Turn 的結束方式**：Path 處於 Settled 時，為最後一個 `Settled` 的 body；之後有新輸入或 `Resume` 就沒有。模型錯誤結束、但 crash 前還沒寫入 `Settled` 的 Path 不回報：那個 `Settled` 由恢復寫入（6.1）。
 
@@ -284,9 +286,10 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 - **`Checkout` 只在閒置時允許**，和 `Open` 一樣從新的 Path 重新投影，下一次 `Run` 的 Cause 為 Recover；Extension 不重新 `Install`，所以 Extension 的狀態必須放在 Path 上。它不是 Command，Extension 無法在 Run 中換 Head，所以不會重入。
 - **目前位置不寫入**：重新 `Open` 空 head 會回到最後寫入的那一步。需要記住位置的應用程式自己保存 Head。
+- **空字串的兩種意思**：`Open` 與 `Store.Path` 的空 head 是最後寫入的 Step（`Latest`），`Checkout` 的空 id 是 root（`Root`，下一步開始新的樹）。兩者都是空字串，為了相容不改值，只以具名常數讓呼叫處說清楚是哪一個；要到最後寫入的分支用 `Checkout(LatestLeaf(steps, Root))`。
 - **內容定址的合流**：從同一點送出與既有 child 完全相同的內容，會得到同一個 Step ID，Session 直接走進既有的那一步。
 - 子 Agent 的 `Child` 命名空間是線性的，不參與分支。
-- **列出整棵樹**：`Tree.Steps` 一次讀出所有 Step，`Leaves`（各分支的尾端）、`LatestLeaf`（某一步之後最後寫入的尾端，即「到這個分支的最後」）、`MessageTree`（訊息樹與各訊息的版本）都是對它的純函式。不提供逐節點的 `Children`：應用程式本來就要列出整段對話，逐節點查詢是 N+1 次讀取。`MessageTree` 找上一則訊息時略過其他種類的 Step，所以重新生成的回覆、編輯過的 user 訊息，即使與上一則訊息之間隔著不同的 `Loadout`、`Config`、`Settled`，仍是同一則訊息的版本。
+- **列出整棵樹**：`Tree.Steps` 一次讀出所有 Step，`Leaves`（各分支的尾端）、`LatestLeaf`（某一步之後最後寫入的尾端，即「到這個分支的最後」）、`MessageTree`（訊息樹與各訊息的版本）都是對它的純函式。不提供逐節點的 `Children`：應用程式本來就要列出整段對話，逐節點查詢是 N+1 次讀取。`MessageTree` 找上一則訊息時略過其他種類的 Step，所以重新生成的回覆、編輯過的 user 訊息，即使與上一則訊息之間隔著不同的 `Loadout`、`Config`、`Settled`，仍是同一則訊息的版本。`MessageTreeFunc` 以同一條規則只取畫面要顯示的訊息（例如略過 tool call 與結果），被略過的訊息與其他種類的 Step 一樣，不影響上一則與版本的判斷。
 
 ### 6.4 事件的耐久性
 

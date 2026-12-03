@@ -127,7 +127,7 @@ func run(ctx context.Context, opts options) (err error) {
 			analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{"main": model.Info()}},
 		)
 	}
-	sess, err := session.Open(ctx, store, "", exts...)
+	sess, err := session.Open(ctx, store, session.Latest, exts...)
 	if err != nil {
 		return err
 	}

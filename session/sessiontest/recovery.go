@@ -88,6 +88,7 @@ func Snapshot(st session.State) string {
 		Settled     bool
 		Outcome     any
 		ToolResults any
+		ToolCalls   any
 	}{
 		Head:        st.Head,
 		Messages:    st.Messages,
@@ -101,6 +102,7 @@ func Snapshot(st session.State) string {
 		Settled:     st.Settled,
 		Outcome:     outcome(st),
 		ToolResults: st.ToolResults(),
+		ToolCalls:   st.ToolCalls(),
 	})
 	if err != nil {
 		return "unencodable state: " + err.Error()

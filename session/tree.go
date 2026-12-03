@@ -9,10 +9,11 @@ import (
 )
 
 // Checkout moves the session to the step id: the next step is written
-// after it, starting a branch if it already has children. An empty id is
-// the root: the next step starts a new tree, as a step whose ParentID is
-// empty. Nothing is written, so a store reopened at "" (the last step
-// written) is back on the branch written last.
+// after it, starting a branch if it already has children. Root ("") starts
+// a new tree, as a step whose ParentID is empty; unlike Open, the empty id
+// is not the last step written (go there with LatestLeaf(steps, Root)).
+// Nothing is written, so a store reopened at Latest is back on the branch
+// written last.
 //
 // The state is projected again from the new Path, as by Open; the
 // extensions are not installed again. It is allowed only while idle.
@@ -26,7 +27,7 @@ func (s *Session) Checkout(ctx context.Context, id string) error {
 		return ErrRunning
 	}
 	var path []Step
-	if id != "" {
+	if id != Root {
 		var err error
 		if path, err = s.store.Path(ctx, id); err != nil {
 			return &StoreError{err}
@@ -109,16 +110,16 @@ func Leaves(steps []Step) []Step {
 
 // LatestLeaf returns the leaf written last among id and its descendants:
 // Checkout it to go to the end of the branch through id written last. It is
-// id itself when id has no children. An empty id is the root: the result is
-// the last step written, the head Store.Path reads for "". An id not in
-// steps is returned unchanged, so that Checkout reports it instead of
-// moving to the root ("" would).
+// id itself when id has no children. Root ("") stands for every tree: the
+// result is the last step written, the head Store.Path reads for Latest. An
+// id not in steps is returned unchanged, so that Checkout reports it instead
+// of moving to the root (Root would).
 func LatestLeaf(steps []Step, id string) string {
 	latest := id
 	inBranch := map[string]bool{}
 	for step, isRoot := range treeSteps(steps) {
 		isDescendant := !isRoot && inBranch[step.ParentID]
-		if step.ID == id || (id == "" && isRoot) || isDescendant {
+		if step.ID == id || (id == Root && isRoot) || isDescendant {
 			inBranch[step.ID] = true
 			latest = step.ID
 		}
@@ -141,13 +142,24 @@ type MessageNode struct {
 // regenerated reply or an edited user message is a version of the one it
 // replaces even when different steps (Loadout, Config, Settled, Custom…) sit
 // between them and the message before. Every message step is included,
-// tool results too: a UI that hides them filters by Msg.Role.
+// tool results too; MessageTreeFunc builds the tree of the messages a UI
+// shows.
 //
 // For a chat UI: show a branch with Session.Path; switch to version v with
 // Checkout(LatestLeaf(steps, v)); edit a user message with
 // Checkout(Turn.ParentID) and a Send; regenerate a reply with a Checkout of
 // the step before it (the Step's ParentID) and a Run.
 func MessageTree(steps []Step) []MessageNode {
+	return MessageTreeFunc(steps, func(MessageBody) bool { return true })
+}
+
+// MessageTreeFunc is MessageTree of the message steps for which keep reports
+// true. The others are skipped like steps of other kinds: a node's ParentID
+// is the nearest kept message above it, and Versions are among kept
+// messages. For example, a chat that hides tool calls and results keeps the
+// user messages and the assistant messages with text, so a reply that
+// called tools is a child of the user message it answers.
+func MessageTreeFunc(steps []Step, keep func(MessageBody) bool) []MessageNode {
 	type versionKey struct {
 		parentID string
 		role     ai.Role
@@ -162,7 +174,7 @@ func MessageTree(steps []Step) []MessageNode {
 			above = nearestMessage[step.ParentID]
 		}
 		body, isMessage := step.Message()
-		if !isMessage {
+		if !isMessage || !keep(body) {
 			nearestMessage[step.ID] = above
 			continue
 		}

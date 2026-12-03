@@ -181,7 +181,7 @@ func run(ctx context.Context, opts options) (err error) {
 		compact.Compactor{Compact: compact.Model(model), OnFailure: compactionFailed},
 	}
 	exts = append(exts, rules.Collect(nil, exts...)) // the approval gate tells the model about approvals
-	sess, err := session.Open(ctx, store, "", exts...)
+	sess, err := session.Open(ctx, store, session.Latest, exts...)
 	if err != nil {
 		return err
 	}

@@ -54,8 +54,8 @@ type Session struct {
 	nextCause   Cause     // Cause of the next Run
 }
 
-// Open installs the extensions and projects the Path ending at head (empty:
-// the last step written). A failed read is a *StoreError.
+// Open installs the extensions and projects the Path ending at head; Latest
+// is the last step written. A failed read is a *StoreError.
 func Open(ctx context.Context, store Store, head string, exts ...Extension) (*Session, error) {
 	cfg, err := buildConfig(exts)
 	if err != nil {

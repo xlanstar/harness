@@ -12,9 +12,10 @@ import (
 
 // CheckStore checks that a session.Store keeps the contract the kernel
 // relies on: Path, idempotent Append, ErrUnknownStep, isolated Child
-// namespaces and, when the store implements session.Tree, Steps in write
-// order. newStore returns an empty store for each subtest. The steps written
-// have arbitrary IDs, as a store must not assume content-addressed ones.
+// namespaces, bodies kept byte for byte (session.Step) and, when the store
+// implements session.Tree, Steps in write order. newStore returns an empty
+// store for each subtest. The steps written have arbitrary IDs, as a store
+// must not assume content-addressed ones.
 func CheckStore(t *testing.T, newStore func(t *testing.T) session.Store) {
 	t.Helper()
 	t.Run("empty path", func(t *testing.T) {
@@ -90,6 +91,35 @@ func CheckStore(t *testing.T, newStore func(t *testing.T) session.Store) {
 		)
 		checkSteps(t, st, "r a b r2 a1")
 	})
+	t.Run("bodies round-trip byte for byte", func(t *testing.T) {
+		st := newStore(t)
+		step := testStep("a", "")
+		step.Body = json.RawMessage(exactBody)
+		appendSteps(t, st, step)
+		checkBody(t, "Path", readPath(t, st, "a"))
+		if tree, ok := st.(session.Tree); ok {
+			steps, err := tree.Steps(t.Context())
+			if err != nil {
+				t.Fatalf("Steps: %v", err)
+			}
+			checkBody(t, "Steps", steps)
+		}
+	})
+}
+
+// exactBody is a body as the kernel encodes one (encoding/json: compact,
+// HTML-escaped) that a store re-encoding JSON would change: key order,
+// escapes and number spellings.
+const exactBody = `{"z":"\u003cb\u003e \u0026 ü \u2028","a":[1.50,1e3,-0,null,true],"m":{"y":{},"b":""}}`
+
+func checkBody(t *testing.T, read string, steps []session.Step) {
+	t.Helper()
+	if len(steps) != 1 {
+		t.Fatalf("%s: %d steps, want 1", read, len(steps))
+	}
+	if got := string(steps[0].Body); got != exactBody {
+		t.Fatalf("%s: body = %s\nwant %s (the step ID is a hash over the body: store it byte for byte)", read, got, exactBody)
+	}
 }
 
 func testStep(id, parentID string) session.Step {
@@ -115,10 +145,7 @@ func appendSteps(t *testing.T, st session.Store, steps ...session.Step) {
 // and checks each step's ParentID is the step before it.
 func checkPath(t *testing.T, st session.Store, head, want string) {
 	t.Helper()
-	path, err := st.Path(t.Context(), head)
-	if err != nil {
-		t.Fatalf("Path(%q): %v", head, err)
-	}
+	path := readPath(t, st, head)
 	if got := stepIDs(path); got != want {
 		t.Fatalf("Path(%q) = %q, want %q", head, got, want)
 	}
@@ -129,6 +156,15 @@ func checkPath(t *testing.T, st session.Store, head, want string) {
 		}
 		parentID = step.ID
 	}
+}
+
+func readPath(t *testing.T, st session.Store, head string) []session.Step {
+	t.Helper()
+	path, err := st.Path(t.Context(), head)
+	if err != nil {
+		t.Fatalf("Path(%q): %v", head, err)
+	}
+	return path
 }
 
 // checkSteps compares the IDs of Tree.Steps with want, separated by spaces,

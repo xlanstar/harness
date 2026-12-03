@@ -447,7 +447,7 @@ func openConversation(ctx context.Context, sessionsDir, id string, cfg conversat
 			Models:   map[string]ai.ModelInfo{"main": cfg.model.Info()},
 		})
 	}
-	if c.sess, err = session.Open(ctx, store, "", exts...); err != nil {
+	if c.sess, err = session.Open(ctx, store, session.Latest, exts...); err != nil {
 		return nil, errors.Join(err, c.closeFiles())
 	}
 	if cfg.analysis != nil {
@@ -704,7 +704,7 @@ func lastAsked(ctx context.Context, dir string) string {
 		return "(" + err.Error() + ")"
 	}
 	defer func() { _ = store.Close() }() // only read
-	path, err := store.Path(ctx, "")
+	path, err := store.Path(ctx, session.Latest)
 	if err != nil {
 		return "(" + err.Error() + ")"
 	}

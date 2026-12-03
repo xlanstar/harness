@@ -138,6 +138,72 @@ func TestToolResultsInWriteOrder(t *testing.T) {
 	}
 }
 
+func TestStateToolCalls(t *testing.T) {
+	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
+	sess := open(t, memstore.New(), model(m), tools(ask, Echo("echo")))
+	do(t, sess, send("u", "go"))
+	statuses := func() string {
+		var out []string
+		for _, call := range sess.State().ToolCalls() {
+			out = append(out, fmt.Sprintf("%s:%d:%v", call.Call.ID, call.Status, call.Result != nil))
+		}
+		return strings.Join(out, " ")
+	}
+	if got := statuses(); got != "" {
+		t.Fatalf("before the reply = %q, want none", got)
+	}
+	drain(t, sess)
+	want := fmt.Sprintf("c1:%d:false c2:%d:true", agent.CallSuspended, agent.CallDone)
+	if got := statuses(); got != want {
+		t.Fatalf("while suspended = %q, want %q", got, want)
+	}
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)})
+	want = fmt.Sprintf("c1:%d:false c2:%d:true", agent.CallResumed, agent.CallDone)
+	if got := statuses(); got != want {
+		t.Fatalf("after Resume = %q, want %q", got, want)
+	}
+	drain(t, sess)
+	want = fmt.Sprintf("c1:%d:true c2:%d:true", agent.CallDone, agent.CallDone)
+	if got := statuses(); got != want {
+		t.Fatalf("answered = %q, want %q", got, want)
+	}
+}
+
+// TestStateToolCallsReusedID keeps both calls when a provider reuses a call
+// ID in a later message, as ToolResults keeps both results.
+func TestStateToolCallsReusedID(t *testing.T) {
+	m := Script(
+		Calls("", Call("c1", "echo", `{"text":"first"}`)),
+		Calls("", Call("c1", "echo", `{"text":"second"}`)),
+		Reply("end"),
+	)
+	sess := open(t, memstore.New(), model(m), tools(Echo("echo")))
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	var got []string
+	for _, call := range sess.State().ToolCalls() {
+		got = append(got, fmt.Sprintf("%s:%s:%s", call.Call.ID, call.Call.Args, call.Result.Text()))
+	}
+	want := []string{`c1:{"text":"first"}:first`, `c1:{"text":"second"}:second`}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ToolCalls = %q, want %q", got, want)
+	}
+}
+
+// TestStateToolCallsCopied changes a result ToolCalls returned: later
+// States do not see it.
+func TestStateToolCallsCopied(t *testing.T) {
+	m := Script(Calls("", Call("c1", "echo", `{"text":"x"}`)), Reply("end"))
+	sess := open(t, memstore.New(), model(m), tools(Echo("echo")))
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	sess.State().ToolCalls()[0].Result.Result.IsError = true
+	do(t, sess, send("u2", "more")) // a new State, projected on from the same calls
+	if sess.State().ToolCalls()[0].Result.Result.IsError {
+		t.Fatal("a change to a returned result reached a later State")
+	}
+}
+
 func TestConfigAndLoadoutDiff(t *testing.T) {
 	small, big := Script(Reply("small 1"), Reply("small 2"), Reply("small 3")), Script(Reply("big 1"), Reply("big 2"), Reply("big 3"))
 	big.ModelInfo.Provider, big.ModelInfo.ID = "other", "big-1"

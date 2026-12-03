@@ -47,6 +47,7 @@ type State struct {
 	loadout           *Loadout // what the model last saw
 	entries           []entry
 	results           []agent.ToolResult         // every tool result on the Path, in write order
+	toolCalls         []agent.BatchCall          // every tool call on the Path, in order
 	contextEdits      map[string]ContextEditBody // by target step ID
 	customs           []customRecord
 	lastUserText      string
@@ -111,6 +112,16 @@ func (s State) ToolResults(names ...string) []agent.ToolResult {
 	}
 	return results
 }
+
+// ToolCalls returns the tool calls of the assistant messages along the Path,
+// in order, each with what the Path recorded about it: Status, the
+// effective Args (recorded with ToolStarted or Suspend; nil when the call's
+// own arguments ran), the latest suspension and Resume, and the Result once
+// it is CallDone. A UI shows the progress of each call from it. Nested calls
+// are not included. A call ID reused by a later message (some providers do)
+// is listed once per call; Status, Args and Result follow the latest call
+// with that ID from then on.
+func (s State) ToolCalls() []agent.BatchCall { return slices.Clone(s.toolCalls) }
 
 // LastUserText returns the text of the last user message written by Send.
 func (s State) LastUserText() string { return s.lastUserText }
@@ -195,6 +206,7 @@ type projector struct {
 	usageAnchorTokens int
 	sendIDs           map[string]bool
 	calls             map[string]*trackedCall // by call ID
+	callOrder         []*trackedCall          // every call, in order: an ID reused by a later message keeps both
 	batchAssistant    ai.Message              // last assistant message with tool calls
 	batchAssistantID  string                  // empty: the last assistant message had no tool calls
 	batchCallIDs      []string                // call IDs of batchAssistant, in order
@@ -227,11 +239,10 @@ func projectPath(path []Step, defaults Defaults) *projector {
 	return projector
 }
 
-// decodeBody reports false for a body that does not decode: projection is
+// decodeStep reports false for a body that does not decode: projection is
 // total and skips such a step.
-func decodeBody[T any](step Step) (T, bool) {
-	var body T
-	err := json.Unmarshal(step.Body, &body)
+func decodeStep[T StepBody](step Step) (T, bool) {
+	body, err := DecodeBody[T](step.Body)
 	return body, err == nil
 }
 
@@ -244,39 +255,39 @@ func (p *projector) apply(step Step) {
 			p.applyMessage(step.ID, body)
 		}
 	case KindLoadout:
-		if body, ok := decodeBody[LoadoutBody](step); ok {
+		if body, ok := decodeStep[LoadoutBody](step); ok {
 			p.applyLoadout(step.ID, body)
 		}
 	case KindConfig:
-		if body, ok := decodeBody[ConfigBody](step); ok {
+		if body, ok := decodeStep[ConfigBody](step); ok {
 			p.applyConfig(body)
 		}
 	case KindToolStarted:
-		if body, ok := decodeBody[ToolStartedBody](step); ok {
+		if body, ok := decodeStep[ToolStartedBody](step); ok {
 			p.applyToolStarted(step.ID, body)
 		}
 	case KindSuspend:
-		if body, ok := decodeBody[SuspendBody](step); ok {
+		if body, ok := decodeStep[SuspendBody](step); ok {
 			p.applySuspend(body)
 		}
 	case KindResume:
-		if body, ok := decodeBody[ResumeBody](step); ok {
+		if body, ok := decodeStep[ResumeBody](step); ok {
 			p.applyResume(step.ID, body)
 		}
 	case KindCompaction:
-		if body, ok := decodeBody[CompactionBody](step); ok {
+		if body, ok := decodeStep[CompactionBody](step); ok {
 			p.applyCompaction(step.ID, body)
 		}
 	case KindContextEdit:
-		if body, ok := decodeBody[ContextEditBody](step); ok && body.Target != "" {
+		if body, ok := decodeStep[ContextEditBody](step); ok && body.Target != "" {
 			p.contextEdits[body.Target] = body
 		}
 	case KindCustom:
-		if body, ok := decodeBody[CustomBody](step); ok {
+		if body, ok := decodeStep[CustomBody](step); ok {
 			p.customs = append(p.customs, customRecord{typ: body.Type, data: body.Data})
 		}
 	case KindCustomMessage:
-		if body, ok := decodeBody[CustomBody](step); ok {
+		if body, ok := decodeStep[CustomBody](step); ok {
 			p.customs = append(p.customs, customRecord{typ: body.Type, data: body.Data})
 			p.entries = append(p.entries, entry{
 				id:   step.ID,
@@ -405,7 +416,9 @@ func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 	toolCalls := msg.ToolCalls()
 	p.batchAssistant, p.batchAssistantID, p.batchCallIDs = msg, id, nil
 	for _, toolCall := range toolCalls {
-		p.calls[toolCall.ID] = &trackedCall{batchCall: agent.BatchCall{Call: toolCall}}
+		call := &trackedCall{batchCall: agent.BatchCall{Call: toolCall}}
+		p.calls[toolCall.ID] = call
+		p.callOrder = append(p.callOrder, call)
 		p.batchCallIDs = append(p.batchCallIDs, toolCall.ID)
 	}
 	if len(toolCalls) == 0 {
@@ -661,6 +674,14 @@ func (p *projector) state() State {
 	}
 	if p.settled {
 		st.outcome = p.outcome
+	}
+	st.toolCalls = make([]agent.BatchCall, len(p.callOrder))
+	for i, call := range p.callOrder {
+		st.toolCalls[i] = call.batchCall
+		if result := call.batchCall.Result; result != nil {
+			copied := *result // later States share the projector's
+			st.toolCalls[i].Result = &copied
+		}
 	}
 	maps.Copy(st.contextEdits, p.contextEdits)
 	maps.Copy(st.sendIDs, p.sendIDs)

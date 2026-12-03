@@ -1142,7 +1142,7 @@ func chat(ctx context.Context, args []string) (err error) {
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 
-	sess, err := session.Open(ctx, store, "",
+	sess, err := session.Open(ctx, store, session.Latest,
 		models,
 		instructions(*system),
 		compact.Compactor{Compact: compact.Model(models.Model(catalog[0]))},

@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
+	. "github.com/xlanstar/harness/ai/aitest"
 	"github.com/xlanstar/harness/session"
+	"github.com/xlanstar/harness/session/memstore"
 )
 
 // newStep builds a step with body encoded as the kernel encodes it.
@@ -69,5 +71,42 @@ func TestStepSettled(t *testing.T) {
 				t.Fatalf("Settled() = %+v, %v; want %+v, %v", body, ok, tt.expected, tt.expectedOK)
 			}
 		})
+	}
+}
+
+func TestDecodeBody(t *testing.T) {
+	st := memstore.New()
+	sess := open(t, st, model(Script(Reply("ok"))))
+	do(t, sess, send("1", "<b> & </b>"))
+	path, err := st.Path(t.Context(), session.Latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := session.DecodeBody[session.MessageBody](path[0].Body)
+	if err != nil || body.Msg.Text() != "<b> & </b>" || body.SendID != "1" {
+		t.Fatalf("DecodeBody = %+v, %v; want the message sent", body, err)
+	}
+	if _, err := session.DecodeBody[session.SettledBody]([]byte(`"stop"`)); err == nil {
+		t.Fatal("DecodeBody of a body that does not decode: no error")
+	}
+}
+
+// TestStepBodyEncoding pins the encoding of bodies: the step ID is a hash
+// over these bytes, so a change gives recorded content new IDs.
+func TestStepBodyEncoding(t *testing.T) {
+	st := memstore.New()
+	sess := open(t, st, model(Script()))
+	do(t, sess, send("1", "<b> & </b>"))
+	path, err := st.Path(t.Context(), session.Latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const expectedBody = `{"msg":{"role":"user","content":[{"type":"text","text":"\u003cb\u003e \u0026 \u003c/b\u003e"}]},"sendId":"1"}`
+	const expectedID = "01ac6db32ac424c852dc8949"
+	if got := string(path[0].Body); got != expectedBody {
+		t.Fatalf("body = %s\nwant %s", got, expectedBody)
+	}
+	if got := path[0].ID; got != expectedID {
+		t.Fatalf("ID = %s, want %s", got, expectedID)
 	}
 }

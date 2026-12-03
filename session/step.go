@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -16,6 +17,15 @@ import (
 )
 
 // Step is one record in the Store. ParentID links steps into a tree.
+//
+// A store keeps Body byte for byte as the kernel encodes it (encoding/json's
+// Marshal: compact and HTML-escaped, see the step bodies below): the ID is
+// a hash over it (content addressing), and tool arguments inside it are
+// replayed to the model as they are, so a store that re-encodes bodies (for
+// example a Postgres jsonb column) changes what the model sees and breaks
+// the prompt cache. sessiontest.CheckStore checks it. A body appended in
+// another form may come back compacted and escaped (filestore writes JSON
+// lines).
 type Step struct {
 	ID       string          `json:"id"`
 	ParentID string          `json:"parentId,omitempty"`
@@ -30,7 +40,7 @@ func (s Step) Message() (MessageBody, bool) {
 	if s.Kind != KindMessage {
 		return MessageBody{}, false
 	}
-	return decodeBody[MessageBody](s)
+	return decodeStep[MessageBody](s)
 }
 
 // Settled returns the body of a KindSettled step. It reports false for
@@ -39,8 +49,19 @@ func (s Step) Settled() (SettledBody, bool) {
 	if s.Kind != KindSettled {
 		return SettledBody{}, false
 	}
-	return decodeBody[SettledBody](s)
+	return decodeStep[SettledBody](s)
 }
+
+// Head IDs with a meaning of their own. Both are the empty string; use the
+// name that says which one a call means.
+const (
+	// Latest is the head that Open and Store.Path read as the last step
+	// written (in write order, on any branch).
+	Latest = ""
+	// Root is the id that Checkout reads as the root: the next step starts
+	// a new tree, as a step whose ParentID is empty.
+	Root = ""
+)
 
 // StepKind identifies the body of a Step. The set is closed.
 type StepKind string
@@ -67,9 +88,9 @@ var ErrUnknownStep = errors.New("session: unknown step")
 // Store persists steps. Append is the only durability point.
 // sessiontest.CheckStore checks an implementation against this contract.
 type Store interface {
-	// Path returns the steps from the root to head. An empty head means the
-	// last step written. An empty store returns an empty path. An unknown
-	// head returns an error wrapping ErrUnknownStep.
+	// Path returns the steps from the root to head. The head Latest ("")
+	// means the last step written. An empty store returns an empty path. An
+	// unknown head returns an error wrapping ErrUnknownStep.
 	Path(ctx context.Context, head string) ([]Step, error)
 	// Append writes s. It is idempotent by s.ID. An unknown s.ParentID
 	// returns an error wrapping ErrUnknownStep, and s is not written.
@@ -88,6 +109,37 @@ type Tree interface {
 }
 
 // Step bodies.
+//
+// The bodies are a stable format, for stores and applications that read
+// them without the kernel (for example in SQL): the JSON field names and
+// types of the *Body types below, and of the ai types they hold, are only
+// added to, never renamed, retyped or removed, and every version decodes the
+// bodies of older ones. A body is encoding/json's Marshal of its type:
+// compact, fields in declaration order, empty optional fields left out, and
+// HTML-escaped (<, > and & as \u003c, \u003e, \u0026). The encoding is
+// stable too, because the step ID is a hash over these bytes: changing it
+// would give a step rewritten by recovery after an upgrade a new ID, and
+// identical content sent from the same step would no longer merge into the
+// existing child (docs/design.md §4.4, §6.3).
+
+// StepBody is the set of step body types, for DecodeBody.
+type StepBody interface {
+	MessageBody | LoadoutBody | ConfigBody | ToolStartedBody | SuspendBody |
+		ResumeBody | CompactionBody | ContextEditBody | CustomBody | SettledBody
+}
+
+// DecodeBody decodes a step body read without its Step, for example a body
+// column selected by a query. The rule is the one projection uses: unknown
+// fields are ignored, and a body that does not decode is an error (the
+// projection skips such a step). The body type must match the step kind,
+// which DecodeBody cannot check: Step.Message and Step.Settled do.
+func DecodeBody[T StepBody](body []byte) (T, error) {
+	var decoded T
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return decoded, fmt.Errorf("session: decode %T: %w", decoded, err)
+	}
+	return decoded, nil
+}
 
 // MessageBody is the body of a KindMessage step.
 type MessageBody struct {

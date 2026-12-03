@@ -142,7 +142,7 @@ func run(ctx context.Context, opts options) (err error) {
 		compact.Compactor{Compact: compact.Model(model)},
 	}
 	exts = append(exts, rules.Collect(nil, exts...)) // how to keep the todo list
-	sess, err := session.Open(ctx, store, "", exts...)
+	sess, err := session.Open(ctx, store, session.Latest, exts...)
 	if err != nil {
 		return err
 	}

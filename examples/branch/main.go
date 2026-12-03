@@ -96,8 +96,8 @@ func run(ctx context.Context, dir, providerName, modelID string) (err error) {
 	// a message asked again gets the time it was asked at.
 	clock := inject.Inject{Sources: []inject.Source{inject.Clock{Location: time.Local}}}
 	compactor := compact.Compactor{Compact: compact.Model(model), OnFailure: compactionFailed}
-	// "" opens at the last step written, which is where the user last wrote.
-	sess, err := session.Open(ctx, store, "", assistant{model: model}, clock, compactor)
+	// Latest opens at the last step written, which is where the user last wrote.
+	sess, err := session.Open(ctx, store, session.Latest, assistant{model: model}, clock, compactor)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -357,6 +358,32 @@ func TestMessageTree(t *testing.T) {
 				t.Fatalf("MessageTree() =\n%+v\nwant\n%+v", got, tt.expected)
 			}
 		})
+	}
+}
+
+func TestMessageTreeFunc(t *testing.T) {
+	call := ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{
+		{Type: ai.PartToolCall, ToolCall: &ai.ToolCall{ID: "c1", Name: "echo", Args: json.RawMessage(`{}`)}},
+	}}
+	result := ai.Message{Role: ai.RoleTool, ToolCallID: "c1", Content: []ai.Part{ai.TextPart("x")}}
+	steps := []session.Step{
+		messageStep(t, "u1", "", ai.UserText("a")),
+		messageStep(t, "c1", "u1", call), messageStep(t, "t1", "c1", result),
+		messageStep(t, "a1", "t1", ai.AssistantText("A")),
+		messageStep(t, "a2", "u1", ai.AssistantText("A again")),
+		messageStep(t, "u2", "a1", ai.UserText("b")),
+	}
+	isShown := func(body session.MessageBody) bool {
+		return body.Msg.Role == ai.RoleUser || body.Msg.Role == ai.RoleAssistant && body.Msg.Text() != ""
+	}
+	expected := []messageNode{
+		{id: "u1", text: "a", versions: "u1"},
+		{id: "a1", parentID: "u1", text: "A", versions: "a1,a2"},
+		{id: "a2", parentID: "u1", text: "A again", versions: "a1,a2"},
+		{id: "u2", parentID: "a1", text: "b", versions: "u2"},
+	}
+	if got := messageNodes(session.MessageTreeFunc(steps, isShown)); !slices.Equal(got, expected) {
+		t.Fatalf("MessageTreeFunc() =\n%+v\nwant\n%+v", got, expected)
 	}
 }
 
