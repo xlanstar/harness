@@ -190,14 +190,18 @@ func TestStateToolCallsReusedID(t *testing.T) {
 	}
 }
 
-// TestStateToolCallsCopied changes a result ToolCalls returned: later
-// States do not see it.
+// TestStateToolCallsCopied changes a result ToolCalls returned: other
+// callers of the same State, and later States, do not see it.
 func TestStateToolCallsCopied(t *testing.T) {
 	m := Script(Calls("", Call("c1", "echo", `{"text":"x"}`)), Reply("end"))
 	sess := open(t, memstore.New(), model(m), tools(Echo("echo")))
 	do(t, sess, send("u", "go"))
 	drain(t, sess)
-	sess.State().ToolCalls()[0].Result.Result.IsError = true
+	st := sess.State()
+	st.ToolCalls()[0].Result.Result.IsError = true
+	if st.ToolCalls()[0].Result.Result.IsError {
+		t.Fatal("a change to a returned result reached another caller of the same State")
+	}
 	do(t, sess, send("u2", "more")) // a new State, projected on from the same calls
 	if sess.State().ToolCalls()[0].Result.Result.IsError {
 		t.Fatal("a change to a returned result reached a later State")

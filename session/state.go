@@ -120,8 +120,19 @@ func (s State) ToolResults(names ...string) []agent.ToolResult {
 // it is CallDone. A UI shows the progress of each call from it. Nested calls
 // are not included. A call ID reused by a later message (some providers do)
 // is listed once per call; Status, Args and Result follow the latest call
-// with that ID from then on.
-func (s State) ToolCalls() []agent.BatchCall { return slices.Clone(s.toolCalls) }
+// with that ID from then on. Each call has a Result of its own, so a caller
+// changing it does not change what others see; the slices it holds (Args,
+// Content) are shared and must not be modified.
+func (s State) ToolCalls() []agent.BatchCall {
+	calls := slices.Clone(s.toolCalls)
+	for i, call := range calls {
+		if call.Result != nil {
+			result := *call.Result
+			calls[i].Result = &result
+		}
+	}
+	return calls
+}
 
 // LastUserText returns the text of the last user message written by Send.
 func (s State) LastUserText() string { return s.lastUserText }
@@ -677,11 +688,7 @@ func (p *projector) state() State {
 	}
 	st.toolCalls = make([]agent.BatchCall, len(p.callOrder))
 	for i, call := range p.callOrder {
-		st.toolCalls[i] = call.batchCall
-		if result := call.batchCall.Result; result != nil {
-			copied := *result // later States share the projector's
-			st.toolCalls[i].Result = &copied
-		}
+		st.toolCalls[i] = call.batchCall // the projector replaces a Result, never changes it
 	}
 	maps.Copy(st.contextEdits, p.contextEdits)
 	maps.Copy(st.sendIDs, p.sendIDs)
