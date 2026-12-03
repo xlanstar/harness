@@ -196,8 +196,14 @@ type BatchEnv struct {
 }
 
 // AbortedResult is recorded for calls that did not finish because the run
-// was cancelled.
-func AbortedResult() Result { return ErrorResult("aborted: the tool call was cancelled") }
+// was cancelled. IsAborted reports true for it.
+func AbortedResult() Result {
+	return Result{
+		Content: Text("aborted: the tool call was cancelled"),
+		IsError: true,
+		Detail:  json.RawMessage(abortedDetail),
+	}
+}
 
 // AmbiguousResult is recorded for calls that started but whose outcome is
 // unknown and cannot be replayed. IsAmbiguous reports true for it.

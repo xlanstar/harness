@@ -152,3 +152,21 @@ func TestIsAmbiguous(t *testing.T) {
 		}
 	}
 }
+
+func TestIsAborted(t *testing.T) {
+	tests := []struct {
+		name     string
+		result   Result
+		expected bool
+	}{
+		{"aborted result", AbortedResult(), true},
+		{"ambiguous result", AmbiguousResult(), false},
+		{"error result", ErrorResult("aborted: the tool call was cancelled"), false},
+		{"mark without error", Result{Detail: json.RawMessage(`{"outcome":"aborted"}`)}, false},
+	}
+	for _, tt := range tests {
+		if got := IsAborted(tt.result); got != tt.expected {
+			t.Errorf("%s: IsAborted = %v", tt.name, got)
+		}
+	}
+}

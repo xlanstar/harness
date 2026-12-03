@@ -71,6 +71,74 @@ func TestAbort(t *testing.T) {
 	if !s.Messages[4].IsError || !strings.Contains(s.Messages[4].Text(), "aborted") { // c2 never started
 		t.Fatalf("c2 = %+v", s.Messages[4])
 	}
+	results := s.ToolResults()
+	if len(results) != 2 || agent.IsAborted(results[0].Result) || !agent.IsAborted(results[1].Result) {
+		t.Fatalf("IsAborted of c1, c2 = %+v; want false, true", results)
+	}
+}
+
+// chunkModel streams its chunks, then ends the reply.
+type chunkModel struct{ chunks []ai.Chunk }
+
+func (chunkModel) Info() ai.ModelInfo { return ai.ModelInfo{ID: "chunks"} }
+
+func (m chunkModel) Stream(context.Context, ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	return func(yield func(ai.Chunk, error) bool) {
+		for _, c := range m.chunks {
+			if !yield(c, nil) {
+				return
+			}
+		}
+		yield(ai.Chunk{StopReason: ai.StopEnd}, nil)
+	}
+}
+
+func TestTextDeltaPartAndRedacted(t *testing.T) {
+	m := chunkModel{chunks: []ai.Chunk{
+		{Index: 0, Type: ai.PartThinking, Redacted: true, Text: "opaque"},
+		{Index: 0, Text: "-data"},
+		{Index: 1, Type: ai.PartThinking, Text: "let me"},
+		{Index: 1, Text: " think"},
+		{Index: 2, Type: ai.PartText, Text: "answer"},
+	}}
+	sess := open(t, memstore.New(), model(m))
+	do(t, sess, send("u", "go"))
+	type delta struct {
+		text                   string
+		isThinking, isRedacted bool
+		part                   int
+	}
+	var got []delta
+	for _, ev := range drain(t, sess) {
+		if ev.Kind == agent.TextDelta {
+			got = append(got, delta{ev.Text, ev.Thinking, ev.Redacted, ev.Part})
+		}
+	}
+	expected := []delta{
+		{"opaque", true, true, 0},
+		{"-data", true, true, 0},
+		{"let me", true, false, 1},
+		{" think", true, false, 1},
+		{"answer", false, false, 2},
+	}
+	if !slices.Equal(got, expected) {
+		t.Fatalf("deltas = %+v\nwant %+v", got, expected)
+	}
+}
+
+func TestStepAppendedRole(t *testing.T) {
+	sess := open(t, memstore.New(), model(Script(Reply("hi"))))
+	var roles []string
+	do(t, sess, send("u", "go"))
+	for _, ev := range drain(t, sess) {
+		if ev.Kind == agent.StepAppended {
+			roles = append(roles, ev.StepKind+":"+string(ev.Role))
+		}
+	}
+	expected := []string{"loadout:", "message:assistant", "settled:"}
+	if !slices.Equal(roles, expected) {
+		t.Fatalf("StepAppended = %q, want %q", roles, expected)
+	}
 }
 
 // blockingModel streams one text delta, then blocks until its call is

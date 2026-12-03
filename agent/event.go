@@ -32,6 +32,12 @@ type Event struct {
 
 	Text     string // TextDelta: the delta; Done: the final answer
 	Thinking bool   // TextDelta: the delta is thinking
+	// Redacted marks a thinking TextDelta whose Text is the provider's
+	// opaque data (ai.Part.Redacted), not reasoning to show.
+	Redacted bool
+	// Part is the TextDelta's ai.Chunk.Index: deltas of one part of the
+	// reply share it, so two thinking blocks are told apart.
+	Part int
 
 	Message *ai.Message // ModelDone
 
@@ -42,7 +48,8 @@ type Event struct {
 	Result       *Result // ToolUpdate: snapshot of the output so far; ToolDone: result
 	Duration     time.Duration
 
-	StepID, StepKind string // StepAppended
+	StepID, StepKind string  // StepAppended
+	Role             ai.Role // StepAppended of a message step: its role
 
 	Pending []string // Done when the run suspended: calls waiting for Resume
 

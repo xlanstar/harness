@@ -272,17 +272,27 @@ func accumulate(ctx context.Context, prepared Prepared, acc *ai.Accumulator, emi
 			err = fmt.Errorf("model panicked: %v", r)
 		}
 	}()
+	isRedacted := map[int]bool{} // by chunk index: only some chunks of a part may carry the flag
 	for chunk, streamErr := range prepared.Model(ctx, prepared.Request) {
 		if streamErr != nil {
 			return streamErr
 		}
 		acc.Add(chunk)
+		if chunk.Redacted {
+			isRedacted[chunk.Index] = true
+		}
 		if chunk.Text == "" {
 			continue
 		}
 		switch partType := acc.TypeAt(chunk.Index); partType {
 		case ai.PartText, ai.PartThinking:
-			emit(Event{Kind: TextDelta, Text: chunk.Text, Thinking: partType == ai.PartThinking})
+			emit(Event{
+				Kind:     TextDelta,
+				Text:     chunk.Text,
+				Thinking: partType == ai.PartThinking,
+				Redacted: isRedacted[chunk.Index],
+				Part:     chunk.Index,
+			})
 		}
 	}
 	return nil

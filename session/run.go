@@ -306,14 +306,21 @@ func (r *runner) abortUnfinishedCalls(ctx context.Context) error {
 			continue
 		}
 		call := unfinished.Call
+		aborted := agent.AbortedResult()
 		msg := ai.Message{
 			Role:       ai.RoleTool,
 			ToolCallID: call.ID,
 			ToolName:   call.Name,
-			Content:    agent.AbortedResult().Content,
-			IsError:    true,
+			Content:    aborted.Content,
+			IsError:    aborted.IsError,
 		}
-		fact := agent.Fact{Kind: agent.FactToolResult, CallID: call.ID, Name: call.Name, Message: msg}
+		fact := agent.Fact{
+			Kind:    agent.FactToolResult,
+			CallID:  call.ID,
+			Name:    call.Name,
+			Message: msg,
+			Detail:  aborted.Detail,
+		}
 		if _, err := r.commit(ctx, fact); err != nil {
 			return err
 		}

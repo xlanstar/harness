@@ -193,9 +193,12 @@ func ResultFromError(err error) Result {
 	return ErrorResult(err.Error())
 }
 
-// ambiguousDetail marks ambiguous results. The mark is in Detail because
-// Data is not recorded: it must survive the Store.
-const ambiguousDetail = `{"outcome":"unknown"}`
+// ambiguousDetail and abortedDetail mark ambiguous and aborted results. The
+// mark is in Detail because Data is not recorded: it must survive the Store.
+const (
+	ambiguousDetail = `{"outcome":"unknown"}`
+	abortedDetail   = `{"outcome":"aborted"}`
+)
 
 func ambiguousResult(text string) Result {
 	return Result{Content: Text(text), IsError: true, Detail: json.RawMessage(ambiguousDetail)}
@@ -204,14 +207,26 @@ func ambiguousResult(text string) Result {
 // IsAmbiguous reports whether r is an error result whose effect is unknown:
 // the call may or may not have happened. Results read back from the Store
 // keep the mark.
-func IsAmbiguous(r Result) bool {
+func IsAmbiguous(r Result) bool { return errorOutcome(r) == "unknown" }
+
+// IsAborted reports whether r is the error result the kernel records for a
+// call that did not finish because the run was cancelled (AbortedResult).
+// Results read back from the Store keep the mark; those recorded before
+// the mark existed are plain errors.
+func IsAborted(r Result) bool { return errorOutcome(r) == "aborted" }
+
+// errorOutcome returns the outcome mark in the Detail of an error result.
+func errorOutcome(r Result) string {
 	if !r.IsError || len(r.Detail) == 0 {
-		return false
+		return ""
 	}
 	var detail struct {
 		Outcome string `json:"outcome"`
 	}
-	return json.Unmarshal(r.Detail, &detail) == nil && detail.Outcome == "unknown"
+	if json.Unmarshal(r.Detail, &detail) != nil {
+		return ""
+	}
+	return detail.Outcome
 }
 
 // JSON encodes v; it returns nil if v cannot be encoded.

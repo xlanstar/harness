@@ -101,7 +101,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 - Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。
 - **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
 - `Annotations` 的零值代表「未標示」，套用 MCP 預設（非唯讀、可能有破壞性、接觸外部世界）。
-- **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。
+- **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。Kernel 因取消而補上的結果（`AbortedResult`）同樣在 `Detail` 標記，`IsAborted` 判讀，畫面才能把「被中止」和「失敗」分開；標記出現之前記錄的結果沒有它，只是一般的錯誤結果；Body 多了這個欄位，同一個 call 新寫入的 aborted 結果與升級前的 Step ID 不同（4.4）。接受這個改變：恢復不會重寫已記錄的 aborted 結果，相同的取消也幾乎不會再從同一步發生、需要合流。
 - **進度**：`Progress` 的 partial 是**到目前為止的快照**，取代前一個，不是增量。事件可能遺失（6.4），快照讓即時畫面只要顯示最新一個，不必合併；輸出很長的工具送尾端的視窗。
 
 ### 4.4 `session`：Step 與 Store
