@@ -48,7 +48,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 **Kernel = `agent` + `session`。** `agent` 不讀寫 Store、也不認識 Command：每產生一個要記錄的事實，就呼叫 `session` 提供的 `Commit` 回呼，成功才前進。因此 Loop 可以單獨測試，`session` 是它唯一的正式呼叫者。
 
-**放置規則**：某一層介面的實作或 helper，放在定義該介面的那一層底下（`ai/api`、`ai/provider` 實作模型；`session/memstore`、`session/filestore` 實作 Store；`agent/tool` 建構 Tool；測試 fake 在 `ai/aitest`、`session/sessiontest`）。這些子 package 不屬於 Kernel，可以使用反射、I/O 與第三方套件（provider adapter 用官方 SDK，不自行實作協定），但遵守所在層的依賴方向（例如 `agent/tool` 不得 import `session`），由 `layering_test.go` 檢查。`extension/` 只放 `session.Extension`；Store 由應用程式傳給 `Open`，不是 Extension。`examples/` 是應用程式層的組合根，任何 package 都不得 import。
+**放置規則**：某一層介面的實作或 helper，放在定義該介面的那一層底下（`ai/api`、`ai/provider` 實作模型；`session/memstore`、`session/filestore` 實作 Store；`agent/tool` 建構 Tool；測試 fake 在 `ai/aitest`、`session/sessiontest`）。這些子 package 不屬於 Kernel，可以使用反射、I/O 與第三方套件（provider adapter 用官方 SDK，不自行實作協定），但遵守所在層的依賴方向（例如 `agent/tool` 不得 import `session`），由 `layering_test.go` 檢查。`extension/` 放 `session.Extension`，以及使用它的 helper（例如 `live.Hub`、`steer.Drive`、`steer.Runs`）；這些 helper 不在 Kernel 內，可以開 goroutine。Store 由應用程式傳給 `Open`，不是 Extension。`examples/` 是應用程式層的組合根，任何 package 都不得 import。
 
 ---
 
@@ -466,13 +466,24 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 - **`extension/todo`**：清單放在工具結果的 `Detail`，從 `State.ToolResults` 讀回（4.5）。
 - **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
 - **`extension/steer`**：`Do(Send{Steer | FollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
-  - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。`SealIfEmpty` 在同一個鎖內檢查並封住 Queue，之後 `Push` 回傳 `ErrSealed`；`PushReopen` 在同一個鎖內加入訊息並解封，回報解封前是否封住，同時送來的訊息只有一個得到 true、由它開始下一個驅動者。`Reopen` 同樣回報，給因其他原因（`Resume`、`Restore` 放回的訊息）開始的驅動者：得到 false 表示已有驅動者在跑。Queue 建立後就先封住，第一則訊息才會開始驅動者。
+  - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。`SealIfEmpty` 在同一個鎖內檢查並封住 Queue，之後 `Push` 回傳 `ErrSealed`；`PushReopen` 在同一個鎖內加入訊息並解封，回報解封前是否封住，同時送來的訊息只有一個得到 true、由它開始下一個驅動者。`Reopen` 同樣回報，給因其他原因（`Resume`、`Restore` 放回的訊息）開始的驅動者：得到 false 表示已有驅動者在跑。Queue 建立後就先封住，第一則訊息才會開始驅動者。伺服器用 `steer.Runs`（9.13），它把這些都做了。
   - **耐久**：選用的 `Journal` 依序記錄每個變動（加入、修改、移除），重啟後以 `Restore` 依加入順序放回，所以 Journal 要保存順序（例如序號欄位）。它在 Queue 的鎖內呼叫，安全點的 hook 等著同一個鎖，所以 `Add` 應是本機的附加寫入（WAL、同一個資料庫的 outbox），不是網路往返。訊息從加入一直保留到出現在對話中為止，重送的訊息以 Send ID 去重，不會寫入兩次。它只讓訊息耐久，不讓多個 process 共用同一個 Queue：在某個 instance 送出的訊息只經由那個 instance 的 Queue 進入 Run。
   - **跨 process 中止**：取消只透過 `ctx`（第 5 章不變量 3），Kernel 也不為此開 goroutine。`WatchAbort` 在 Kernel 外定期詢問應用程式（例如讀資料庫裡另一個 instance 設的旗標），要中止時以 `session.AbortError` 取消傳給 `Run` 或 `Drive` 的 ctx，結果與 `Abort` 相同。
 
 ### 9.12 遮蔽歷史內容
 
 `EditContext` 只改變之後的投影，原始內容仍留在 Store。真正刪除原始資料屬於應用層的資料治理。
+
+### 9.13 驅動對話：`steer.Runs`
+
+服務多個對話的應用程式（例如 HTTP 伺服器）都要同一套東西：每個對話同一時間一個 Run、一個 goroutine 以 `Drive` 驅動、一個 `live.Hub` 讓 client 跟上，執行中送來的訊息排進那個 Run，沒有 Run 就開始一個，加上停止、關閉與逾時。這些在每個應用程式手寫一次，都會遇到同樣的競爭（結束與送訊息、停止與開始），所以 `steer.Runs[K]` 在 Kernel 外提供它；Kernel 仍只在並行執行工具時開 goroutine、不持有 Session 的生命週期（第 10 章）。
+
+- **一個 key 一個 Run**：`Push` 在 Run 接受訊息時排進它的 Queue；Run 正在開啟或結束時等它；沒有 Run 時開始一個，訊息以閒置的 `Send` 寫入（有 call 等待 `Resume` 時回傳 `ErrPending`，與 `Do` 相同）。登記在鎖內完成、`Open` 在鎖外，所以同時送來的訊息只開始一個 Run，其餘排進它。`Start` 以應用程式給的輸入（`Resume`、`Checkout` 後的 `Send`）開始 Run，Run 接受訊息時回傳 `ErrRunning`。
+- **接不接受訊息就是 Queue 的封印**：Run 開啟中、結束中與 Run 之間 Queue 都封住；結束的判斷用 `SealIfEmpty`，與 `Push` 在同一個鎖內，不會留下沒人跑的訊息。
+- **Queue 跨 Run 保留**：Run 暫停時留下的訊息等下一個 Run（`Resume` 之後才送得進去），只屬於留下時的分支：下一個 Run 開在別的 head 時丟棄，應用程式換分支時以 `Drop` 丟棄。中止、模型錯誤與失敗的 Run 丟棄留下的訊息：它們是送給被中斷的那次工作的，留到之後的 Run 會在使用者沒預期的時候進入對話。
+- **應用程式的事交給 hook**：`Open` 開 Session（同時取得跨 instance 的 lease，例如資料庫的租約；失敗就不開始），`Ended` 在下一個 Run 能開始之前釋放它，選用的 `WatchAbort` 讓另一個 instance 停止 Run，`MaxDuration` 以 `AbortError` 中止過長的 Run。`Stop` 中止並等它結束，`Close` 拒絕新的 Run、中止全部並等待。
+- **Hub 的結束事件**是最後一個 `Done`，或 Reason 為 `steer.ReasonFailed`、帶錯誤的 `Done`（`Drive` 回報的失敗，例如 `*StoreError`），應用程式依它的 Reason 與 `Err` 對應自己的結果。
+- 不做：保存 Head（目前位置仍由應用程式保存，第 10 章）、跨 instance 共用 Queue（9.11）。
 
 ---
 
@@ -486,7 +497,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 可變的 Session handle 給 Extension | Extension 以回傳 Command 操作，由型別保證沒有重入、死鎖 |
 | Manifest 與權限宣告 | 內嵌程式擋不住；授權應在真正執行副作用的服務上做 |
 | 外部程序、WASM Extension | 用一個呼叫遠端的 Tool 或 Model 即可 |
-| Host / Session 生命週期 | 狀態都在 Store；`Open` 很便宜，長壽資源由應用程式持有 |
+| Kernel 內的 Host / Session 生命週期 | 狀態都在 Store；`Open` 很便宜，長壽資源由應用程式持有。每個對話一個 Run 的驅動在 Kernel 外、選用（`steer.Runs`，9.13） |
 | 分支名稱、目前分支的持久化、開新對話 | 分支以樹的尾端表示，需要時由應用程式保存 Head；新對話用另一個 Store 命名空間 |
 | UI、slash 指令、YAML 設定、多租戶、對外 I/O | 屬於應用層；應用程式的 `[]Extension` 就是設定，Command 的授權在呼叫 `Do` 前檢查 |
 | 連網更新模型目錄 | 建構模型不做 I/O、結果可重現 |
@@ -512,5 +523,6 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 新增 `AfterIteration` / `BeforeSettle` 並可回傳 `Continue` / `End` | 「結束前檢查」「改檔後 lint」原本只能在應用程式中實作 |
 | 模型層叫 `ai`，對話模型叫 `ChatModel`；四種模型各自一個介面 | 模型層也容納分類、圖片、embedding，`llm` 不再準確，`ai.Model` 會被讀成總稱；合併介面會逼實作替不支援的方法寫空殼 |
 | 文件是一種 `Part` | 與圖片一樣跟著訊息走、需要重播與正規化，沿用同一套 transcript 修正與儲存 |
+| 新增 `steer.Runs`（原本列為不做的 Host 生命週期） | 應用程式各自手寫同樣的登記、驅動 goroutine 與 Hub，也各自踩到結束與送訊息的競爭；它在 Kernel 外、只組合既有的 `Queue`、`Drive`、`Hub`，Kernel 只為並行工具開 goroutine、不持有 Session，都不變 |
 | `ai/otelmodel`、`ai/aitest` 放在 `ai` 下 | 放置規則：只用 `ai` module 的服務（LLM Proxy）不裝框架也能追蹤與測試 |
 | provider adapter 用官方 SDK（沒有官方 Go SDK 的協定例外） | 不自行維護 HTTP/SSE 協定；SDK 會讀環境變數時，adapter 明確給每個設定，金鑰不會交給別的 provider |

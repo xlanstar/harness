@@ -41,13 +41,35 @@
 // message pushed on one instance enters a run only through that instance's
 // Queue.
 //
-// A driver that ends once the messages are answered races with Push: a
-// message pushed just after the last Run looked would wait for a Run
-// nobody starts. SealIfEmpty ends the Queue only when nothing waits, in one
-// step; Push then returns ErrSealed, and PushReopen adds the message and
-// reopens the Queue in one step, telling exactly one pusher to start the
-// next driver. Seal the Queue right after creating it, so that the first
-// message starts a driver:
+// A server with many conversations uses Runs: one run at a time per
+// conversation, each on a goroutine of its own driving its session with
+// Drive and publishing its events to a live.Hub; Push queues a message
+// for the run in progress or starts one:
+//
+//	runs := &steer.Runs[string]{
+//		Open: func(ctx context.Context, id string, run *steer.Run) (*session.Session, error) {
+//			bridge := &live.Bridge{Publish: run.Hub().Publish, Filter: isNotDone}
+//			return session.Open(ctx, stores.Of(id), session.Latest, assistant, run.Queue(), bridge)
+//		},
+//	}
+//
+//	// The handler of a message:
+//	err := runs.Push(ctx, id, steer.Message{ID: req.ID, Msg: ai.UserText(req.Text), Mode: session.Steer})
+//
+//	// The handler of a client following the conversation:
+//	if run := runs.Current(id); run != nil {
+//		snapshot, events, unsubscribe := run.Hub().SubscribeSnapshot()
+//		...
+//	}
+//
+// An application that drives its sessions itself and ends a driver once
+// the messages are answered races with Push: a message pushed just after
+// the last Run looked would wait for a Run nobody starts. SealIfEmpty ends
+// the Queue only when nothing waits, in one step; Push then returns
+// ErrSealed, and PushReopen adds the message and reopens the Queue in one
+// step, telling exactly one pusher to start the next driver. Seal the
+// Queue right after creating it, so that the first message starts a
+// driver:
 //
 //	q := &steer.Queue{}
 //	q.Seal()
@@ -79,11 +101,11 @@
 //
 // A driver started for another reason (a Resume, messages Restore put
 // back) calls Reopen first and runs only if it reports the Queue was
-// sealed: otherwise a driver is running already.
+// sealed: otherwise a driver is running already. Runs does all of this.
 //
 // To stop a run from another process, WatchAbort polls the application
 // (for example a flag in a database) and cancels the ctx of Run or Drive
-// with session.AbortError.
+// with session.AbortError; Runs.WatchAbort does it for each run.
 //
 // Messages written at a safe point are returned by a hook, so OnInput hooks
 // do not see them; messages written by Flush go through OnInput as any Send
@@ -310,6 +332,12 @@ func (q *Queue) Reopen() (wasSealed bool) {
 	wasSealed = q.isSealed
 	q.isSealed = false
 	return wasSealed
+}
+
+func (q *Queue) isSealedNow() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.isSealed
 }
 
 // Edit replaces the waiting message with the same ID, keeping its place.

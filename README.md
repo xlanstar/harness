@@ -103,7 +103,7 @@ go get github.com/xlanstar/harness/ai@latest
 
 | Extension | 功能 |
 |---|---|
-| [`steer`](extension/steer/) | 使用者在 Agent 工作中插話，訊息排隊期間可以查看、修改、撤回；排隊的訊息可以耐久保存，Run 也可以從另一個 process 中止 |
+| [`steer`](extension/steer/) | 使用者在 Agent 工作中插話，訊息排隊期間可以查看、修改、撤回；排隊的訊息可以耐久保存，Run 也可以從另一個 process 中止；伺服器以 `Runs` 驅動每個對話（一個 Run、一個 goroutine、一個 `live.Hub`） |
 | [`llmproxy`](extension/llmproxy/) | 從 LLM Proxy 的目錄註冊模型，並自動帶冪等鍵 |
 
 
