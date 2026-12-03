@@ -1,7 +1,7 @@
 // Package compact compacts the context: a Compactor decides when to compact
 // and where to cut, and asks its Func for the summary; the kernel checks and
 // records the result (session.Compact). Model returns a Func that
-// summarizes with a model.
+// summarizes with a model; package structural has one that does not.
 package compact
 
 import (

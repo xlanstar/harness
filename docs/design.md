@@ -429,7 +429,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 ### 9.5 壓縮
 
-摘要方式只是 `extension/compact` 的一個函式欄位，不另立摘要器型別。完全不同的策略（例如先以 `EditContext` 遮蔽舊的工具結果、不夠才摘要）自己在 `BeforeModel` 回傳 Command；與 `extension/compact` 一起註冊時，後者看到的是前者寫入後的 State。
+摘要方式只是 `extension/compact` 的一個函式欄位，不另立摘要器型別。官方提供兩種：`compact.Model` 由模型摘要；`compact/structural` 不呼叫模型，各 Section 依訊息的形狀抽取條目（目標、偏好、檔案、commit、錯誤、對話紀錄），再與上一次摘要的同名 Section 合併。反覆壓縮時模型摘要的是摘要，細節逐次流失；structural 只依各 Section 的保留規則淘汰條目，結果確定、不花費用，代價是不理解內容，推理與原文不會留下。完全不同的策略（例如先以 `EditContext` 遮蔽舊的工具結果、不夠才摘要）自己在 `BeforeModel` 回傳 Command；與 `extension/compact` 一起註冊時，後者看到的是前者寫入後的 State。
 
 ### 9.6 觀察
 

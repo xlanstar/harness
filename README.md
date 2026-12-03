@@ -72,7 +72,7 @@ go get github.com/xlanstar/harness/ai@latest
 
 | Extension | 功能 |
 |---|---|
-| [`compact`](extension/compact/) | 自動壓縮長對話：決定時機與切點，用模型產生摘要；context 超限時壓縮後重試 |
+| [`compact`](extension/compact/) | 自動壓縮長對話：決定時機與切點，用模型產生摘要；context 超限時壓縮後重試。[`structural`](extension/compact/structural/) 不呼叫模型，確定性地抽取目標、檔案、commit、錯誤等段落，可自訂 Section |
 | [`toolresult`](extension/toolresult/) | 截斷過大的工具結果，並告訴模型完整輸出在哪裡 |
 | [`rules`](extension/rules/) | 把應用程式與各 Extension 的規則合併成一個系統提示 section |
 | [`skill`](extension/skill/) | Skill 漸進揭露：系統提示只列名稱與描述，需要時才載入完整內容；來源可以是 embed.FS、目錄或資料庫 |
