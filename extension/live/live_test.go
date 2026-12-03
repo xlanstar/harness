@@ -170,6 +170,20 @@ func TestTextStreamsKeptApart(t *testing.T) {
 	wantShown(t, r, `1~"xy" 1"ab" 1~"z" 2"c"`)
 }
 
+func TestTextPartsKeptApart(t *testing.T) {
+	r := &recorder{}
+	emit, c := observe(&live.Bridge{Publish: r.publish})
+	first, second := thinking(1, "x"), thinking(1, "y")
+	second.Part = 1
+	redacted := thinking(1, "opaque")
+	redacted.Part, redacted.Redacted = 1, true
+	for _, ev := range []agent.Event{first, first, second, redacted} {
+		emit(ev)
+	}
+	c.fire()
+	wantShown(t, r, `1~"xx" 1~"y" 1~"opaque"`)
+}
+
 func TestLatestToolUpdateKept(t *testing.T) {
 	r := &recorder{}
 	emit, c := observe(&live.Bridge{Publish: r.publish})

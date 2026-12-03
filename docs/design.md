@@ -438,7 +438,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4）。
 
-- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到上一個 `StepAppended` 之後的文字（之前的已在 Store）當快照，快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達。
+- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到 Store 還沒有的部分當快照：上一個 `StepAppended` 之後的文字與 thinking（依 part 合併，之前的已在 Store），以及執行中各工具最新的 `ToolUpdate`（`ToolDone` 或 `Done` 清除，所以 `Bridge.Filter` 保留 `ToolUpdate` 時也要保留 `ToolDone`）；快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達，`Final`、`Done` 也把它交給不訂閱的程式（例如等這個 Run 結束再開下一個），應用程式自己的結果放在它的 `Err`、`Reason`，不必另外保存。thinking 的 `TextDelta` 帶 `Redacted`（provider 的不透明資料，不是可以顯示的推理）與 `Part`（同一個回覆裡不同的 part），合併 delta 時不跨 part。
 - **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。
 - **`extension/otelsession`**（OpenTelemetry）要**最先註冊**，span 才涵蓋其他 middleware 的作為。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。
 - Session 外的模型呼叫（例如壓縮的摘要）不經過 `WrapModel`，要另外包住那個模型。

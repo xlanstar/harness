@@ -15,7 +15,8 @@
 //	}
 //
 // A Hub serves several clients, for example browser tabs that join while
-// the agent replies; each starts from the text of the reply in progress:
+// the agent replies; each starts from a snapshot of the reply in progress
+// (its text and thinking) and of the running tools' progress:
 //
 //	hub := live.NewHub(0)
 //	bridge := &live.Bridge{
@@ -35,14 +36,18 @@
 //	hub.Close(final)
 //
 //	// The handler of each client's connection (server-sent events):
-//	snapshot, events, unsubscribe := hub.Subscribe()
+//	snapshot, events, unsubscribe := hub.SubscribeSnapshot()
 //	defer unsubscribe()
-//	writeText(w, snapshot)
+//	writeSnapshot(w, snapshot)
 //	for ev := range events {
 //		if err := write(w, ev); err != nil {
 //			return // the client is gone
 //		}
 //	}
+//
+//	// Code that only waits for the end, for example to start the next run:
+//	<-hub.Done()
+//	final, _ := hub.Final()
 //
 // Live events may be lost (docs/design.md §6.4): Publish drops what the
 // channel cannot take, and a crash loses what was not sent. A client that
@@ -75,16 +80,16 @@ const (
 // Bridge is the extension that publishes the events of a session as they
 // happen, with deltas coalesced.
 //
-// Coalescing: consecutive TextDelta events of the same stream (Iteration
-// and Thinking) are joined into one, with the text concatenated. A
-// ToolUpdate is a snapshot that replaces the previous one of the same call
-// (docs/design.md §4.3), so only the latest of each call is kept. Deltas
-// wait at most Window after the first of them, and text is published once
-// MaxBytes of it waits. Any other event first publishes the deltas waiting
-// before it, so the published events are the emitted ones in order, with
-// superseded updates left out and text deltas joined. Done ends a Run
-// (suspended ones too): everything waiting is published with it, and no
-// timer is left running.
+// Coalescing: consecutive TextDelta events of the same part (Iteration,
+// Part, Thinking and Redacted) are joined into one, with the text
+// concatenated. A ToolUpdate is a snapshot that replaces the previous one
+// of the same call (docs/design.md §4.3), so only the latest of each call
+// is kept. Deltas wait at most Window after the first of them, and text is
+// published once MaxBytes of it waits. Any other event first publishes the
+// deltas waiting before it, so the published events are the emitted ones
+// in order, with superseded updates left out and text deltas joined. Done
+// ends a Run (suspended ones too): everything waiting is published with
+// it, and no timer is left running.
 //
 // Each Open installs its own coalescing state, so a Bridge may serve
 // several sessions (for example a sub-agent's too); Publish may then be
@@ -213,7 +218,8 @@ func (s *stream) addText(ev agent.Event) {
 }
 
 func sameTextStream(a, b agent.Event) bool {
-	return a.Kind == agent.TextDelta && a.Iteration == b.Iteration && a.Thinking == b.Thinking
+	return a.Kind == agent.TextDelta && a.Iteration == b.Iteration && a.Part == b.Part &&
+		a.Thinking == b.Thinking && a.Redacted == b.Redacted
 }
 
 // addUpdate keeps ev instead of the waiting update of the same call. It

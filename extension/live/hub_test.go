@@ -1,6 +1,7 @@
 package live_test
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +90,66 @@ func TestHubSubscribeSnapshot(t *testing.T) {
 	snapshot, _, _ = hub.Subscribe()
 	if snapshot != "" {
 		t.Fatalf("snapshot after StepAppended %q, want empty", snapshot)
+	}
+}
+
+func TestHubSubscribeSnapshotReasoningAndTools(t *testing.T) {
+	hub := live.NewHub(0)
+	redacted := thinking(1, "opaque")
+	redacted.Redacted = true
+	second := thinking(1, "more")
+	second.Part = 2
+	reply := text(1, "Hi")
+	reply.Part = 1
+	for _, ev := range []agent.Event{
+		redacted, thinking(1, "x"), thinking(1, "y"), reply, second, text(1, "!"),
+		update("c1", "10%"), update("c2", "1/3"), update("c1", "50%"),
+		update("c3", "started"),
+		{Kind: agent.ToolDone, CallID: "c3"},
+	} {
+		hub.Publish(ev)
+	}
+	snapshot, _, _ := hub.SubscribeSnapshot()
+	// "!" has Part 0, like the first thinking delta, but is not thinking.
+	if got, want := show(snapshot.Deltas), `1~"opaque" 1~"xy" 1"Hi" 1~"more" 1"!"`; got != want {
+		t.Fatalf("Deltas = %s, want %s", got, want)
+	}
+	if !snapshot.Deltas[0].Redacted || snapshot.Deltas[1].Redacted || snapshot.Deltas[3].Part != 2 {
+		t.Fatalf("Deltas lost their part or Redacted flag: %+v", snapshot.Deltas)
+	}
+	if got, want := show(snapshot.Tools), `c1=50% c2=1/3`; got != want {
+		t.Fatalf("Tools = %s, want %s", got, want)
+	}
+	if got := snapshot.Text(); got != "Hi!" {
+		t.Fatalf("Text() = %q, want the text without thinking", got)
+	}
+	hub.Publish(agent.Event{Kind: agent.StepAppended})
+	snapshot, _, _ = hub.SubscribeSnapshot()
+	if len(snapshot.Deltas) != 0 || len(snapshot.Tools) != 2 {
+		t.Fatalf("after StepAppended = %+v, want no deltas and the running tools", snapshot)
+	}
+	hub.Publish(agent.Event{Kind: agent.Done})
+	if snapshot, _, _ = hub.SubscribeSnapshot(); len(snapshot.Tools) != 0 {
+		t.Fatalf("Tools after Done = %s, want none", show(snapshot.Tools))
+	}
+}
+
+func TestHubFinal(t *testing.T) {
+	hub := live.NewHub(0)
+	if _, ok := hub.Final(); ok {
+		t.Fatal("Final before Close reports true")
+	}
+	select {
+	case <-hub.Done():
+		t.Fatal("Done closed before Close")
+	default:
+	}
+	appErr := errors.New("app: quota exceeded")
+	hub.Close(agent.Event{Kind: agent.Done, Reason: session.ReasonError, Err: appErr})
+	<-hub.Done()
+	got, ok := hub.Final()
+	if !ok || got.Reason != session.ReasonError || !errors.Is(got.Err, appErr) {
+		t.Fatalf("Final = %+v, %v; want the event Close got", got, ok)
 	}
 }
 
