@@ -481,9 +481,11 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 - **一個 key 一個 Run**：`Push` 在 Run 接受訊息時排進它的 Queue；Run 正在開啟或結束時等它；沒有 Run 時開始一個，訊息以閒置的 `Send` 寫入（有 call 等待 `Resume` 時回傳 `ErrPending`，與 `Do` 相同）。登記在鎖內完成、`Open` 在鎖外，所以同時送來的訊息只開始一個 Run，其餘排進它。`Start` 以應用程式給的輸入（`Resume`、`Checkout` 後的 `Send`）開始 Run，Run 接受訊息時回傳 `ErrRunning`。
 - **接不接受訊息就是 Queue 的封印**：Run 開啟中、結束中與 Run 之間 Queue 都封住；結束的判斷用 `SealIfEmpty`，與 `Push` 在同一個鎖內，不會留下沒人跑的訊息。
 - **Queue 跨 Run 保留**：Run 暫停時留下的訊息等下一個 Run（`Resume` 之後才送得進去），只屬於留下時的分支：下一個 Run 開在別的 head 時丟棄，應用程式換分支時以 `Drop` 丟棄。中止、模型錯誤與失敗的 Run 丟棄留下的訊息：它們是送給被中斷的那次工作的，留到之後的 Run 會在使用者沒預期的時候進入對話。
-- **應用程式的事交給 hook**：`Open` 開 Session（同時取得跨 instance 的 lease，例如資料庫的租約；失敗就不開始），`Ended` 在下一個 Run 能開始之前釋放它，選用的 `WatchAbort` 讓另一個 instance 停止 Run，`MaxDuration` 以 `AbortError` 中止過長的 Run。`Stop` 中止並等它結束，`Close` 拒絕新的 Run、中止全部並等待。
-- **Hub 的結束事件**是最後一個 `Done`，或 Reason 為 `steer.ReasonFailed`、帶錯誤的 `Done`（`Drive` 回報的失敗，例如 `*StoreError`），應用程式依它的 Reason 與 `Err` 對應自己的結果。
-- 不做：保存 Head（目前位置仍由應用程式保存，第 10 章）、跨 instance 共用 Queue（9.11）。
+- **應用程式的事交給 hook**：`Open` 開 Session（同時取得跨 instance 的 lease，例如資料庫的租約；失敗就不開始），`Ended` 在下一個 Run 能開始之前釋放它，選用的 `WatchAbort` 讓另一個 instance 停止 Run，`MaxDuration` 以 `AbortError` 中止過長的 Run。`Stop` 中止並等它結束，`Close` 拒絕新的 Run、中止全部並等待。`Open` 與輸入的 ctx 也隨 Run 的停止取消，所以等待 lease 的 `Open` 不會拖住 `Stop`、`Close`。應用程式每個 Run 的狀態以 `*Run` 為 key：`Ended` 收到 `*Run`，而 `Current` 可能在新 Run 的 `Open` 完成前就回傳它。
+- **開始失敗也結束 Run**：`Open` 或輸入失敗（例如有 call 等待 `Resume` 時的 `ErrPending`）、甚至 panic 時，Run 一樣解除登記、關閉 Hub，否則這個 key 會一直被佔住；panic 與 Tool、Compact 的一樣轉成錯誤，由 `Push`、`Start` 回傳。
+- **Hub 的結束事件**是最後一個 `Done`，或 Reason 為 `steer.ReasonFailed`、帶錯誤的 `Done`（`Drive` 回報的失敗，例如 `*StoreError`，或 `Open`、輸入的錯誤），應用程式依它的 Reason 與 `Err` 對應自己的結果；已在開啟時訂閱的 client 因此看得到開始失敗。開始時失敗的 Run 不丟棄等待的訊息：Session 沒有跑，訊息仍屬於原本的分支。
+- **Queue 由 Runs 擁有**：封印是 Runs 判斷「有沒有 Run 接受訊息」的依據，應用程式只能經由 `Push` 送訊息、列出、修改與撤回，不能 `Seal`、`Reopen`、`PushReopen`、`Flush`。Runs 建立的 Queue 沒有 `Journal`，`Open` 也不能 `Restore`：分支檢查會把放回的訊息當成別的分支留下的而丟棄，而清除在 Runs 的全域鎖內進行，慢的 Journal 會拖住所有對話。
+- 不做：保存 Head（目前位置仍由應用程式保存，第 10 章）、跨 instance 共用 Queue（9.11）、Runs 的訊息耐久（Journal）。
 
 ---
 

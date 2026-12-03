@@ -30,6 +30,7 @@ type runsFixture struct {
 	opened    []*steer.Run
 	sessions  []*session.Session
 	ended     []agent.Event
+	endedRuns []*steer.Run
 	delivered []string
 	openErr   error
 	openHead  string // the head Open opens at
@@ -60,13 +61,14 @@ func newRunsFixture(m ai.ChatModel, exts ...session.Extension) *runsFixture {
 			}
 			return sess, err
 		},
-		Ended: func(_ context.Context, _ string, final agent.Event) {
+		Ended: func(_ context.Context, _ string, run *steer.Run, final agent.Event) {
 			if f.onEnded != nil {
 				f.onEnded()
 			}
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.ended = append(f.ended, final)
+			f.endedRuns = append(f.endedRuns, run)
 		},
 		Delivered: func(_ string, msgs []steer.Message) {
 			f.mu.Lock()
@@ -183,6 +185,9 @@ func TestRunsPush(t *testing.T) {
 		}
 		if got := f.reasons(); !slices.Equal(got, []string{agent.ReasonStop}) {
 			t.Fatalf("Ended got %v, want one stop", got)
+		}
+		if f.endedRuns[0] != f.run(0) {
+			t.Fatal("Ended got another run than the one Open opened")
 		}
 		if f.runs.Current("c") != nil || f.runs.Queue("c") != nil {
 			t.Fatal("the conversation is still registered after its run ended")
@@ -310,7 +315,10 @@ func TestRunsSuspended(t *testing.T) {
 		}))
 		f.push(t, "c", msg("u", "go", session.Prompt))
 		synctest.Wait()
-		if err := f.runs.Start(t.Context(), "c", nil); !errors.Is(err, session.ErrRunning) {
+		resume := func(ctx context.Context, sess *session.Session) error {
+			return sess.Do(ctx, session.Resume{CallID: "c1"})
+		}
+		if err := f.runs.Start(t.Context(), "c", resume); !errors.Is(err, session.ErrRunning) {
 			t.Fatalf("Start during a run: %v, want ErrRunning", err)
 		}
 		f.push(t, "c", msg("s", "steer", session.Steer))
@@ -324,8 +332,11 @@ func TestRunsSuspended(t *testing.T) {
 		if err := f.runs.Push(t.Context(), "c", msg("p", "prompt", session.Prompt)); !errors.Is(err, session.ErrPending) {
 			t.Fatalf("Push while a call waits: %v, want ErrPending", err)
 		}
-		resume := func(ctx context.Context, sess *session.Session) error {
-			return sess.Do(ctx, session.Resume{CallID: "c1"})
+		if final := f.wait(1); final.Reason != steer.ReasonFailed || !errors.Is(final.Err, session.ErrPending) {
+			t.Fatalf("final %+v of the refused Push, want ReasonFailed with ErrPending", final)
+		}
+		if got := ids(f.runs.Queue("c").Pending()); !slices.Equal(got, []string{"s"}) {
+			t.Fatalf("Pending after the refused Push = %v, want s kept", got)
 		}
 		if err := f.runs.Start(t.Context(), "c", resume); err != nil {
 			t.Fatal(err)
@@ -337,7 +348,7 @@ func TestRunsSuspended(t *testing.T) {
 		if got := f.transcript(t); got != want {
 			t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
 		}
-		if got, want := f.reasons(), []string{session.ReasonSuspended, session.ReasonIdle, agent.ReasonStop}; !slices.Equal(got, want) {
+		if got, want := f.reasons(), []string{session.ReasonSuspended, steer.ReasonFailed, agent.ReasonStop}; !slices.Equal(got, want) {
 			t.Fatalf("Ended got %v, want %v", got, want)
 		}
 	})
@@ -474,8 +485,8 @@ func TestRunsOpenFails(t *testing.T) {
 		if err := f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)); !errors.Is(err, busy) {
 			t.Fatalf("Push = %v, want Open's error", err)
 		}
-		if final := f.wait(0); final.Reason != session.ReasonIdle || len(f.reasons()) != 0 {
-			t.Fatalf("final %+v, Ended got %v; want idle and no Ended", final, f.reasons())
+		if final := f.wait(0); final.Reason != steer.ReasonFailed || !errors.Is(final.Err, busy) || len(f.reasons()) != 0 {
+			t.Fatalf("final %+v, Ended got %v; want ReasonFailed with Open's error and no Ended", final, f.reasons())
 		}
 		f.mu.Lock()
 		f.openErr = nil
@@ -570,8 +581,176 @@ func TestRunsClose(t *testing.T) {
 		if err := f.runs.Push(t.Context(), "a", msg("u2", "more", session.Prompt)); !errors.Is(err, steer.ErrClosed) {
 			t.Fatalf("Push after Close: %v, want ErrClosed", err)
 		}
-		if err := f.runs.Start(t.Context(), "a", nil); !errors.Is(err, steer.ErrClosed) {
+		if err := f.runs.Start(t.Context(), "a", sendInput("u2", "more")); !errors.Is(err, steer.ErrClosed) {
 			t.Fatalf("Start after Close: %v, want ErrClosed", err)
+		}
+	})
+}
+
+// sendInput is a Start input sending a user message.
+func sendInput(id, text string) func(context.Context, *session.Session) error {
+	return func(ctx context.Context, sess *session.Session) error {
+		return sess.Do(ctx, session.Send{ID: id, Msg: ai.UserText(text)})
+	}
+}
+
+func TestRunsStartWithoutInput(t *testing.T) {
+	f := newRunsFixture(Script())
+	if err := f.runs.Start(t.Context(), "c", nil); err == nil {
+		t.Fatal("Start without an input succeeded")
+	}
+	if f.openCount() != 0 {
+		t.Fatal("Start without an input opened a run")
+	}
+}
+
+// TestRunsStartWaitsForEndingRun starts while a run ends: Start waits for
+// it, then starts the next run rather than return ErrRunning.
+func TestRunsStartWaitsForEndingRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		releaseEnded := make(chan struct{})
+		f := newRunsFixture(Script(Reply("first"), Reply("second")))
+		isFirst := true
+		f.onEnded = func() {
+			if isFirst {
+				isFirst = false
+				<-releaseEnded
+			}
+		}
+		f.push(t, "c", msg("u", "go", session.Prompt))
+		synctest.Wait() // in Ended
+		started := make(chan error, 1)
+		go func() { started <- f.runs.Start(t.Context(), "c", sendInput("late", "again")) }()
+		synctest.Wait()
+		select {
+		case err := <-started:
+			t.Fatalf("Start returned %v while the run was ending", err)
+		default:
+		}
+		close(releaseEnded)
+		if err := <-started; err != nil {
+			t.Fatal(err)
+		}
+		f.wait(1)
+		if got, want := f.transcript(t), "user:go\nassistant:first\nuser:again\nassistant:second"; got != want {
+			t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
+		}
+	})
+}
+
+// TestRunsStartInputFails starts a run whose input fails: Start returns
+// the error, and a client following the run sees it in the final event.
+func TestRunsStartInputFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRunsFixture(Script(Reply("never")))
+		refused := errors.New("refused")
+		var events <-chan agent.Event
+		input := func(context.Context, *session.Session) error {
+			_, events, _ = f.runs.Current("c").Hub().Subscribe()
+			return refused
+		}
+		if err := f.runs.Start(t.Context(), "c", input); !errors.Is(err, refused) {
+			t.Fatalf("Start = %v, want the input's error", err)
+		}
+		var finalSeen agent.Event
+		for ev := range events {
+			finalSeen = ev
+		}
+		if finalSeen.Reason != steer.ReasonFailed || !errors.Is(finalSeen.Err, refused) {
+			t.Fatalf("the subscriber's final event %+v, want ReasonFailed with the input's error", finalSeen)
+		}
+		if got := f.reasons(); !slices.Equal(got, []string{steer.ReasonFailed}) {
+			t.Fatalf("Ended got %v, want failed", got)
+		}
+		if f.runs.Current("c") != nil {
+			t.Fatal("the failed run is still registered")
+		}
+	})
+}
+
+// TestRunsOpenPanics panics in Open: Push returns it as an error, the run
+// ends with ReasonFailed, and the next Push starts a run.
+func TestRunsOpenPanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRunsFixture(Script(Reply("hi")))
+		open := f.runs.Open
+		var panicked *steer.Run
+		f.runs.Open = func(ctx context.Context, key string, run *steer.Run) (*session.Session, error) {
+			if panicked == nil {
+				panicked = run
+				panic("broken")
+			}
+			return open(ctx, key, run)
+		}
+		if err := f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)); err == nil {
+			t.Fatal("Push succeeded with a panicking Open")
+		}
+		if final, _ := panicked.Hub().Final(); final.Reason != steer.ReasonFailed || final.Err == nil {
+			t.Fatalf("final %+v, want ReasonFailed with the panic", final)
+		}
+		if f.runs.Current("c") != nil {
+			t.Fatal("the run that panicked is still registered")
+		}
+		f.push(t, "c", msg("u", "go", session.Prompt))
+		if final := f.wait(0); final.Reason != agent.ReasonStop {
+			t.Fatalf("final %+v, want the reply of the next run", final)
+		}
+		if got := f.reasons(); !slices.Equal(got, []string{agent.ReasonStop}) {
+			t.Fatalf("Ended got %v, want only the next run's stop", got)
+		}
+	})
+}
+
+// TestRunsCloseWhileOpening closes while Open waits: its ctx is cancelled,
+// and Close returns once the run ended.
+func TestRunsCloseWhileOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRunsFixture(Script(Reply("never")))
+		f.runs.Open = func(ctx context.Context, _ string, _ *steer.Run) (*session.Session, error) {
+			<-ctx.Done() // a lease that never frees
+			return nil, context.Cause(ctx)
+		}
+		pushed := make(chan error, 1)
+		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)) }()
+		synctest.Wait()
+		run := f.runs.Current("c")
+		if err := f.runs.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-pushed; !errors.As(err, new(session.AbortError)) {
+			t.Fatalf("Push = %v, want the abort of Close", err)
+		}
+		if final, _ := run.Hub().Final(); final.Reason != session.ReasonAborted {
+			t.Fatalf("final %+v, want aborted", final)
+		}
+		if len(f.reasons()) != 0 {
+			t.Fatalf("Ended got %v for a run whose Open failed", f.reasons())
+		}
+	})
+}
+
+// TestRunsStopAndCloseGiveUp waits for a run that does not end: Stop and
+// Close return when their ctx is done.
+func TestRunsStopAndCloseGiveUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		releaseEnded := make(chan struct{})
+		f := newRunsFixture(Script(Hang()))
+		f.onEnded = func() { <-releaseEnded }
+		f.push(t, "c", msg("u", "go", session.Prompt))
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := f.runs.Stop(ctx, "c", "stopped"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Stop = %v, want the deadline", err)
+		}
+		ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := f.runs.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Close = %v, want the deadline", err)
+		}
+		close(releaseEnded)
+		if final := f.wait(0); final.Reason != session.ReasonAborted {
+			t.Fatalf("final %+v, want aborted", final)
 		}
 	})
 }

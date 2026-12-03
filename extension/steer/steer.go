@@ -39,7 +39,8 @@
 // conversation already has is not written twice. A Journal makes the
 // messages durable; it does not share one Queue between processes: a
 // message pushed on one instance enters a run only through that instance's
-// Queue.
+// Queue. Runs, below, creates its Queues without a Journal, and its
+// messages do not survive a restart.
 //
 // A server with many conversations uses Runs: one run at a time per
 // conversation, each on a goroutine of its own driving its session with

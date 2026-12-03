@@ -13,8 +13,9 @@ import (
 )
 
 // ReasonFailed is the Reason of the final Done of a run that failed
-// without ending its turn: Err is the error Drive yielded, for example a
-// *session.StoreError.
+// without ending its turn: Err is the error Drive yielded (for example a
+// *session.StoreError), or the error of Open or of the input that started
+// the run.
 const ReasonFailed = "failed"
 
 // DefaultWatchInterval is how often Runs polls WatchAbort when
@@ -41,7 +42,13 @@ var ErrClosed = errors.New("steer: runs closed")
 // goroutine. Close stops every run. The hooks (Open on the goroutine of
 // Push or Start, the others on the run's) must not wait for their own run,
 // as Stop and Close do, nor start another run of the same key, as Push and
-// Start do: that run waits for this one to end.
+// Start do: that run waits for this one to end. A panic in Open or the
+// input ends the run with ReasonFailed, and Push or Start return it as an
+// error.
+//
+// Runs creates and owns each key's Queue: it has no Journal, so the
+// messages do not survive a restart, and Open must not Restore messages
+// into it, as the run may drop them as left on another branch.
 type Runs[K comparable] struct {
 	// Open opens the session of key for run. It must install run.Queue(),
 	// and to publish the run's events a live.Bridge whose Publish is
@@ -53,13 +60,18 @@ type Runs[K comparable] struct {
 	// (the conversation is busy elsewhere, the session failed to open)
 	// ends the run before it started, and Ended is not called: Open
 	// releases what it claimed before it returns the error. ctx is the
-	// caller's of Push or Start.
+	// caller's of Push or Start, also cancelled when the run is stopped
+	// (Stop, Close, MaxDuration), as is the input's: Open must not outlast
+	// it, or it holds up Stop and Close.
 	Open func(ctx context.Context, key K, run *Run) (*session.Session, error)
 	// Ended, if set, is called once a run whose Open succeeded is over,
 	// with its final event, before the next run of key may start: release
-	// what Open claimed. It is called from the run's goroutine, with a
-	// context the end of the run does not cancel.
-	Ended func(ctx context.Context, key K, final agent.Event)
+	// what Open claimed, and forget what the application kept for run
+	// (keyed by run, as Current may return the next run of key before its
+	// Open is done). It is called from the run's goroutine, or from Push
+	// or Start when the run ends before it is driven, with a context the
+	// end of the run does not cancel.
+	Ended func(ctx context.Context, key K, run *Run, final agent.Event)
 	// Delivered, if set, receives the messages that entered the
 	// conversation, as Drive's delivered function, from the run's
 	// goroutine. The message a Push starts a run with is its input,
@@ -105,20 +117,24 @@ type Run struct {
 
 // Queue returns the Queue of the run's session, for Open to install. Push
 // messages with Runs.Push, which waits for an ending run; list, edit and
-// withdraw them here.
+// withdraw them here. Runs owns its seal and its messages' delivery: do
+// not call Seal, SealIfEmpty, Reopen, PushReopen, Flush or Restore on it.
 func (r *Run) Queue() *Queue { return r.queue }
 
 // Hub returns the Hub that clients following the run subscribe to. It is
 // closed when the run ends, with the run's final event: the last Done, or
-// one with Reason ReasonFailed.
+// one with Reason ReasonFailed and the error, also when Open or the input
+// failed.
 func (r *Run) Hub() *live.Hub { return r.hub }
 
 // Push sends m to key's conversation. While a run takes messages, m is
 // queued for it, entering at its next safe point. A run that is opening
 // or ending is waited for, until ctx is done. With no run, m starts one as
 // its input, written by an idle Send: while calls wait for Resume that
-// returns session.ErrPending, and the run ends at once. Push returns the
-// error of Open or of the Send, and ErrClosed after Close.
+// returns session.ErrPending, and the run ends at once with ReasonFailed,
+// keeping the messages waiting. Push returns the error of Open or of the
+// Send (the cause, when the run was stopped meanwhile), and ErrClosed after
+// Close.
 func (rs *Runs[K]) Push(ctx context.Context, key K, m Message) error {
 	m, err := normalize(m)
 	if err != nil {
@@ -133,11 +149,14 @@ func (rs *Runs[K]) Push(ctx context.Context, key K, m Message) error {
 // Start starts a run of key whose input is applied by input, for example
 // a Resume or a Send after a Checkout. It returns session.ErrRunning while
 // a run takes messages; a run that is opening or ending is waited for,
-// until ctx is done. It returns the error of Open or input, and ErrClosed
-// after Close. An input that moves the session to another branch should
-// follow Drop, as the messages left waiting were sent for the branch the
-// session leaves.
+// until ctx is done. It returns the error of Open or input, as Push does,
+// and ErrClosed after Close. input is required. An input that moves the
+// session to another branch should follow Drop, as the messages left
+// waiting were sent for the branch the session leaves.
 func (rs *Runs[K]) Start(ctx context.Context, key K, input func(ctx context.Context, sess *session.Session) error) error {
+	if input == nil {
+		return errors.New("steer: Start without an input")
+	}
 	refuseRunning := func(q *Queue) error {
 		if q.isSealedNow() {
 			return ErrSealed
@@ -231,13 +250,27 @@ func (rs *Runs[K]) start(
 	c *conversation,
 	run *Run,
 	input func(context.Context, *session.Session) error,
-) error {
+) (err error) {
 	defer close(run.opened)
+	isOpened := false
+	defer func() {
+		if r := recover(); r != nil { // the key would stay taken by a run that never ends
+			err = fmt.Errorf("steer: panic while starting a run: %v", r)
+			rs.end(runCtx, key, c, run, agent.Event{Kind: agent.Done, Reason: ReasonFailed, Err: err}, isOpened)
+		}
+	}()
+	ctx, stopStarting := context.WithCancelCause(ctx)
+	defer stopStarting(nil)
+	stopFollowing := context.AfterFunc(runCtx, func() { stopStarting(context.Cause(runCtx)) })
+	defer stopFollowing()
+
 	sess, err := rs.Open(ctx, key, run)
 	if err != nil {
-		rs.end(runCtx, key, c, run, agent.Event{Kind: agent.Done, Reason: session.ReasonIdle}, false)
+		final, err := startFailed(runCtx, err)
+		rs.end(runCtx, key, c, run, final, false)
 		return err
 	}
+	isOpened = true
 	if runCtx.Err() != nil { // stopped or closed while opening
 		rs.end(runCtx, key, c, run, agent.Event{Kind: agent.Done, Reason: session.ReasonAborted}, true)
 		return context.Cause(runCtx)
@@ -248,7 +281,8 @@ func (rs *Runs[K]) start(
 	}
 	rs.mu.Unlock()
 	if err := input(ctx, sess); err != nil {
-		rs.end(runCtx, key, c, run, agent.Event{Kind: agent.Done, Reason: session.ReasonIdle}, true)
+		final, err := startFailed(runCtx, err)
+		rs.end(runCtx, key, c, run, final, true)
 		return err
 	}
 	rs.mu.Lock()
@@ -258,6 +292,16 @@ func (rs *Runs[K]) start(
 	rs.mu.Unlock()
 	go rs.drive(runCtx, key, c, run, sess)
 	return nil
+}
+
+// startFailed returns the final event of a run whose Open or input failed
+// with err, and the error to return for it: the cause of the run's end
+// when it was stopped meanwhile, as that is what interrupted them.
+func startFailed(runCtx context.Context, err error) (agent.Event, error) {
+	if runCtx.Err() != nil {
+		return agent.Event{Kind: agent.Done, Reason: session.ReasonAborted}, context.Cause(runCtx)
+	}
+	return agent.Event{Kind: agent.Done, Reason: ReasonFailed, Err: err}, err
 }
 
 // drive runs Drive until a run ends with no message waiting, or stops.
@@ -324,7 +368,7 @@ func (rs *Runs[K]) isOver(c *conversation, final agent.Event, head string) bool 
 // final: waiters on the Hub find the next run free to start.
 func (rs *Runs[K]) end(runCtx context.Context, key K, c *conversation, run *Run, final agent.Event, isOpened bool) {
 	if isOpened && rs.Ended != nil {
-		rs.Ended(context.WithoutCancel(runCtx), key, final)
+		rs.Ended(context.WithoutCancel(runCtx), key, run, final)
 	}
 	rs.mu.Lock()
 	c.run = nil
@@ -354,7 +398,8 @@ func (rs *Runs[K]) Current(key K) *Run {
 
 // Queue returns the Queue of key's messages: its run's, or the one holding
 // the messages a suspended run left; nil without either. List, edit and
-// withdraw messages with it; push them with Push.
+// withdraw messages with it; push them with Push. As with Run.Queue, do not
+// seal, reopen, flush or restore it.
 func (rs *Runs[K]) Queue(key K) *Queue {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
