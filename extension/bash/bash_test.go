@@ -3,7 +3,10 @@ package bash_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/xlanstar/harness/agent"
@@ -101,5 +104,47 @@ func TestProgress(t *testing.T) {
 		if len(s) > bash.MaxBytes+200 {
 			t.Fatalf("snapshot of %d bytes", len(s))
 		}
+	}
+}
+
+// splitter writes "out" to stdout and "err" to stderr from two goroutines.
+type splitter struct{}
+
+func (splitter) ExecSplit(_ context.Context, _ string, stdout, stderr io.Writer) (int, error) {
+	var wg sync.WaitGroup
+	for _, w := range []struct {
+		to   io.Writer
+		text string
+	}{{stdout, "out\n"}, {stderr, "err\n"}} {
+		wg.Go(func() {
+			for range 100 {
+				_, _ = io.WriteString(w.to, w.text)
+			}
+		})
+	}
+	wg.Wait()
+	return 0, nil
+}
+
+func TestCombined(t *testing.T) {
+	env := bash.Combined(splitter{})
+	var out strings.Builder
+	if code, err := env.Exec(t.Context(), "x", &out); code != 0 || err != nil {
+		t.Fatalf("Exec = %d, %v", code, err)
+	}
+	if got := out.String(); strings.Count(got, "out\n") != 100 || strings.Count(got, "err\n") != 100 {
+		t.Fatalf("Exec wrote %q, want both streams whole", got)
+	}
+	got, _ := results(t, bash.Tool{Env: env}, Call("1", "bash", `{"command":"x"}`))
+	if text := got["1"].Text(); !strings.Contains(text, "[stderr]\nerr") {
+		t.Fatalf("result = %q, want stderr apart: the tool uses ExecSplit", text)
+	}
+}
+
+func TestNote(t *testing.T) {
+	_, tools := results(t, bash.Tool{Env: bash.Combined(splitter{}), Note: "Commands run in a sandbox without network access."},
+		Call("1", "bash", `{"command":"x"}`))
+	if desc := tools[0].Description; !strings.HasSuffix(desc, "programs.\n\nCommands run in a sandbox without network access.") {
+		t.Fatalf("description = %q, want the note as its last paragraph", desc)
 	}
 }

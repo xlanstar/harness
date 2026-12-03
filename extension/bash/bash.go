@@ -5,8 +5,10 @@
 //	session.Open(ctx, store, "", bash.Tool{Dir: root, Timeout: 2 * time.Minute}, ...)
 //
 // Stderr follows stdout under a "[stderr]" line when the Env keeps them
-// apart (the local one does). While a command runs, the tool reports the
-// same bounded view of its output with agent.Progress.
+// apart (the local one does; Combined makes an Env of an ExecSplitter that
+// does). While a command runs, the tool reports the same bounded view of its
+// output with agent.Progress. Note tells the model about the environment,
+// for example a sandbox's limits.
 //
 // The tool does not confine commands: they can do anything the user running
 // the agent can. It is annotated Destructive and OpenWorld, so a ToolGate
@@ -22,6 +24,7 @@ import (
 	"math"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xlanstar/harness/agent"
@@ -53,12 +56,42 @@ type Env interface {
 }
 
 // SplitEnv is an Env that keeps stdout and stderr apart. The tool uses
-// ExecSplit when its Env implements it.
+// ExecSplit when its Env implements it. Combined makes one of an
+// ExecSplitter.
 type SplitEnv interface {
 	Env
+	ExecSplitter
+}
+
+// ExecSplitter runs commands with stdout and stderr apart: a SplitEnv
+// without Exec.
+type ExecSplitter interface {
 	// ExecSplit is Exec with stdout and stderr written to separate
 	// writers, possibly concurrently.
 	ExecSplit(ctx context.Context, command string, stdout, stderr io.Writer) (exitCode int, err error)
+}
+
+// Combined returns the SplitEnv of e: the tool calls e.ExecSplit, and its
+// Exec runs e.ExecSplit with both streams written to out, one write at a
+// time.
+func Combined(e ExecSplitter) SplitEnv { return combined{e} }
+
+type combined struct{ ExecSplitter }
+
+func (c combined) Exec(ctx context.Context, command string, out io.Writer) (int, error) {
+	w := &lockedWriter{w: out} // ExecSplit may write both streams at once
+	return c.ExecSplit(ctx, command, w, w)
+}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // Tool is an Extension that adds the bash tool.
@@ -82,6 +115,10 @@ type Tool struct {
 	// the model or Timeout. Zero means no cap, which suits a user who can
 	// abort; an unattended agent should set one (for example 10 minutes).
 	MaxTimeout time.Duration
+	// Note, if set, is added to the tool's description as a paragraph of
+	// its own: what the model must know about where commands run, for
+	// example a sandbox without network access or the tools installed.
+	Note string
 }
 
 var _ session.Extension = Tool{}
@@ -110,10 +147,14 @@ func (t Tool) description() string {
 	if t.MaxTimeout > 0 {
 		timeout = fmt.Sprintf("Optionally provide a timeout in seconds (at most %d).", int64(t.MaxTimeout/time.Second))
 	}
-	return fmt.Sprintf("Execute a bash command in the working directory. Returns stdout and stderr. "+
+	description := fmt.Sprintf("Execute a bash command in the working directory. Returns stdout and stderr. "+
 		"Output is truncated to the last %d lines or %dKB (whichever is hit first); "+
 		"redirect output to a file and read it when you need all of it. "+
 		"%s Use it for git, builds, tests and other programs.", MaxLines, MaxBytes/1024, timeout)
+	if note := strings.TrimSpace(t.Note); note != "" {
+		description += "\n\n" + note
+	}
+	return description
 }
 
 // timeout returns the limit of a command for which the model gave seconds
