@@ -227,6 +227,33 @@ func TestDriveStopsWhenAborted(t *testing.T) {
 	}
 }
 
+// TestDriveAbortedBeforeFlush aborts before Drive writes the messages, as
+// WatchAbort may between Runs: the messages are written all the same (a
+// write does not depend on ctx), and the Run records the abort.
+func TestDriveAbortedBeforeFlush(t *testing.T) {
+	q := &steer.Queue{}
+	sess := open(t, memstore.New(), agentExt(Script(Reply("unused"))), q)
+	push(t, q, msg("u", "go", session.Prompt))
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(session.AbortError{Reason: "stopped elsewhere"})
+	var dones []agent.Event
+	for ev, err := range steer.Drive(ctx, q, sess, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Kind == agent.Done {
+			dones = append(dones, ev)
+		}
+	}
+	outcome, _ := sess.State().Outcome()
+	if len(dones) != 1 || dones[0].Reason != session.ReasonAborted || outcome.Error != "aborted: stopped elsewhere" {
+		t.Fatalf("Dones %+v, outcome %+v; want one aborted Run with the reason", dones, outcome)
+	}
+	if got, want := transcript(sess.State()), "user:go"; got != want {
+		t.Fatalf("transcript %q, want %q", got, want)
+	}
+}
+
 func TestDriveStopsOnModelError(t *testing.T) {
 	q := &steer.Queue{}
 	sess := open(t, memstore.New(), agentExt(Script(Fail(errors.New("boom")), Reply("unused"))), q)

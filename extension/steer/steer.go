@@ -29,12 +29,61 @@
 //		}
 //	}
 //
-// The Queue is in memory. A message is delivered once it is in the
-// conversation: Flush returns it, or Delivered reports it after a safe point
-// wrote it; Drive hands both to its delivered function. To keep messages across restarts, the application stores them
-// where they arrive, marks them done when delivered, and pushes the rest
-// again after Open. The ID is the Send ID, so a message the conversation
-// already has is not written twice.
+// A message is delivered once it is in the conversation: Flush returns it,
+// or Delivered reports it after a safe point wrote it; Drive hands both to
+// its delivered function.
+//
+// The Queue is in memory. To keep its messages across restarts, set
+// Queue.Journal: it records each change, and Restore puts the messages it
+// kept back after Open. The ID is the Send ID, so a message the
+// conversation already has is not written twice. A Journal makes the
+// messages durable; it does not share one Queue between processes: a
+// message pushed on one instance enters a run only through that instance's
+// Queue.
+//
+// A driver that ends once the messages are answered races with Push: a
+// message pushed just after the last Run looked would wait for a Run
+// nobody starts. SealIfEmpty ends the Queue only when nothing waits, in one
+// step; Push then returns ErrSealed, and PushReopen adds the message and
+// reopens the Queue in one step, telling exactly one pusher to start the
+// next driver. Seal the Queue right after creating it, so that the first
+// message starts a driver:
+//
+//	q := &steer.Queue{}
+//	q.Seal()
+//
+//	// Anywhere, any goroutine:
+//	if startDriver, err := q.PushReopen(m); err == nil && startDriver {
+//		go driveUntilAnswered(q, sess)
+//	}
+//
+//	// driveUntilAnswered:
+//	for {
+//		isStopped := false // suspended, aborted or failed: another Run would not answer
+//		for ev, err := range steer.Drive(ctx, q, sess, ack) {
+//			show(ev, err)
+//			switch {
+//			case err != nil, ev.Reason == session.ReasonSuspended,
+//				ev.Reason == session.ReasonAborted, ev.Reason == session.ReasonError:
+//				isStopped = true
+//			}
+//		}
+//		if isStopped {
+//			q.Seal() // the next PushReopen starts a driver; the messages left wait for it
+//			return
+//		}
+//		if q.SealIfEmpty() {
+//			return
+//		}
+//	}
+//
+// A driver started for another reason (a Resume, messages Restore put
+// back) calls Reopen first and runs only if it reports the Queue was
+// sealed: otherwise a driver is running already.
+//
+// To stop a run from another process, WatchAbort polls the application
+// (for example a flag in a database) and cancels the ctx of Run or Drive
+// with session.AbortError.
 //
 // Messages written at a safe point are returned by a hook, so OnInput hooks
 // do not see them; messages written by Flush go through OnInput as any Send
@@ -59,9 +108,15 @@ import (
 // Name is the extension name.
 const Name = "steer"
 
-// ErrNotPending is returned by Edit for a message that is not waiting in
-// the Queue: unknown, withdrawn, or already handed to the session.
-var ErrNotPending = errors.New("steer: message is not pending")
+var (
+	// ErrNotPending is returned by Edit for a message that is not waiting
+	// in the Queue: unknown, withdrawn, or already handed to the session.
+	ErrNotPending = errors.New("steer: message is not pending")
+	// ErrSealed is returned by Push while the Queue is sealed (Seal,
+	// SealIfEmpty): no Run will take the message. PushReopen adds it and
+	// reports whether to start a driver.
+	ErrSealed = errors.New("steer: queue is sealed")
+)
 
 // Message is a user message for the agent.
 type Message struct {
@@ -83,10 +138,43 @@ func (m Message) send() session.Send {
 // zero value is ready to use; it must not be copied after first use. Its
 // methods may be called from any goroutine.
 type Queue struct {
+	// Journal, if set, records the waiting messages durably. Set it before
+	// first use.
+	Journal Journal
+
 	mu       sync.Mutex
 	pending  []Message // waiting, in arrival order
 	inflight []Message // returned by a hook, not yet seen on the Path
 	ready    chan struct{}
+	isSealed bool
+}
+
+// Journal keeps the messages of a Queue durable, for example as rows of a
+// database, so that Restore can put them back after a restart. The Queue
+// calls it while locked, in the order of the changes, so it must be quick:
+// hooks wait for the lock at safe points. Make Add a local append (a
+// write-ahead log, an outbox table in the same database), not a network
+// round trip.
+//
+// The Journal keeps the order of Add (for example with a sequence column):
+// Restore takes the messages in that order, the order they are delivered
+// in.
+//
+// A message is in the Journal from Add until Remove: while it waits, and
+// after a hook handed it to the session until it is seen in the
+// conversation. Restored then, it is not written twice, as its ID is the
+// Send ID.
+type Journal interface {
+	// Add records m, pushed. An error refuses the Push, which returns it.
+	Add(m Message) error
+	// Replace records m, edited, in place of the message with its ID. An
+	// error refuses the Edit, which returns it.
+	Replace(m Message) error
+	// Remove records that the messages with these IDs are gone: delivered,
+	// withdrawn or cleared. It cannot fail what removed them; a message it
+	// fails to remove comes back with Restore, and one already delivered is
+	// not written again on the same Path.
+	Remove(ids []string)
 }
 
 // Name implements the optional extension name.
@@ -110,7 +198,7 @@ func (q *Queue) Install(b *session.Builder) error {
 }
 
 // Push adds a message. A message whose ID is already waiting or being
-// delivered is ignored.
+// delivered is ignored. It returns ErrSealed while the Queue is sealed.
 func (q *Queue) Push(m Message) error {
 	m, err := normalize(m)
 	if err != nil {
@@ -118,15 +206,110 @@ func (q *Queue) Push(m Message) error {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if indexByID(q.pending, m.ID) >= 0 || indexByID(q.inflight, m.ID) >= 0 {
+	if q.isSealed {
+		return ErrSealed
+	}
+	return q.addLocked(m)
+}
+
+// PushReopen adds a message as Push does, and reopens a sealed Queue in
+// the same step. It reports whether the Queue was sealed: of concurrent
+// callers, exactly one gets true, and starts the driver that answers the
+// message; the others' messages wait for that driver. On error the Queue
+// stays as it was.
+func (q *Queue) PushReopen(m Message) (wasSealed bool, err error) {
+	m, err = normalize(m)
+	if err != nil {
+		return false, err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err := q.addLocked(m); err != nil {
+		return false, err
+	}
+	wasSealed = q.isSealed
+	q.isSealed = false
+	return wasSealed, nil
+}
+
+func (q *Queue) addLocked(m Message) error {
+	if q.has(m.ID) {
 		return nil
 	}
+	if q.Journal != nil {
+		if err := q.Journal.Add(m); err != nil {
+			return err
+		}
+	}
 	q.pending = append(q.pending, m)
-	select {
-	case q.readyLocked() <- struct{}{}:
-	default: // a signal is already waiting
+	q.signalLocked()
+	return nil
+}
+
+// Restore puts back messages a Journal kept, after Open, as waiting
+// messages in the given order: the order the Journal recorded them in. It
+// does not record them again, and skips
+// those whose ID is already waiting or being delivered. A message that is
+// not valid fails Restore, which then adds none of them. A sealed Queue
+// takes them too.
+func (q *Queue) Restore(msgs []Message) error {
+	normalized := make([]Message, len(msgs))
+	for i, m := range msgs {
+		var err error
+		if normalized[i], err = normalize(m); err != nil {
+			return err
+		}
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, m := range normalized {
+		if !q.has(m.ID) {
+			q.pending = append(q.pending, m)
+		}
+	}
+	if len(normalized) > 0 {
+		q.signalLocked()
 	}
 	return nil
+}
+
+// SealIfEmpty seals the Queue if no message waits, and reports whether it
+// did: one step, so no Push falls between the check and the seal. A driver
+// calls it to decide between ending and running again: true, end (Push
+// returns ErrSealed from then on); false, messages wait for another Run.
+// Messages a hook already handed to the session do not count: the
+// conversation has them.
+func (q *Queue) SealIfEmpty() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.pending) > 0 {
+		return false
+	}
+	q.isSealed = true
+	return true
+}
+
+// Seal makes Push return ErrSealed, whether messages wait or not, for
+// example while the application stops a Run; the waiting messages stay
+// (Clear removes them).
+func (q *Queue) Seal() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.isSealed = true
+}
+
+// Reopen lets Push add messages again after a seal, and reports whether
+// the Queue was sealed: of concurrent callers (PushReopen included),
+// exactly one gets true, so only one of them starts a driver. A driver the
+// application starts for another reason (a Resume, messages Restore put
+// back) calls it first, and leaves the messages to the driver already
+// running when it gets false.
+func (q *Queue) Reopen() (wasSealed bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	wasSealed = q.isSealed
+	q.isSealed = false
+	return wasSealed
 }
 
 // Edit replaces the waiting message with the same ID, keeping its place.
@@ -140,6 +323,11 @@ func (q *Queue) Edit(m Message) error {
 	i := indexByID(q.pending, m.ID)
 	if i < 0 {
 		return fmt.Errorf("%w: %q", ErrNotPending, m.ID)
+	}
+	if q.Journal != nil {
+		if err := q.Journal.Replace(m); err != nil {
+			return err
+		}
 	}
 	q.pending[i] = m
 	return nil
@@ -155,6 +343,7 @@ func (q *Queue) Withdraw(id string) bool {
 		return false
 	}
 	q.pending = slices.Delete(q.pending, i, i+1)
+	q.removeLocked([]Message{{ID: id}})
 	return true
 }
 
@@ -173,6 +362,7 @@ func (q *Queue) Clear() []Message {
 	defer q.mu.Unlock()
 	cleared := q.pending
 	q.pending = nil
+	q.removeLocked(cleared)
 	return cleared
 }
 
@@ -205,6 +395,7 @@ func (q *Queue) Delivered(st session.State) []Message {
 		}
 		return false
 	})
+	q.removeLocked(delivered)
 	return delivered
 }
 
@@ -234,12 +425,15 @@ func (q *Queue) Flush(ctx context.Context, sess *session.Session) ([]Message, er
 		if err := sess.Do(ctx, m.send()); err != nil {
 			q.mu.Lock()
 			q.pending = slices.Concat(batch[i:], q.pending)
+			q.removeLocked(batch[:i])
 			q.mu.Unlock()
-			return delivered, err
+			return slices.Concat(delivered, batch[:i]), err
 		}
-		delivered = append(delivered, m)
 	}
-	return delivered, nil
+	q.mu.Lock()
+	q.removeLocked(batch)
+	q.mu.Unlock()
+	return slices.Concat(delivered, batch), nil
 }
 
 // take moves the waiting messages matching keep to inflight and returns
@@ -257,6 +451,29 @@ func (q *Queue) take(keep func(Message) bool) []session.Command {
 		return true
 	})
 	return cmds
+}
+
+// has reports whether a message with this ID is waiting or being delivered.
+func (q *Queue) has(id string) bool {
+	return indexByID(q.pending, id) >= 0 || indexByID(q.inflight, id) >= 0
+}
+
+func (q *Queue) signalLocked() {
+	select {
+	case q.readyLocked() <- struct{}{}:
+	default: // a signal is already waiting
+	}
+}
+
+func (q *Queue) removeLocked(msgs []Message) {
+	if q.Journal == nil || len(msgs) == 0 {
+		return
+	}
+	ids := make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+	}
+	q.Journal.Remove(ids)
 }
 
 func (q *Queue) readyLocked() chan struct{} {

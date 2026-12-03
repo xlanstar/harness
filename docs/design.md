@@ -466,6 +466,9 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 - **`extension/todo`**：清單放在工具結果的 `Detail`，從 `State.ToolResults` 讀回（4.5）。
 - **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
 - **`extension/steer`**：`Do(Send{Steer | FollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
+  - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。`SealIfEmpty` 在同一個鎖內檢查並封住 Queue，之後 `Push` 回傳 `ErrSealed`；`PushReopen` 在同一個鎖內加入訊息並解封，回報解封前是否封住，同時送來的訊息只有一個得到 true、由它開始下一個驅動者。`Reopen` 同樣回報，給因其他原因（`Resume`、`Restore` 放回的訊息）開始的驅動者：得到 false 表示已有驅動者在跑。Queue 建立後就先封住，第一則訊息才會開始驅動者。
+  - **耐久**：選用的 `Journal` 依序記錄每個變動（加入、修改、移除），重啟後以 `Restore` 依加入順序放回，所以 Journal 要保存順序（例如序號欄位）。它在 Queue 的鎖內呼叫，安全點的 hook 等著同一個鎖，所以 `Add` 應是本機的附加寫入（WAL、同一個資料庫的 outbox），不是網路往返。訊息從加入一直保留到出現在對話中為止，重送的訊息以 Send ID 去重，不會寫入兩次。它只讓訊息耐久，不讓多個 process 共用同一個 Queue：在某個 instance 送出的訊息只經由那個 instance 的 Queue 進入 Run。
+  - **跨 process 中止**：取消只透過 `ctx`（第 5 章不變量 3），Kernel 也不為此開 goroutine。`WatchAbort` 在 Kernel 外定期詢問應用程式（例如讀資料庫裡另一個 instance 設的旗標），要中止時以 `session.AbortError` 取消傳給 `Run` 或 `Drive` 的 ctx，結果與 `Abort` 相同。
 
 ### 9.12 遮蔽歷史內容
 
