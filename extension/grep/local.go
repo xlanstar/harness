@@ -63,6 +63,7 @@ func (l local) Grep(ctx context.Context, q Query) iter.Seq2[Line, error] {
 
 type searcher struct {
 	re      *regexp.Regexp
+	filter  *literalFilter    // nil: every line goes to re
 	glob    func(string) bool // nil: every file
 	context int
 	yield   func(Line, error) bool
@@ -87,6 +88,7 @@ func newSearcher(q Query, yield func(Line, error) bool) (*searcher, error) {
 	}
 	s := &searcher{
 		re:      re,
+		filter:  newLiteralFilter(pattern),
 		context: q.ContextLines,
 		yield:   yield,
 		reader:  bufio.NewReaderSize(nil, 64<<10),
@@ -102,6 +104,10 @@ func newSearcher(q Query, yield func(Line, error) bool) (*searcher, error) {
 
 func (s *searcher) matchesGlob(path string) bool {
 	return s.glob == nil || s.glob(path)
+}
+
+func (s *searcher) matches(line []byte) bool {
+	return (s.filter == nil || s.filter.mayMatch(line)) && s.re.Match(line)
 }
 
 // searchNamedFile searches the file the model named, at root. Unlike a
@@ -184,7 +190,7 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 		}
 		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 		switch {
-		case s.re.Match(line):
+		case s.matches(line):
 			for held := range before.all() {
 				if err := emit(Line{Path: name, Num: held.num, Text: string(held.text), IsContext: true}); err != nil {
 					return err
