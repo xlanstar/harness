@@ -343,7 +343,9 @@ func (a *argsSchema) validateProperties(s map[string]any, obj map[string]any, pa
 		}
 	}
 	props, _ := s["properties"].(map[string]any)
-	for _, key := range slices.Sorted(maps.Keys(obj)) {
+	keys := slices.AppendSeq(make([]string, 0, len(obj)), maps.Keys(obj))
+	slices.Sort(keys)
+	for _, key := range keys {
 		subPath := path + "." + key
 		if propSchema, ok := props[key]; ok {
 			if err := a.validate(propSchema, obj[key], subPath); err != nil {
