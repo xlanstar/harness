@@ -158,10 +158,25 @@ func TestConvert_images(t *testing.T) {
 		part     ai.Part
 		expected string
 	}{
-		{"inline png", &Model{ID: novaID}, pngPart, "image png png"},
-		{"inline jpeg", &Model{ID: novaID}, ai.Part{Type: ai.PartImage, MediaType: "image/jpeg", Data: []byte("jpg")}, "image jpeg jpg"},
-		{"url", &Model{ID: novaID}, ai.Part{Type: ai.PartImage, URL: "https://example.com/a.png"}, "text [image: https://example.com/a.png]"},
-		{"unsupported format", &Model{ID: novaID}, ai.Part{Type: ai.PartImage, MediaType: "image/bmp", Data: []byte("bmp")}, "text [image of type image/bmp omitted]"},
+		{name: "inline png", m: &Model{ID: novaID}, part: pngPart, expected: "image png png"},
+		{
+			name:     "inline jpeg",
+			m:        &Model{ID: novaID},
+			part:     ai.Part{Type: ai.PartImage, MediaType: "image/jpeg", Data: []byte("jpg")},
+			expected: "image jpeg jpg",
+		},
+		{
+			name:     "url",
+			m:        &Model{ID: novaID},
+			part:     ai.Part{Type: ai.PartImage, URL: "https://example.com/a.png"},
+			expected: "text [image: https://example.com/a.png]",
+		},
+		{
+			name:     "unsupported format",
+			m:        &Model{ID: novaID},
+			part:     ai.Part{Type: ai.PartImage, MediaType: "image/bmp", Data: []byte("bmp")},
+			expected: "text [image of type image/bmp omitted]",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

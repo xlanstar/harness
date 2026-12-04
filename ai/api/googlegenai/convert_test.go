@@ -127,18 +127,26 @@ func TestObjectSchema(t *testing.T) {
 	tests := []struct {
 		name, schema, want string
 	}{
-		{"object", `{"type":"object","required":["a"]}`, `{"type":"object","required":["a"]}`},
-		{"spaced object", ` {"type":"object"} `, ` {"type":"object"} `},
-		{"escaped type", `{"type":"\u006fbject"}`, `{"type":"\u006fbject"}`},
-		{"exponent", `{"type":"object","maximum":1e300}`, `{"type":"object","maximum":1e300}`},
-		{"number beyond float64", `{"type":"object","maximum":1e400}`, `{"type":"object"}`},
-		{"integer beyond float64", `{"type":"object","maximum":` + strings.Repeat("9", 400) + `}`, `{"type":"object"}`},
-		{"later type", `{"type":"object","type":"string"}`, `{"type":"object"}`},
-		{"other case", `{"TYPE":"object"}`, `{"TYPE":"object","type":"object"}`},
-		{"untyped", `{"properties":{"a":{"type":"string"}}}`, `{"properties":{"a":{"type":"string"}},"type":"object"}`},
-		{"null", `null`, `{"type":"object"}`},
-		{"array", `[{"type":"object"}]`, `{"type":"object"}`},
-		{"truncated", `{"type":"object"`, `{"type":"object"}`},
+		{name: "object", schema: `{"type":"object","required":["a"]}`, want: `{"type":"object","required":["a"]}`},
+		{name: "spaced object", schema: ` {"type":"object"} `, want: ` {"type":"object"} `},
+		{name: "escaped type", schema: `{"type":"\u006fbject"}`, want: `{"type":"\u006fbject"}`},
+		{name: "exponent", schema: `{"type":"object","maximum":1e300}`, want: `{"type":"object","maximum":1e300}`},
+		{name: "number beyond float64", schema: `{"type":"object","maximum":1e400}`, want: `{"type":"object"}`},
+		{
+			name:   "integer beyond float64",
+			schema: `{"type":"object","maximum":` + strings.Repeat("9", 400) + `}`,
+			want:   `{"type":"object"}`,
+		},
+		{name: "later type", schema: `{"type":"object","type":"string"}`, want: `{"type":"object"}`},
+		{name: "other case", schema: `{"TYPE":"object"}`, want: `{"TYPE":"object","type":"object"}`},
+		{
+			name:   "untyped",
+			schema: `{"properties":{"a":{"type":"string"}}}`,
+			want:   `{"properties":{"a":{"type":"string"}},"type":"object"}`,
+		},
+		{name: "null", schema: `null`, want: `{"type":"object"}`},
+		{name: "array", schema: `[{"type":"object"}]`, want: `{"type":"object"}`},
+		{name: "truncated", schema: `{"type":"object"`, want: `{"type":"object"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

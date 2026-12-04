@@ -25,26 +25,30 @@ func TestThinkingConfig(t *testing.T) {
 		thinking ai.Thinking
 		want     *genai.ThinkingConfig
 	}{
-		{"gemini-3-flash-preview", ai.ThinkingDefault, &genai.ThinkingConfig{IncludeThoughts: true}},
-		{"gemini-3-flash-preview", ai.ThinkingMinimal, level(genai.ThinkingLevelMinimal)},
-		{"gemini-3-flash-preview", ai.ThinkingMax, level(genai.ThinkingLevelHigh)},
-		{"gemini-3-flash-preview", ai.ThinkingOff, off(level(genai.ThinkingLevelMinimal))}, // cannot turn off
+		{id: "gemini-3-flash-preview", thinking: ai.ThinkingDefault, want: &genai.ThinkingConfig{IncludeThoughts: true}},
+		{id: "gemini-3-flash-preview", thinking: ai.ThinkingMinimal, want: level(genai.ThinkingLevelMinimal)},
+		{id: "gemini-3-flash-preview", thinking: ai.ThinkingMax, want: level(genai.ThinkingLevelHigh)},
+		{
+			id:       "gemini-3-flash-preview",
+			thinking: ai.ThinkingOff,
+			want:     off(level(genai.ThinkingLevelMinimal)), // cannot turn off
+		},
 		// Pro takes low and high: medium gets the level below, minimal the
 		// lowest above.
-		{"gemini-3.1-pro-preview", ai.ThinkingMedium, level(genai.ThinkingLevelLow)},
-		{"gemini-3.1-pro-preview", ai.ThinkingMinimal, level(genai.ThinkingLevelLow)},
-		{"gemini-3.1-pro-preview", ai.ThinkingOff, off(level(genai.ThinkingLevelLow))},
-		{"gemini-3.1-pro-preview", ai.ThinkingXHigh, level(genai.ThinkingLevelHigh)},
-		{"gemini-flash-latest", ai.ThinkingMedium, level(genai.ThinkingLevelMedium)},
-		{"gemma-4-31b-it", ai.ThinkingMedium, level(genai.ThinkingLevelMinimal)},
-		{"gemini-2.5-flash", ai.ThinkingOff, off(budget(0))},
-		{"gemini-2.5-flash", ai.ThinkingMinimal, budget(128)},
-		{"gemini-2.5-flash", ai.ThinkingMax, budget(24576)},
-		{"gemini-2.5-flash-lite", ai.ThinkingMinimal, budget(512)},
-		{"gemini-2.5-pro", ai.ThinkingOff, off(budget(128))}, // cannot turn off
-		{"gemini-2.5-pro", ai.ThinkingHigh, budget(32768)},
-		{"gemini-2.0-flash", ai.ThinkingHigh, nil},
-		{"gemma-3-27b-it", ai.ThinkingDefault, nil},
+		{id: "gemini-3.1-pro-preview", thinking: ai.ThinkingMedium, want: level(genai.ThinkingLevelLow)},
+		{id: "gemini-3.1-pro-preview", thinking: ai.ThinkingMinimal, want: level(genai.ThinkingLevelLow)},
+		{id: "gemini-3.1-pro-preview", thinking: ai.ThinkingOff, want: off(level(genai.ThinkingLevelLow))},
+		{id: "gemini-3.1-pro-preview", thinking: ai.ThinkingXHigh, want: level(genai.ThinkingLevelHigh)},
+		{id: "gemini-flash-latest", thinking: ai.ThinkingMedium, want: level(genai.ThinkingLevelMedium)},
+		{id: "gemma-4-31b-it", thinking: ai.ThinkingMedium, want: level(genai.ThinkingLevelMinimal)},
+		{id: "gemini-2.5-flash", thinking: ai.ThinkingOff, want: off(budget(0))},
+		{id: "gemini-2.5-flash", thinking: ai.ThinkingMinimal, want: budget(128)},
+		{id: "gemini-2.5-flash", thinking: ai.ThinkingMax, want: budget(24576)},
+		{id: "gemini-2.5-flash-lite", thinking: ai.ThinkingMinimal, want: budget(512)},
+		{id: "gemini-2.5-pro", thinking: ai.ThinkingOff, want: off(budget(128))}, // cannot turn off
+		{id: "gemini-2.5-pro", thinking: ai.ThinkingHigh, want: budget(32768)},
+		{id: "gemini-2.0-flash", thinking: ai.ThinkingHigh},
+		{id: "gemma-3-27b-it", thinking: ai.ThinkingDefault},
 	} {
 		got := thinkingConfig(tc.id, tc.thinking)
 		if !sameThinkingConfig(got, tc.want) {

@@ -95,18 +95,18 @@ func valueAt(v any, path ...any) any {
 func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 var claudeStream = []streamEvent{
-	{"messageStart", `{"role":"assistant"}`},
-	{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"let me see"}}}`},
-	{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"SIG"}}}`},
-	{"contentBlockStop", `{"contentBlockIndex":0}`},
-	{"contentBlockDelta", `{"contentBlockIndex":1,"delta":{"text":"Hi"}}`},
-	{"contentBlockStop", `{"contentBlockIndex":1}`},
-	{"contentBlockStart", `{"contentBlockIndex":2,"start":{"toolUse":{"toolUseId":"t1","name":"echo"}}}`},
-	{"contentBlockDelta", `{"contentBlockIndex":2,"delta":{"toolUse":{"input":"{\"text\":"}}}`},
-	{"contentBlockDelta", `{"contentBlockIndex":2,"delta":{"toolUse":{"input":"\"x\"}"}}}`},
-	{"contentBlockStop", `{"contentBlockIndex":2}`},
-	{"messageStop", `{"stopReason":"tool_use"}`},
-	{"metadata", `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":45,"cacheReadInputTokens":5,"cacheWriteInputTokens":10},"metrics":{"latencyMs":1}}`},
+	{eventType: "messageStart", payload: `{"role":"assistant"}`},
+	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"let me see"}}}`},
+	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"SIG"}}}`},
+	{eventType: "contentBlockStop", payload: `{"contentBlockIndex":0}`},
+	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":1,"delta":{"text":"Hi"}}`},
+	{eventType: "contentBlockStop", payload: `{"contentBlockIndex":1}`},
+	{eventType: "contentBlockStart", payload: `{"contentBlockIndex":2,"start":{"toolUse":{"toolUseId":"t1","name":"echo"}}}`},
+	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":2,"delta":{"toolUse":{"input":"{\"text\":"}}}`},
+	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":2,"delta":{"toolUse":{"input":"\"x\"}"}}}`},
+	{eventType: "contentBlockStop", payload: `{"contentBlockIndex":2}`},
+	{eventType: "messageStop", payload: `{"stopReason":"tool_use"}`},
+	{eventType: "metadata", payload: `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":45,"cacheReadInputTokens":5,"cacheWriteInputTokens":10},"metrics":{"latencyMs":1}}`},
 }
 
 func TestStreamClaude(t *testing.T) {
@@ -183,7 +183,7 @@ func TestStreamClaude(t *testing.T) {
 
 func TestStream_cacheWriteRetention(t *testing.T) {
 	metadata := func(details string) streamEvent {
-		return streamEvent{"metadata", `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":40,"cacheWriteInputTokens":10` + details + `}}`}
+		return streamEvent{eventType: "metadata", payload: `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":40,"cacheWriteInputTokens":10` + details + `}}`}
 	}
 	tests := []struct {
 		name      string
@@ -202,7 +202,7 @@ func TestStream_cacheWriteRetention(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, _ := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`}, tt.metadata)
+			m, _ := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`}, tt.metadata)
 			m.ID, m.Cache = claudeID, tt.retention
 			m.Pricing = ai.Pricing{CacheWrite: 1, CacheWriteLong: 2}
 			msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}))
@@ -219,8 +219,8 @@ func TestStream_cacheWriteRetention(t *testing.T) {
 
 func TestNova(t *testing.T) {
 	m, got := serve(t,
-		streamEvent{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"ok"}}`},
-		streamEvent{"messageStop", `{"stopReason":"max_tokens"}`},
+		streamEvent{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"text":"ok"}}`},
+		streamEvent{eventType: "messageStop", payload: `{"stopReason":"max_tokens"}`},
 	)
 	m.ID = "us.amazon.nova-2-lite-v1:0"
 	m.AdditionalFields = map[string]any{"inferenceConfig": map[string]any{"topK": 20}}
@@ -273,14 +273,17 @@ func TestToolChoiceNone(t *testing.T) {
 	}{
 		// Converse has no "none" choice: without tool blocks to replay, no
 		// tools are sent at all.
-		"no tool blocks": {[]ai.Message{ai.UserText("hi")}, "null"},
+		"no tool blocks": {msgs: []ai.Message{ai.UserText("hi")}, toolConfig: "null"},
 		// The API requires the tools to replay tool blocks: they are kept,
 		// with the automatic choice, and the blocks stay blocks (the prompt
 		// cache is unchanged).
-		"tool blocks": {history, `{"tools":[{"toolSpec":{"inputSchema":{"json":{"type":"object"}},"name":"echo"}}]}`},
+		"tool blocks": {
+			msgs:       history,
+			toolConfig: `{"tools":[{"toolSpec":{"inputSchema":{"json":{"type":"object"}},"name":"echo"}}]}`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+			m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 			m.ID = "global.anthropic.claude-sonnet-4-6"
 			if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{
 				Messages:   tc.msgs,
@@ -300,7 +303,7 @@ func TestToolChoiceNone(t *testing.T) {
 }
 
 func TestNoCacheForOtherModels(t *testing.T) {
-	m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID = "meta.llama3-3-70b-instruct-v1:0"
 	if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{
 		Messages: []ai.Message{ai.SystemText("s"), ai.UserText("hi")},
@@ -317,9 +320,27 @@ func TestErrors(t *testing.T) {
 		events []streamEvent
 		want   error
 	}{
-		"overflow exception": {[]streamEvent{{"!validationException", `{"message":"Input is too long for requested model."}`}}, ai.ErrContextOverflow},
-		"truncated":          {[]streamEvent{{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"Hel"}}`}}, ai.ErrIncomplete},
-		"throttled":          {[]streamEvent{{"!throttlingException", `{"message":"Too many tokens, please wait before trying again."}`}}, ai.ErrTransient},
+		"overflow exception": {
+			events: []streamEvent{{
+				eventType: "!validationException",
+				payload:   `{"message":"Input is too long for requested model."}`,
+			}},
+			want: ai.ErrContextOverflow,
+		},
+		"truncated": {
+			events: []streamEvent{{
+				eventType: "contentBlockDelta",
+				payload:   `{"contentBlockIndex":0,"delta":{"text":"Hel"}}`,
+			}},
+			want: ai.ErrIncomplete,
+		},
+		"throttled": {
+			events: []streamEvent{{
+				eventType: "!throttlingException",
+				payload:   `{"message":"Too many tokens, please wait before trying again."}`,
+			}},
+			want: ai.ErrTransient,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _ := serve(t, tc.events...)
@@ -383,7 +404,7 @@ func TestAPIError(t *testing.T) {
 		t.Errorf("APIError = %+v, want %+v and the SDK's error", *apiErr, want)
 	}
 
-	m, _ = serve(t, streamEvent{"!throttlingException", `{"message":"slow down"}`})
+	m, _ = serve(t, streamEvent{eventType: "!throttlingException", payload: `{"message":"slow down"}`})
 	m.ID = "x"
 	_, err = ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 	apiErr, ok = errors.AsType[*ai.APIError](err)
@@ -433,7 +454,7 @@ func TestBreak(t *testing.T) {
 }
 
 func TestToolIDsAndBlankText(t *testing.T) {
-	m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID = "us.amazon.nova-pro-v1:0"
 	call := ai.ToolCall{ID: "functions.bash:0", Name: "bash", Args: json.RawMessage(`{}`)}
 	if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{
@@ -455,7 +476,7 @@ func TestToolIDsAndBlankText(t *testing.T) {
 }
 
 func TestClaudeReplayAndCache(t *testing.T) {
-	m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID, m.Cache = "us.anthropic.claude-sonnet-4-5-20250929-v1:0", cache.Long
 	img := ai.Part{Type: ai.PartImage, MediaType: "image/png", Data: []byte("x")}
 	call := ai.ToolCall{ID: "t0", Name: "shot", Args: json.RawMessage(`{}`)}
@@ -493,7 +514,7 @@ func TestGPTAndOtherModels(t *testing.T) {
 		"openai.gpt-oss-120b-1:0": `{"reasoning_effort":"low"}`,
 		"openai.gpt-5.5":          `{"reasoning":{"effort":"low"}}`,
 	} {
-		m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+		m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 		m.ID, m.TextOnly = id, true
 		img := ai.Part{Type: ai.PartImage, MediaType: "image/png", Data: []byte("x")}
 		if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{
@@ -518,7 +539,7 @@ func TestGPTAndOtherModels(t *testing.T) {
 }
 
 func TestMaxImages(t *testing.T) {
-	m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID, m.Compat.MaxImages = "us.amazon.nova-pro-v1:0", 1
 	img := ai.Part{Type: ai.PartImage, MediaType: "image/png", Data: []byte("x")}
 	if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{
@@ -537,7 +558,7 @@ func TestStopErrorsAndRegion(t *testing.T) {
 	// Guardrails and content filters refuse; other unknown stops are plain
 	// errors.
 	for reason, isRefusal := range map[string]bool{"guardrail_intervened": true, "content_filtered": true, "some_new_reason": false} {
-		m, _ := serve(t, streamEvent{"contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"x"}}`}, streamEvent{"messageStop", `{"stopReason":"` + reason + `"}`})
+		m, _ := serve(t, streamEvent{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"text":"x"}}`}, streamEvent{eventType: "messageStop", payload: `{"stopReason":"` + reason + `"}`})
 		m.ID = "x"
 		msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 		if err == nil || !strings.Contains(err.Error(), reason) {
@@ -552,7 +573,7 @@ func TestStopErrorsAndRegion(t *testing.T) {
 	}
 
 	// An inference profile ARN sets the region.
-	m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID = "arn:aws:bedrock:eu-west-3:123456789012:application-inference-profile/abc"
 	m.BaseURL = ""
 	m.Options = []func(*bedrockruntime.Options){func(o *bedrockruntime.Options) {
@@ -568,7 +589,7 @@ func TestStopErrorsAndRegion(t *testing.T) {
 
 // An invalid request fails before anything is sent.
 func TestStream_invalidRequest(t *testing.T) {
-	m, got := serve(t, streamEvent{"messageStop", `{"stopReason":"end_turn"}`})
+	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID = "x"
 	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"}}
 

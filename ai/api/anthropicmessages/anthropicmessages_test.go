@@ -85,9 +85,9 @@ func TestInfo(t *testing.T) {
 		id                     string
 		hasThinking, hasImages bool
 	}{
-		{"claude-sonnet-5-5", true, true},
-		{"claude-3-5-haiku-latest", false, true},
-		{"claude-2.1", false, false},
+		{id: "claude-sonnet-5-5", hasThinking: true, hasImages: true},
+		{id: "claude-3-5-haiku-latest", hasImages: true},
+		{id: "claude-2.1"},
 	} {
 		info := (&Model{Provider: "anthropic", ID: tc.id}).Info()
 		if info.Thinking != tc.hasThinking || info.Images != tc.hasImages || !info.Tools {
@@ -267,8 +267,11 @@ func TestStreamErrors(t *testing.T) {
 		body string
 		want error
 	}{
-		"overflow event": {"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long\"}}\n\n", ai.ErrContextOverflow},
-		"truncated":      {strings.SplitAfter(sampleStream, "\n\n")[0], ai.ErrIncomplete},
+		"overflow event": {
+			body: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long\"}}\n\n",
+			want: ai.ErrContextOverflow,
+		},
+		"truncated": {body: strings.SplitAfter(sampleStream, "\n\n")[0], want: ai.ErrIncomplete},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -294,12 +297,13 @@ func TestStopErrors(t *testing.T) {
 		isRefusal    bool
 	}{
 		"refusal": {
-			`"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"not this"}`,
-			"refusal: not this", true,
+			reason:    `"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"not this"}`,
+			want:      "refusal: not this",
+			isRefusal: true,
 		},
-		"sensitive": {`"sensitive"`, "safety filter", true},
-		"paused":    {`"pause_turn"`, "paused turn", false},
-		"unknown":   {`"compaction"`, `unknown stop reason "compaction"`, false},
+		"sensitive": {reason: `"sensitive"`, want: "safety filter", isRefusal: true},
+		"paused":    {reason: `"pause_turn"`, want: "paused turn"},
+		"unknown":   {reason: `"compaction"`, want: `unknown stop reason "compaction"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -333,11 +337,29 @@ func TestTransient(t *testing.T) {
 		body   string
 		want   bool
 	}{
-		"overloaded":   {529, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, true},
-		"rate limit":   {429, `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`, true},
-		"billing":      {400, `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}`, false},
-		"stream event": {200, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n", true},
-		"overflow":     {200, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"prompt is too long\"}}\n\n", false},
+		"overloaded": {
+			status: 529,
+			body:   `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+			want:   true,
+		},
+		"rate limit": {
+			status: 429,
+			body:   `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`,
+			want:   true,
+		},
+		"billing": {
+			status: 400,
+			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}`,
+		},
+		"stream event": {
+			status: 200,
+			body:   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+			want:   true,
+		},
+		"overflow": {
+			status: 200,
+			body:   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"prompt is too long\"}}\n\n",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var requests atomic.Int32

@@ -55,40 +55,58 @@ func TestThinking(t *testing.T) {
 	}{
 		// Budgets before Claude 4.6; max_tokens stays above the budget.
 		{
-			"claude-sonnet-4-5",
-			ai.ChatRequest{Thinking: ai.ThinkingHigh, MaxTokens: 1000},
-			[]string{`"thinking":{"budget_tokens":24576,"display":"summarized","type":"enabled"}`, `"max_tokens":28672`},
-			nil,
+			id:   "claude-sonnet-4-5",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingHigh, MaxTokens: 1000},
+			want: []string{`"thinking":{"budget_tokens":24576,"display":"summarized","type":"enabled"}`, `"max_tokens":28672`},
 		},
 		{
-			"claude-sonnet-4-5",
-			ai.ChatRequest{Thinking: ai.ThinkingHigh, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceRequired}},
-			nil,
-			[]string{`"thinking"`},
+			id:  "claude-sonnet-4-5",
+			req: ai.ChatRequest{Thinking: ai.ThinkingHigh, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceRequired}},
+			not: []string{`"thinking"`},
 		},
 		// Adaptive thinking with an effort level and summarized display.
 		{
-			"claude-sonnet-5-5",
-			ai.ChatRequest{Thinking: ai.ThinkingLow},
-			[]string{`"thinking":{"display":"summarized","type":"adaptive"}`, `"output_config":{"effort":"low"}`},
-			[]string{"budget_tokens"},
+			id:   "claude-sonnet-5-5",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingLow},
+			want: []string{`"thinking":{"display":"summarized","type":"adaptive"}`, `"output_config":{"effort":"low"}`},
+			not:  []string{"budget_tokens"},
 		},
 		// Adaptive thinking accepts forced tool calls.
 		{
-			"claude-opus-4-7",
-			ai.ChatRequest{Thinking: ai.ThinkingHigh, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "t"}},
-			[]string{`"type":"adaptive"`, `"effort":"high"`},
-			nil,
+			id:   "claude-opus-4-7",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingHigh, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "t"}},
+			want: []string{`"type":"adaptive"`, `"effort":"high"`},
 		},
 		// Efforts above high, where the model takes them.
-		{"claude-opus-4-7", ai.ChatRequest{Thinking: ai.ThinkingMax}, []string{`"output_config":{"effort":"max"}`}, nil},
-		{"claude-sonnet-4-6", ai.ChatRequest{Thinking: ai.ThinkingXHigh}, []string{`"output_config":{"effort":"high"}`}, nil},
+		{
+			id:   "claude-opus-4-7",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingMax},
+			want: []string{`"output_config":{"effort":"max"}`},
+		},
+		{
+			id:   "claude-sonnet-4-6",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingXHigh},
+			want: []string{`"output_config":{"effort":"high"}`},
+		},
 		// Off: between_tools on Sonnet 5.5, disabled on Sonnet 5.
-		{"claude-sonnet-5-5", ai.ChatRequest{Thinking: ai.ThinkingOff}, []string{`"thinking":{"type":"between_tools"}`}, []string{"display"}},
-		{"claude-sonnet-5", ai.ChatRequest{Thinking: ai.ThinkingOff}, []string{`"thinking":{"type":"disabled"}`}, nil},
+		{
+			id:   "claude-sonnet-5-5",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingOff},
+			want: []string{`"thinking":{"type":"between_tools"}`},
+			not:  []string{"display"},
+		},
+		{
+			id:   "claude-sonnet-5",
+			req:  ai.ChatRequest{Thinking: ai.ThinkingOff},
+			want: []string{`"thinking":{"type":"disabled"}`},
+		},
 		// Default: Claude 5 thinks anyway, so only the display is set.
-		{"claude-sonnet-5-5", ai.ChatRequest{}, []string{`"thinking":{"display":"summarized","type":"adaptive"}`}, []string{"output_config"}},
-		{"claude-opus-4-8", ai.ChatRequest{}, nil, []string{`"thinking"`, "output_config"}},
+		{
+			id:   "claude-sonnet-5-5",
+			want: []string{`"thinking":{"display":"summarized","type":"adaptive"}`},
+			not:  []string{"output_config"},
+		},
+		{id: "claude-opus-4-8", not: []string{`"thinking"`, "output_config"}},
 	} {
 		got := body(tc.id, tc.req)
 		for _, w := range tc.want {
@@ -113,17 +131,42 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 		want []string // substrings of the body
 		not  []string
 	}{
-		{"claude 3 takes both", "claude-3-5-haiku-latest", sampling, []string{`"temperature":0.2`, `"top_p":0.9`, `"stop_sequences":["END"]`}, []string{"prompt_cache_key", `"k"`}},
-		{"claude 4 takes temperature", "claude-sonnet-4-5", sampling, []string{`"temperature":0.2`}, []string{"top_p"}},
-		{"thinking drops sampling", "claude-sonnet-4-5", withThinking(sampling, ai.ThinkingHigh), []string{`"stop_sequences":["END"]`}, []string{"temperature", "top_p"}},
-		{"current models drop sampling", "claude-opus-4-8", sampling, []string{`"stop_sequences":["END"]`}, []string{"temperature", "top_p"}},
 		{
-			"output schema beside the effort", "claude-sonnet-5-5",
-			ai.ChatRequest{Thinking: ai.ThinkingLow, OutputSchema: &ai.OutputSchema{
+			name: "claude 3 takes both",
+			id:   "claude-3-5-haiku-latest",
+			req:  sampling,
+			want: []string{`"temperature":0.2`, `"top_p":0.9`, `"stop_sequences":["END"]`},
+			not:  []string{"prompt_cache_key", `"k"`},
+		},
+		{
+			name: "claude 4 takes temperature",
+			id:   "claude-sonnet-4-5",
+			req:  sampling,
+			want: []string{`"temperature":0.2`},
+			not:  []string{"top_p"},
+		},
+		{
+			name: "thinking drops sampling",
+			id:   "claude-sonnet-4-5",
+			req:  withThinking(sampling, ai.ThinkingHigh),
+			want: []string{`"stop_sequences":["END"]`},
+			not:  []string{"temperature", "top_p"},
+		},
+		{
+			name: "current models drop sampling",
+			id:   "claude-opus-4-8",
+			req:  sampling,
+			want: []string{`"stop_sequences":["END"]`},
+			not:  []string{"temperature", "top_p"},
+		},
+		{
+			name: "output schema beside the effort",
+			id:   "claude-sonnet-5-5",
+			req: ai.ChatRequest{Thinking: ai.ThinkingLow, OutputSchema: &ai.OutputSchema{
 				Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`),
 			}},
-			[]string{`"output_config":{"effort":"low","format":{"schema":{"properties":{"a":{"type":"string"}},"type":"object"},"type":"json_schema"}}`},
-			[]string{"answer"},
+			want: []string{`"output_config":{"effort":"low","format":{"schema":{"properties":{"a":{"type":"string"}},"type":"object"},"type":"json_schema"}}`},
+			not:  []string{"answer"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,18 +220,26 @@ func TestObjectSchema(t *testing.T) {
 	tests := []struct {
 		name, schema, want string
 	}{
-		{"object", `{"type":"object","required":["a"]}`, `{"type":"object","required":["a"]}`},
-		{"spaced object", ` {"type":"object"} `, ` {"type":"object"} `},
-		{"escaped type", `{"type":"\u006fbject"}`, `{"type":"\u006fbject"}`},
-		{"exponent", `{"type":"object","maximum":1e300}`, `{"type":"object","maximum":1e300}`},
-		{"number beyond float64", `{"type":"object","maximum":1e400}`, `{"type":"object"}`},
-		{"integer beyond float64", `{"type":"object","maximum":` + strings.Repeat("9", 400) + `}`, `{"type":"object"}`},
-		{"later type", `{"type":"object","type":"string"}`, `{"type":"object"}`},
-		{"other case", `{"TYPE":"object"}`, `{"TYPE":"object","type":"object"}`},
-		{"untyped", `{"properties":{"a":{"type":"string"}}}`, `{"properties":{"a":{"type":"string"}},"type":"object"}`},
-		{"null", `null`, `{"type":"object"}`},
-		{"array", `[{"type":"object"}]`, `{"type":"object"}`},
-		{"truncated", `{"type":"object"`, `{"type":"object"}`},
+		{name: "object", schema: `{"type":"object","required":["a"]}`, want: `{"type":"object","required":["a"]}`},
+		{name: "spaced object", schema: ` {"type":"object"} `, want: ` {"type":"object"} `},
+		{name: "escaped type", schema: `{"type":"\u006fbject"}`, want: `{"type":"\u006fbject"}`},
+		{name: "exponent", schema: `{"type":"object","maximum":1e300}`, want: `{"type":"object","maximum":1e300}`},
+		{name: "number beyond float64", schema: `{"type":"object","maximum":1e400}`, want: `{"type":"object"}`},
+		{
+			name:   "integer beyond float64",
+			schema: `{"type":"object","maximum":` + strings.Repeat("9", 400) + `}`,
+			want:   `{"type":"object"}`,
+		},
+		{name: "later type", schema: `{"type":"object","type":"string"}`, want: `{"type":"object"}`},
+		{name: "other case", schema: `{"TYPE":"object"}`, want: `{"TYPE":"object","type":"object"}`},
+		{
+			name:   "untyped",
+			schema: `{"properties":{"a":{"type":"string"}}}`,
+			want:   `{"properties":{"a":{"type":"string"}},"type":"object"}`,
+		},
+		{name: "null", schema: `null`, want: `{"type":"object"}`},
+		{name: "array", schema: `[{"type":"object"}]`, want: `{"type":"object"}`},
+		{name: "truncated", schema: `{"type":"object"`, want: `{"type":"object"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -133,12 +133,12 @@ func TestModel_Info(t *testing.T) {
 		id          string
 		hasThinking bool
 	}{
-		{"gemini-3.1-pro-preview", true},
-		{"gemini-2.5-flash", true},
-		{"gemini-2.0-flash", false},
-		{"gemini-flash-latest", true},
-		{"gemma-4-31b-it", true},
-		{"gemma-3-27b-it", false},
+		{id: "gemini-3.1-pro-preview", hasThinking: true},
+		{id: "gemini-2.5-flash", hasThinking: true},
+		{id: "gemini-2.0-flash"},
+		{id: "gemini-flash-latest", hasThinking: true},
+		{id: "gemma-4-31b-it", hasThinking: true},
+		{id: "gemma-3-27b-it"},
 	} {
 		info := (&Model{Provider: testProvider, ID: tc.id}).Info()
 		if info.Thinking != tc.hasThinking || !info.Images || !info.Documents || !info.Tools {
@@ -294,15 +294,48 @@ func TestModel_Stream_stopReasons(t *testing.T) {
 		wantErr     error // nil: an error that is not a refusal, when want is ""
 		wantMessage string
 	}{
-		{"max tokens", `{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"MAX_TOKENS"}]}`, ai.StopLength, nil, ""},
-		{"safety", `{"candidates":[{"finishReason":"SAFETY"}]}`, "", ai.ErrRefused, "SAFETY"},
-		{"recitation", `{"candidates":[{"finishReason":"RECITATION"}]}`, "", ai.ErrRefused, "RECITATION"},
-		{"prohibited", `{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}`, "", ai.ErrRefused, "PROHIBITED_CONTENT"},
-		{"blocklist", `{"candidates":[{"finishReason":"BLOCKLIST"}]}`, "", ai.ErrRefused, "BLOCKLIST"},
-		{"blocked prompt", `{"promptFeedback":{"blockReason":"SAFETY","blockReasonMessage":"unsafe"}}`, "", ai.ErrRefused, "unsafe"},
-		{"malformed call", `{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`, "", nil, "MALFORMED_FUNCTION_CALL"},
-		{"unknown", `{"candidates":[{"finishReason":"NEW_REASON"}]}`, "", nil, "NEW_REASON"},
-		{"no reason", `{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}`, "", ai.ErrIncomplete, ""},
+		{
+			name:     "max tokens",
+			response: `{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"MAX_TOKENS"}]}`,
+			want:     ai.StopLength,
+		},
+		{
+			name:        "safety",
+			response:    `{"candidates":[{"finishReason":"SAFETY"}]}`,
+			wantErr:     ai.ErrRefused,
+			wantMessage: "SAFETY",
+		},
+		{
+			name:        "recitation",
+			response:    `{"candidates":[{"finishReason":"RECITATION"}]}`,
+			wantErr:     ai.ErrRefused,
+			wantMessage: "RECITATION",
+		},
+		{
+			name:        "prohibited",
+			response:    `{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}`,
+			wantErr:     ai.ErrRefused,
+			wantMessage: "PROHIBITED_CONTENT",
+		},
+		{
+			name:        "blocklist",
+			response:    `{"candidates":[{"finishReason":"BLOCKLIST"}]}`,
+			wantErr:     ai.ErrRefused,
+			wantMessage: "BLOCKLIST",
+		},
+		{
+			name:        "blocked prompt",
+			response:    `{"promptFeedback":{"blockReason":"SAFETY","blockReasonMessage":"unsafe"}}`,
+			wantErr:     ai.ErrRefused,
+			wantMessage: "unsafe",
+		},
+		{
+			name:        "malformed call",
+			response:    `{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`,
+			wantMessage: "MALFORMED_FUNCTION_CALL",
+		},
+		{name: "unknown", response: `{"candidates":[{"finishReason":"NEW_REASON"}]}`, wantMessage: "NEW_REASON"},
+		{name: "no reason", response: `{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}`, wantErr: ai.ErrIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := server(t, sse(tc.response))
@@ -413,8 +446,8 @@ func TestModel_Stream_maxRetries(t *testing.T) {
 		maxRetries *int
 		want       int32
 	}{
-		{"sdk default", nil, 1},
-		{"one retry", new(1), 2},
+		{name: "sdk default", want: 1},
+		{name: "one retry", maxRetries: new(1), want: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
