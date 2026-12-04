@@ -283,19 +283,26 @@ func isAssistant(t *testing.T, st session.Step) bool {
 
 func TestModels_Model(t *testing.T) {
 	t.Parallel()
-	p, client := start(t, Reply("summary"))
+	p, client := start(t, Reply("summary"), Reply("summary"))
 	m := llmproxy.Models{Client: client, Models: []ai.ModelInfo{large}, Scope: "conv-1"}.Model(small)
 
 	if m.Info() != small {
 		t.Errorf("Info() = %+v, want %+v", m.Info(), small)
 	}
-	text, _, err := ai.Complete(t.Context(), m, ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}})
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
+	text, _, err := ai.Complete(t.Context(), m, req)
 	if err != nil || text != "summary" {
 		t.Fatalf("Complete() = %q, %v", text, err)
 	}
-	// Outside a session's model call there is no step to key the call by.
-	if got := p.received(); len(got) != 1 || got[0] != (receivedCall{model: small.ID}) {
-		t.Errorf("calls = %+v, want one to %s without a key", got, small.ID)
+	auxiliary := agent.WithStep(t.Context(), agent.StepInfo{StepID: "s1", Purpose: "compact"})
+	if _, _, err := ai.Complete(auxiliary, m, req); err != nil {
+		t.Fatal(err)
+	}
+	// Outside a session's model call there is no step to key the call by;
+	// an auxiliary call is keyed apart from the agent's call on its step.
+	want := []receivedCall{{model: small.ID}, {model: small.ID, key: "conv-1/compact/s1"}}
+	if got := p.received(); !slices.Equal(got, want) {
+		t.Errorf("calls = %+v, want %+v", got, want)
 	}
 }
 
@@ -391,8 +398,10 @@ func TestKey(t *testing.T) {
 		expected string
 	}{
 		{"scope and step", inCall, "conv", "conv/s1"},
+		{"purpose", agent.WithStep(t.Context(), agent.StepInfo{StepID: "s1", Purpose: "compact"}), "conv", "conv/compact/s1"},
 		{"no scope", inCall, "", ""},
 		{"no step", t.Context(), "conv", ""},
+		{"purpose without step", agent.WithStep(t.Context(), agent.StepInfo{Purpose: "compact"}), "conv", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

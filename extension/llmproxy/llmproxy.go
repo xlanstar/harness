@@ -35,18 +35,23 @@
 // answer was recorded, the recovered call carries the same key, and a proxy
 // that records its answers replays it instead of charging for it again.
 //
+// An auxiliary call an extension makes on its own behalf, such as a
+// compaction summary, may follow the same step as the agent's call after
+// it; its purpose (agent.StepInfo.Purpose) goes between Scope and the step,
+// so that the proxy neither replays the summary as the agent's answer nor
+// refuses the agent's call while the summary runs. The agent's own calls
+// have no purpose and keep the key Scope/step.
+//
 // A classifier, image or embedding call made by a tool is keyed by the
-// tool call's
-// step (agent.StepFrom): a tool that makes more than one such call must
-// set each model's Key to tell them apart, or the proxy answers the second
-// from the record of the first when their requests are alike, and refuses
-// it (proxy.CodeInProgress) while the first runs.
+// tool call's step (agent.StepFrom): a tool that makes more than one such
+// call must set each model's Key to tell them apart, or the proxy answers
+// the second from the record of the first when their requests are alike,
+// and refuses it (proxy.CodeInProgress) while the first runs.
 //
 // Step IDs are content addressed, so two conversations that start alike
 // share them: Scope (a conversation ID, for example) keeps their keys
 // apart. Without Scope no key is sent. Calls outside a session's model
-// call, such as the compactor's summaries, carry no step and go without a
-// key.
+// call carry no step and go without a key.
 //
 // # Errors
 //
@@ -153,11 +158,17 @@ func (m Models) keyFunc() func(ctx context.Context) string {
 }
 
 // Key returns the idempotency key of the model call made with ctx: scope,
-// then the step the call follows. It is empty without a scope or a step.
+// then the call's purpose if it has one, then the step the call follows.
+// It is empty without a scope or a step.
 func Key(ctx context.Context, scope string) string {
-	step := agent.StepFrom(ctx).StepID
-	if scope == "" || step == "" {
+	info := agent.StepFrom(ctx)
+	if scope == "" || info.StepID == "" {
 		return ""
 	}
-	return scope + "/" + step
+	// Without a purpose the key keeps its original form, so that calls
+	// recorded before purposes existed still replay.
+	if info.Purpose == "" {
+		return scope + "/" + info.StepID
+	}
+	return scope + "/" + info.Purpose + "/" + info.StepID
 }

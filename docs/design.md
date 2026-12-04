@@ -412,7 +412,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 - **分層**：協定在 `ai/proxy`，只用標準函式庫，proxy 服務只 import `ai` module 就能實作；`extension/llmproxy` 負責註冊模型與冪等鍵。冪等鍵需要 `agent.StepFrom`，而 `ai` 不能 import `agent`，所以 `ai/proxy` 只留一個 key 函式給上層填入。認證、路由、配額與計量屬於 proxy 自己。
 - **協定直接傳 `ai` 型別**，thinking signature、tool call、實際的 provider 與用量都不會在轉換中遺失；錯誤碼在 client 端還原成 `ai` 的錯誤標記，retry 不必認得 proxy。provider、failover 與重試都在 proxy 內，client 只送邏輯模型，不要再包 `ai/retry`。
-- **冪等鍵** = Scope + StepID：Agent 在 proxy 回答之後、記錄之前 crash 時，恢復後的呼叫帶同一個鍵，proxy 可以重播，不必重複呼叫 provider 或重複計量。Step ID 是內容定址的，開頭相同的兩段對話會共用，所以要用 Scope（例如對話 ID）分開；沒有 Scope 時不送鍵：寧可不重播，也不要重播錯的回答。
+- **冪等鍵** = Scope + StepID：Agent 在 proxy 回答之後、記錄之前 crash 時，恢復後的呼叫帶同一個鍵，proxy 可以重播，不必重複呼叫 provider 或重複計量。Step ID 是內容定址的，開頭相同的兩段對話會共用，所以要用 Scope（例如對話 ID）分開；沒有 Scope 時不送鍵：寧可不重播，也不要重播錯的回答。輔助呼叫（例如 compaction 摘要）可能與 Agent 下一個呼叫接續同一個 Step，鍵在 Scope 與 StepID 之間加上 `Purpose`，proxy 才不會把摘要當成 Agent 的回答重播，或在摘要進行中拒絕 Agent 的呼叫；沒有 Purpose 時鍵不變，已記錄的呼叫照樣重播。
 - **暫時性失敗**：帶錯誤 frame 的回覆由 proxy 的錯誤碼決定，不看 HTTP 狀態（配額的 429 不是暫時性）；沒有 frame 的回覆來自 proxy 前面的 gateway，與 provider 的失敗共用規則。
 
 ### 9.2 工具
