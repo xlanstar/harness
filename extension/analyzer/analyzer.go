@@ -35,6 +35,7 @@
 package analyzer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"iter"
@@ -66,10 +67,11 @@ type Analyzer struct {
 	// auxiliary call is labeled by its purpose (agent.StepInfo.Purpose)
 	// instead.
 	Label string
-	// Models is ignored: the context window comes from the session's
-	// effective model (session.ModelInfoFrom).
+	// Models gives, by the session's model ref, the context window of an
+	// agent's call whose model reports none; otherwise the window comes
+	// from the session's effective model (session.ModelInfoFrom).
 	//
-	// Deprecated: Leave it unset.
+	// Deprecated: Set ContextWindow in the info of the session's models.
 	Models map[string]ai.ModelInfo
 }
 
@@ -103,6 +105,7 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 				return a.Recorder.observe(ctx, src, req, next)
 			}
 			st := session.StateFrom(ctx)
+			info.ContextWindow = cmp.Or(info.ContextWindow, a.Models[st.Model].ContextWindow)
 			src := callSource{
 				scope:    a.Scope,
 				label:    label,

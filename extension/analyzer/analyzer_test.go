@@ -197,6 +197,51 @@ func TestModelRef(t *testing.T) {
 	}
 }
 
+// TestDeprecatedModelsWindow checks that the deprecated Analyzer.Models
+// still gives the window of a session model that reports none, and does not
+// override one that does.
+func TestDeprecatedModelsWindow(t *testing.T) {
+	unknown := Script(Reply("1"))
+	unknown.ModelInfo.ContextWindow = 0
+	known := Script(Reply("2"))
+	known.ModelInfo.ContextWindow = 1000
+	rec := &analyzer.Recorder{}
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("unknown", unknown)
+			b.AddModel("known", known)
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{
+			"unknown": {ContextWindow: 3000},
+			"known":   {ContextWindow: 3000},
+		}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []session.Command{
+		session.Send{Msg: ai.UserText("go")},
+		session.SetModel{Ref: "known"},
+		session.Send{Msg: ai.UserText("again")},
+	} {
+		if err := sess.Do(t.Context(), cmd); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Drain(t.Context(), sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := []int{}
+	for _, r := range rec.Records() {
+		got = append(got, r.ContextWindow)
+	}
+	if want := []int{3000, 1000}; !slices.Equal(got, want) {
+		t.Fatalf("windows = %v, want %v", got, want)
+	}
+}
+
 // TestAuxiliaryCallLabel checks that a call made through session.AuxModel
 // is labeled by its purpose and compared with the previous call of that
 // purpose, without the session's model ref or sections.
