@@ -914,7 +914,8 @@ type hasher struct {
 	enc     *json.Encoder
 	last    [1]byte // the last byte written, held back
 	hasLast bool
-	msg     ai.Message // message hashes its copy here, so the copy is not allocated each time
+	digest  [sha256.Size]byte // Sum appends here: a local array would escape through hash.Hash
+	msg     ai.Message        // message hashes its copy here, so the copy is not allocated each time
 }
 
 func newHasher() *hasher {
@@ -949,13 +950,11 @@ func (h *hasher) message(m *ai.Message) string {
 func hashOf[T any](h *hasher, v *T) string {
 	h.sum.Reset()
 	h.hasLast = false
-	var sum [sha256.Size]byte
 	if err := h.enc.Encode(v); err != nil { // invalid raw JSON, as in tool arguments
-		sum = sha256.Sum256(fmt.Appendf(nil, "%#v", *v))
-	} else {
-		h.sum.Sum(sum[:0])
+		sum := sha256.Sum256(fmt.Appendf(nil, "%#v", *v))
+		return hex.EncodeToString(sum[:8])
 	}
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(h.sum.Sum(h.digest[:0])[:8])
 }
 
 func viewMessage(h string, m ai.Message) Message {
