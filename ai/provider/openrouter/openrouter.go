@@ -118,7 +118,7 @@ func (m *Model) adapter() ai.ChatModel {
 	return m.CompletionsModel()
 }
 
-// MessagesModel returns m as an Anthropic MessagesModel model, for settings the
+// MessagesModel returns m as an Anthropic Messages model, for settings the
 // Model does not carry.
 func (m *Model) MessagesModel() *anthropicmessages.Model {
 	a := &anthropicmessages.Model{
@@ -132,7 +132,7 @@ func (m *Model) MessagesModel() *anthropicmessages.Model {
 	return a
 }
 
-// CompletionsModel returns m as a Chat CompletionsModel model, for settings the
+// CompletionsModel returns m as a Chat Completions model, for settings the
 // Model does not carry.
 func (m *Model) CompletionsModel() *openaicompletions.Model {
 	c := &openaicompletions.Model{
