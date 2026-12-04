@@ -442,10 +442,7 @@ func openConversation(ctx context.Context, sessionsDir, id string, cfg conversat
 	exts = append(exts, compact.Compactor{Compact: compact.Model(compactModel), OnFailure: compactionFailed})
 	if c.recorder != nil {
 		// Last, so it sees the requests as they are sent.
-		exts = append(exts, analyzer.Analyzer{
-			Recorder: c.recorder,
-			Models:   map[string]ai.ModelInfo{"main": cfg.model.Info()},
-		})
+		exts = append(exts, analyzer.Analyzer{Recorder: c.recorder})
 	}
 	if c.sess, err = session.Open(ctx, store, session.Latest, exts...); err != nil {
 		return nil, errors.Join(err, c.closeFiles())

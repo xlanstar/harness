@@ -42,7 +42,7 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 			b.AddTool(echo())
 			return nil
 		}),
-		analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{"main": m.Info()}},
+		analyzer.Analyzer{Recorder: rec},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +125,66 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 	last := again.Records()[2]
 	if last.Seq != 3 || last.Analysis.Prefix.Status != analyzer.StatusAppend || last.Analysis.Prefix.Previous != 2 {
 		t.Fatalf("after reload = %+v", last)
+	}
+}
+
+// TestModelRef checks that session calls take the ref and context window of
+// the model they are made with, and that wrapped calls take neither from
+// the session.
+func TestModelRef(t *testing.T) {
+	small := Script(Reply("1"))
+	small.ModelInfo.ContextWindow = 1000
+	big := Script(Calls("", Call("c1", "aside", `{}`)), Reply("2"))
+	big.ByCall = true // first called in the second turn
+	big.ModelInfo.ID, big.ModelInfo.ContextWindow = "fake-big", 5000
+	sideModel := Script(Reply("aside"))
+	sideModel.ModelInfo.ContextWindow = 200
+	rec := &analyzer.Recorder{}
+	aside := Tool{ToolSpec: agent.ToolSpec{Name: "aside", Description: "Ask a side model."}, Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+		drain(rec.Wrap("side", sideModel).Stream(ctx, ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+		return agent.TextResult("ok")
+	}}
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("small", small)
+			b.AddModel("big", big)
+			b.AddTool(aside)
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []session.Command{
+		session.Send{Msg: ai.UserText("go")},
+		session.SetModel{Ref: "big"},
+		session.Send{Msg: ai.UserText("again")},
+	} {
+		if err := sess.Do(t.Context(), cmd); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Drain(t.Context(), sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type call struct {
+		label, modelRef string
+		window          int
+	}
+	var got []call
+	for _, r := range rec.Records() {
+		got = append(got, call{r.Label, r.ModelRef, r.ContextWindow})
+	}
+	want := []call{
+		{analyzer.DefaultLabel, "small", 1000},
+		{analyzer.DefaultLabel, "big", 5000},
+		{"side", "", 200},
+		{analyzer.DefaultLabel, "big", 5000},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("calls = %+v, want %+v", got, want)
 	}
 }
 

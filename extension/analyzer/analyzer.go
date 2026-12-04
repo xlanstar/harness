@@ -13,7 +13,7 @@
 //	sess, err := session.Open(ctx, store, "",
 //		assistant,
 //		compact.Compactor{Compact: compact.Model(rec.Wrap("compact", m))},
-//		analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{"main": m.Info()}}, // last
+//		analyzer.Analyzer{Recorder: rec}, // last
 //	)
 //	go http.ListenAndServe("localhost:9000", rec.Handler())
 package analyzer
@@ -41,8 +41,10 @@ type Analyzer struct {
 	// Label groups calls: a call is compared with the previous call of its
 	// label. Empty means DefaultLabel.
 	Label string
-	// Models describes the session's models by ref, for the context window;
-	// a model missing from it has an unknown window.
+	// Models is ignored: the context window comes from the session's
+	// effective model (session.ModelInfoFrom).
+	//
+	// Deprecated: Leave it unset.
 	Models map[string]ai.ModelInfo
 }
 
@@ -67,10 +69,11 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 	return func(next agent.ModelFunc) agent.ModelFunc {
 		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
 			st := session.StateFrom(ctx)
+			info, _ := session.ModelInfoFrom(ctx)
 			src := callSource{
 				label:    label,
 				modelRef: st.Model,
-				info:     a.Models[st.Model],
+				info:     info,
 				sections: st.Loadout().Sections,
 			}
 			return a.Recorder.observe(ctx, src, req, next)
@@ -94,8 +97,9 @@ type wrapped struct {
 func (w wrapped) Info() ai.ModelInfo { return w.m.Info() }
 
 func (w wrapped) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
-	// No sections: the session's sections are not this model's instructions.
-	src := callSource{label: w.label, modelRef: session.StateFrom(ctx).Model, info: w.m.Info()}
+	// No model ref or sections: the session's model and instructions are
+	// not this model's.
+	src := callSource{label: w.label, info: w.m.Info()}
 	return w.r.observe(ctx, src, req, w.m.Stream)
 }
 

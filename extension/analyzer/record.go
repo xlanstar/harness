@@ -57,7 +57,7 @@ type Record struct {
 	Seq           int64         `json:"seq"`
 	Label         string        `json:"label"`
 	Step          string        `json:"step,omitempty"`     // the step the call follows
-	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref
+	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for Recorder.Wrap calls
 	Model         string        `json:"model,omitempty"`    // requested model ID
 	Provider      string        `json:"provider,omitempty"` // provider that answered
 	AnsweredBy    string        `json:"answeredBy,omitempty"`

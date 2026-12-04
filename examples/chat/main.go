@@ -124,7 +124,7 @@ func run(ctx context.Context, opts options) (err error) {
 		// requests as they are sent.
 		exts = append(exts,
 			compact.Compactor{Compact: compact.Model(rec.Wrap("compact", model)), OnFailure: compactionFailed},
-			analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{"main": model.Info()}},
+			analyzer.Analyzer{Recorder: rec},
 		)
 	}
 	sess, err := session.Open(ctx, store, session.Latest, exts...)
