@@ -166,6 +166,58 @@ func TestStateConversationKeptWhenResultInserted(t *testing.T) {
 	}
 }
 
+// TestStateMatchesReopenedAfterEveryAppend compares the State a session
+// keeps up to date after each append with the State of the same Path
+// opened again, through context edits, results inserted out of order,
+// compactions and loadout changes.
+func TestStateMatchesReopenedAfterEveryAppend(t *testing.T) {
+	ctx := context.Background()
+	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"), Reply("end2"), Reply("end3"))
+	exts := []session.Extension{model(m), tools(ask, Echo("echo"))}
+	st := memstore.New()
+	var sess *session.Session
+	check := func(after string) {
+		t.Helper()
+		current := sess.State()
+		reopened, err := session.Open(ctx, st, current.Head, exts...)
+		if err != nil {
+			t.Fatalf("reopen after %s: %v", after, err)
+		}
+		if got, want := Snapshot(current), Snapshot(reopened.State()); got != want {
+			t.Errorf("after %s: State differs from the reopened one\n got: %s\nwant: %s", after, got, want)
+		}
+	}
+	observe := ext(func(b *session.Builder) error {
+		b.Observe(func(_ context.Context, ev agent.Event) {
+			if ev.Kind == agent.StepAppended {
+				check("appending a " + ev.StepKind + " step")
+			}
+		})
+		return nil
+	})
+	sess = open(t, st, append(slices.Clone(exts), observe)...)
+	do(t, sess, session.AppendCustom{Type: "note", Content: agent.Text("note")})
+	note := sess.State().Head
+	do(t, sess, send("u", "go"))
+	check("Send")
+	drain(t, sess)
+	do(t, sess, session.EditContext{Target: note, Omit: true})
+	check("EditContext")
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)})
+	drain(t, sess)
+	conversation := sess.State().Conversation()
+	answer := conversation[len(conversation)-1].StepID
+	do(t, sess, session.Compact{Base: sess.State().CompactionID(), FirstKeptID: answer, Summary: "summary"})
+	check("Compact")
+	do(t, sess, send("u2", "more"))
+	drain(t, sess)
+	do(t, sess, session.SetSection{Name: "extra", Text: "Be brief."}, send("u3", "again"))
+	drain(t, sess)
+	if got := roles(sess.State().Messages); got != "system,user,assistant,user,assistant,user,system,assistant" {
+		t.Fatalf("roles = %s", got)
+	}
+}
+
 func TestStateToolCalls(t *testing.T) {
 	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
 	sess := open(t, memstore.New(), model(m), tools(ask, Echo("echo")))

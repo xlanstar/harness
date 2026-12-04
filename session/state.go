@@ -197,7 +197,7 @@ func Project(path []Step, defaults Defaults) State {
 
 type projector struct {
 	head              string
-	entries           []entry // shared with States: appended to or replaced, never changed in place
+	entries           []entry // shared with States and rendered: appended to or replaced, never changed in place
 	results           []agent.ToolResult
 	loadout           *Loadout
 	model             string
@@ -227,6 +227,15 @@ type projector struct {
 	failure           string
 	turn              TurnStats
 	isBetweenTurns    bool // the last turn stopped; the next input starts a new one
+	rendered          renderedContext
+}
+
+// renderedContext is the context as state last rendered it from entries,
+// so that the rebuild after an append renders only the entries added since.
+type renderedContext struct {
+	entries  []entry      // the projector's entries it was rendered from
+	messages []ai.Message // shared with States: only appended to
+	lastRole ai.Role
 }
 
 func newProjector(defaults Defaults) *projector {
@@ -292,6 +301,7 @@ func (p *projector) apply(step Step) {
 	case KindContextEdit:
 		if body, ok := decodeStep[ContextEditBody](step); ok && body.Target != "" {
 			p.contextEdits[body.Target] = body
+			p.rendered = renderedContext{} // the edit may change any rendered message
 		}
 	case KindCustom:
 		if body, ok := decodeStep[CustomBody](step); ok {
@@ -712,20 +722,11 @@ func (p *projector) state() State {
 		loadout := p.loadout.clone()
 		st.loadout = &loadout
 	}
-	// Sized once: State is rebuilt after every append, and growing Messages
-	// by append made most of the bytes a long run allocated.
-	messages := make([]ai.Message, 0, len(p.entries))
-	for _, e := range p.entries {
-		if msg, isVisible := renderEntry(e, p.contextEdits); isVisible {
-			messages = append(messages, msg)
-		}
-		if e.kind != entryLoadout {
-			st.lastRole = e.msg.Role
-		}
+	p.renderContext()
+	if len(p.rendered.messages) > 0 {
+		st.Messages = slices.Clip(p.rendered.messages)
 	}
-	if len(messages) > 0 {
-		st.Messages = messages
-	}
+	st.lastRole = p.rendered.lastRole
 	if p.batchAssistantID != "" {
 		st.Pending = p.pendingCalls()
 		st.batch = p.unfinishedBatch()
@@ -734,6 +735,29 @@ func (p *projector) state() State {
 		st.endedIteration = p.endedIteration()
 	}
 	return st
+}
+
+// renderContext brings p.rendered up to date with p.entries. State is
+// rebuilt after every append, and rendering the whole context each time
+// made every append cost as much as the context. Entries are never changed
+// in place, so entries that still start at the same array as the rendered
+// ones extend them; anything else (a compaction, an inserted result, the
+// full loadout put in front) renders again.
+func (p *projector) renderContext() {
+	r := &p.rendered
+	isExtended := len(r.entries) > 0 && len(p.entries) >= len(r.entries) && &p.entries[0] == &r.entries[0]
+	if !isExtended {
+		*r = renderedContext{messages: make([]ai.Message, 0, len(p.entries))}
+	}
+	for _, e := range p.entries[len(r.entries):] {
+		if msg, isVisible := renderEntry(e, p.contextEdits); isVisible {
+			r.messages = append(r.messages, msg)
+		}
+		if e.kind != entryLoadout {
+			r.lastRole = e.msg.Role
+		}
+	}
+	r.entries = p.entries
 }
 
 func (p *projector) pendingCalls() []PendingCall {
