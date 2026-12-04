@@ -129,6 +129,7 @@ const fmt = n => (n ?? 0).toLocaleString();
 const pct = x => (x * 100).toFixed(x > 0 && x < 0.01 ? 2 : x > 0 && x < 0.1 ? 1 : 0) + "%";
 const hit = x => (x * 100).toFixed(2) + "%"; // cache hit rate
 const usd = x => x ? "$" + (x < 0.01 ? x.toFixed(4) : x.toFixed(3)) : "–";
+const since = ms => ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${(ms / 60000).toFixed(1)} min`;
 const inputOf = r => r.analysis.input || r.analysis.estimated;
 const visible = () => labelFilter ? records.filter(r => r.label === labelFilter) : records;
 const roleCat = role => ({ system: "system", assistant: "assistant", tool: "tool_result" })[role] || "user";
@@ -321,7 +322,9 @@ function detailView(d) {
 
   out.push(el("h3", {}, "Prefix and cache"));
   const st = STATUS[p.status] || ["", "#94a3b8"];
-  out.push(el("div", { class: "prefix", style: `--c:${st[1]}` }, prefixText(r, p)));
+  out.push(el("div", { class: "prefix", style: `--c:${st[1]}` }, prefixText(r, p),
+    el("div", { class: "muted" }, p.status === "first" ? "" : `Started ${since(p.gapMs || 0)} after #${p.previous} ended. `,
+      r.cacheKey ? `Cache key: ${r.cacheKey}` : "No cache key.")));
 
   out.push(el("h3", {}, `Messages (${d.messages.length})`,
     el("label", { class: "muted" }, el("input", { type: "checkbox", checked: sortBySize, onchange: e => { sortBySize = e.target.checked; renderDetail(true); } }), " largest first")));

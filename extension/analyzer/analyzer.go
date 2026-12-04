@@ -131,6 +131,7 @@ func (r *Recorder) observe(
 			Thinking:      req.Thinking,
 			MaxTokens:     req.MaxTokens,
 			ToolChoice:    req.ToolChoice,
+			CacheKey:      req.CacheKey,
 			Start:         time.Now(),
 		}
 		var acc ai.Accumulator

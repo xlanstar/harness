@@ -65,6 +65,7 @@ type Record struct {
 	Thinking      ai.Thinking   `json:"thinking,omitempty"`
 	MaxTokens     int           `json:"maxTokens,omitempty"`
 	ToolChoice    ai.ToolChoice `json:"toolChoice,omitzero"`
+	CacheKey      string        `json:"cacheKey,omitempty"` // ai.ChatRequest.CacheKey, which partitions OpenAI's prompt cache
 	Messages      []string      `json:"messages,omitempty"`
 	Tools         []string      `json:"tools,omitempty"`
 	Sections      []string      `json:"sections,omitempty"` // the session's instructions, in order
@@ -148,6 +149,10 @@ type Prefix struct {
 	ToolsRemoved  []string `json:"toolsRemoved,omitempty"`
 	ToolsModified []string `json:"toolsModified,omitempty"`
 	ToolsMoved    bool     `json:"toolsMoved,omitempty"` // same declarations in another order
+	// GapMS is the time from the end of the previous request to the start
+	// of this one: provider caches expire after minutes. Zero for the
+	// first request, or when the two overlapped.
+	GapMS int64 `json:"gapMs,omitempty"`
 }
 
 // Message is a recorded message. Image data and signatures are not kept,
@@ -271,6 +276,7 @@ func (p pool[T]) get(h string) (T, bool) {
 
 type lastRequest struct {
 	seq      int64
+	end      time.Time
 	messages []string
 	tools    []string
 	sections []string
@@ -408,7 +414,13 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 
 // keep stores rec, the latest request of its label.
 func (r *Recorder) keep(rec Record) {
-	r.last[rec.Label] = lastRequest{seq: rec.Seq, messages: rec.Messages, tools: rec.Tools, sections: rec.Sections}
+	r.last[rec.Label] = lastRequest{
+		seq:      rec.Seq,
+		end:      rec.Start.Add(time.Duration(rec.DurationMS) * time.Millisecond),
+		messages: rec.Messages,
+		tools:    rec.Tools,
+		sections: rec.Sections,
+	}
 	r.records = append(r.records, rec)
 	r.evict()
 }
@@ -624,7 +636,11 @@ func (a *Analysis) setUsage(u *ai.Usage, contextWindow int) {
 // msgTokens are the estimated tokens of rec's messages, toolTokens of its
 // tool declarations.
 func (r *Recorder) comparePrefix(prev lastRequest, rec Record, msgTokens []int, toolTokens int) Prefix {
-	p := Prefix{Previous: prev.seq, Kept: commonPrefixLen(prev.messages, rec.Messages)}
+	p := Prefix{
+		Previous: prev.seq,
+		Kept:     commonPrefixLen(prev.messages, rec.Messages),
+		GapMS:    max(0, rec.Start.Sub(prev.end).Milliseconds()),
+	}
 	p.Dropped = len(prev.messages) - p.Kept
 	p.Added = len(rec.Messages) - p.Kept
 	p.ToolsAdded, p.ToolsRemoved, p.ToolsModified, p.ToolsMoved = r.diffTools(prev.tools, rec.Tools)

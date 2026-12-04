@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/xlanstar/harness/agent"
 	"github.com/xlanstar/harness/ai"
@@ -329,6 +332,64 @@ func TestPrefixChanges(t *testing.T) {
 	if p.Status != analyzer.StatusToolsChanged || !p.ToolsMoved || len(p.ToolsAdded)+len(p.ToolsRemoved)+len(p.ToolsModified) != 0 {
 		t.Fatalf("tools moved = %+v", p)
 	}
+}
+
+// slowModel takes d to answer.
+type slowModel struct {
+	ai.ChatModel
+	d time.Duration
+}
+
+func (m slowModel) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	return func(yield func(ai.Chunk, error) bool) {
+		time.Sleep(m.d)
+		for c, err := range m.ChatModel.Stream(ctx, req) {
+			if !yield(c, err) {
+				return
+			}
+		}
+	}
+}
+
+// TestCacheKeyAndGap checks that a record keeps the request's cache key and
+// the time since the previous call of its label ended, also across a
+// reloaded log without these fields.
+func TestCacheKeyAndGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().Add(-time.Hour)
+		oldLog := fmt.Sprintf(`{"record":{"seq":1,"label":"x","start":%q,"durationMs":1000,"analysis":{"prefix":{"status":"first"}}}}`+"\n",
+			start.Format(time.RFC3339Nano))
+		rec := &analyzer.Recorder{}
+		if err := rec.Load(strings.NewReader(oldLog)); err != nil {
+			t.Fatal(err)
+		}
+		m := rec.Wrap("x", slowModel{ChatModel: &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true}, d: time.Second})
+		call := func(key string) analyzer.Record {
+			drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}, CacheKey: key}))
+			r := rec.Records()
+			return r[len(r)-1]
+		}
+		first := call("")
+		time.Sleep(3 * time.Minute)
+		second := call("session-1")
+
+		loaded := rec.Records()[0]
+		if loaded.CacheKey != "" || loaded.Analysis.Prefix.GapMS != 0 {
+			t.Fatalf("loaded = %+v", loaded)
+		}
+		if first.CacheKey != "" || first.Analysis.Prefix.GapMS != (time.Hour-time.Second).Milliseconds() {
+			t.Fatalf("first after the loaded one = %+v", first)
+		}
+		if second.CacheKey != "session-1" || second.Analysis.Prefix.GapMS != (3*time.Minute).Milliseconds() {
+			t.Fatalf("second = %+v", second)
+		}
+
+		// The first call of a label has no gap, whatever other labels did.
+		drain(rec.Wrap("y", Script(Reply("ok"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
+		if p := rec.Records()[3].Analysis.Prefix; p.Status != analyzer.StatusFirst || p.GapMS != 0 {
+			t.Fatalf("first of another label = %+v", p)
+		}
+	})
 }
 
 func TestErrorsAndAborts(t *testing.T) {
