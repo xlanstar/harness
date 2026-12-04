@@ -204,7 +204,7 @@ func TestAuxiliaryCallLabel(t *testing.T) {
 			b.AddSection("system", "You are a test.")
 			return nil
 		}),
-		analyzer.Analyzer{Recorder: rec, Label: "main"},
+		analyzer.Analyzer{Recorder: rec, Scope: "conv-1", Label: "main"},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +238,9 @@ func TestAuxiliaryCallLabel(t *testing.T) {
 		{"compact", "", 2},
 	} {
 		r := records[i]
+		if r.Scope != "conv-1" {
+			t.Errorf("record %d scope = %q, want the analyzer's", i, r.Scope)
+		}
 		if r.Label != want.label || r.ModelRef != want.modelRef || r.Analysis.Prefix.Previous != want.previous {
 			t.Errorf("record %d = label %q, model ref %q, previous %d; want %+v",
 				i, r.Label, r.ModelRef, r.Analysis.Prefix.Previous, want)
@@ -249,6 +252,62 @@ func TestAuxiliaryCallLabel(t *testing.T) {
 		if isSummary && (r.ContextWindow != 200 || r.Step == "") {
 			t.Errorf("summary %d = window %d, step %q; want the summarizer's window and a step", i, r.ContextWindow, r.Step)
 		}
+	}
+}
+
+// TestScopes checks that two conversations sharing a Recorder and starting
+// alike, so with the same step IDs, are each compared within their scope.
+func TestScopes(t *testing.T) {
+	rec := &analyzer.Recorder{}
+	openSession := func(scope string) *session.Session {
+		t.Helper()
+		sess, err := session.Open(t.Context(), memstore.New(), "",
+			ext(func(b *session.Builder) error {
+				b.AddModel("main", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+				return nil
+			}),
+			analyzer.Analyzer{Recorder: rec, Scope: scope},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	turn := func(sess *session.Session, text string) {
+		t.Helper()
+		if err := sess.Do(t.Context(), session.Send{ID: text, Msg: ai.UserText(text)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Drain(t.Context(), sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := openSession("a"), openSession("b")
+	turn(a, "go")
+	turn(b, "go")
+	turn(a, "again")
+	turn(b, "again")
+
+	type call struct {
+		scope    string
+		status   analyzer.Status
+		previous int64
+	}
+	var got []call
+	for _, r := range rec.Records() {
+		got = append(got, call{r.Scope, r.Analysis.Prefix.Status, r.Analysis.Prefix.Previous})
+	}
+	want := []call{
+		{"a", analyzer.StatusFirst, 0},
+		{"b", analyzer.StatusFirst, 0},
+		{"a", analyzer.StatusAppend, 1},
+		{"b", analyzer.StatusAppend, 2},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("calls = %+v, want %+v", got, want)
+	}
+	if first := rec.Records(); first[0].Step != first[1].Step {
+		t.Fatalf("steps %q and %q differ: the conversations do not start alike", first[0].Step, first[1].Step)
 	}
 }
 
@@ -537,5 +596,31 @@ func TestLoadAfterTornLine(t *testing.T) {
 	bad := append(bytes.Clone(log.Bytes()), "{\"rec{\"a\":1}\n{}\n"...)
 	if err := (&analyzer.Recorder{}).Load(bytes.NewReader(bad)); err == nil {
 		t.Fatal("malformed line loaded")
+	}
+}
+
+// TestLoadLogWithoutScope checks that the records of a log written before
+// scopes load with an empty scope, so the next call without a scope is
+// compared with them and a call of a scope is not.
+func TestLoadLogWithoutScope(t *testing.T) {
+	oldLog := `{"record":{"seq":1,"label":"agent","start":"2025-01-01T00:00:00Z","durationMs":10,"analysis":{"prefix":{"status":"first"}}}}` + "\n"
+	rec := &analyzer.Recorder{}
+	if err := rec.Load(strings.NewReader(oldLog)); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := rec.Records()[0]; loaded.Scope != "" {
+		t.Fatalf("loaded scope = %q", loaded.Scope)
+	}
+	call := func(scope string) analyzer.Prefix {
+		model := analyzer.Analyzer{Recorder: rec, Scope: scope}.Middleware()(Script(Reply("ok")).Stream)
+		drain(model(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
+		r := rec.Records()
+		return r[len(r)-1].Analysis.Prefix
+	}
+	if p := call("conv-1"); p.Status != analyzer.StatusFirst {
+		t.Fatalf("call of a scope = %+v, want first", p)
+	}
+	if p := call(""); p.Status != analyzer.StatusAppend || p.Previous != 1 {
+		t.Fatalf("call without a scope = %+v, want compared with the loaded record", p)
 	}
 }

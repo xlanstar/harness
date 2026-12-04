@@ -69,6 +69,7 @@ details summary { cursor: pointer; }
 <body>
 <header>
   <h1>LLM calls</h1>
+  <label>Scope <select id="scope"><option value="">all</option></select></label>
   <label>Label <select id="label"><option value="">all</option></select></label>
   <label><input type="checkbox" id="follow" checked> follow latest</label>
   <span id="totals" class="muted"></span>
@@ -100,9 +101,10 @@ const STATUS = {
 };
 const MAX_CLIENT_RECORDS = 5000;
 
-let records = [], lastSeq = 0, selected = null, labelFilter = "", sortBySize = false;
+// scopeFilter is null for all scopes: "" is the scope of calls without one.
+let records = [], lastSeq = 0, selected = null, scopeFilter = null, labelFilter = "", sortBySize = false;
 const details = new Map();
-const labels = new Set();
+const scopes = new Set(), labels = new Set();
 const $ = id => document.getElementById(id);
 
 function el(tag, attrs, ...kids) {
@@ -131,7 +133,8 @@ const hit = x => (x * 100).toFixed(2) + "%"; // cache hit rate
 const usd = x => x ? "$" + (x < 0.01 ? x.toFixed(4) : x.toFixed(3)) : "–";
 const since = ms => ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${(ms / 60000).toFixed(1)} min`;
 const inputOf = r => r.analysis.input || r.analysis.estimated;
-const visible = () => labelFilter ? records.filter(r => r.label === labelFilter) : records;
+const visible = () => records.filter(r =>
+  (scopeFilter == null || (r.scope || "") === scopeFilter) && (!labelFilter || r.label === labelFilter));
 const roleCat = role => ({ system: "system", assistant: "assistant", tool: "tool_result" })[role] || "user";
 const badge = (text, color) => el("span", { class: "badge", style: `--c:${color}` }, text);
 
@@ -147,6 +150,13 @@ function select(seq) {
   render();
 }
 
+function addScope(scope) {
+  if (scopes.has(scope)) return;
+  scopes.add(scope);
+  // "=" keeps the empty scope apart from "all".
+  $("scope").append(el("option", { value: "=" + scope }, scope || "(none)"));
+}
+
 function addLabel(label) {
   if (labels.has(label)) return;
   labels.add(label);
@@ -159,7 +169,7 @@ async function poll() {
     if (res.ok) {
       const list = await res.json();
       if (list.length) {
-        for (const r of list) { records.push(r); lastSeq = r.seq; addLabel(r.label); }
+        for (const r of list) { records.push(r); lastSeq = r.seq; addScope(r.scope || ""); addLabel(r.label); }
         if (records.length > MAX_CLIENT_RECORDS) records = records.slice(-MAX_CLIENT_RECORDS);
         followLatest();
         render();
@@ -294,7 +304,7 @@ function card(title, value, sub) {
 function detailView(d) {
   const r = d.record, a = r.analysis, u = r.usage || {}, p = a.prefix;
   const out = [];
-  out.push(el("h2", {}, `#${r.seq} · ${r.label} · ${r.answeredBy || r.model || r.modelRef || "model"}`,
+  out.push(el("h2", {}, `#${r.seq} · ${r.scope ? r.scope + " · " : ""}${r.label} · ${r.answeredBy || r.model || r.modelRef || "model"}`,
     r.provider ? el("span", { class: "muted" }, " via " + r.provider) : null, " ", statusBadges(r)));
   if (r.error) out.push(el("div", { class: "banner err" }, "Error: " + r.error));
   if (r.aborted) out.push(el("div", { class: "banner" }, "The caller stopped reading before the end of the stream."));
@@ -355,7 +365,7 @@ function prefixText(r, p) {
   let s;
   switch (p.status) {
     case "first":
-      s = "First call of this label: there is nothing to compare with.";
+      s = "First call of this scope and label: there is nothing to compare with.";
       break;
     case "append":
       s = `Compared with #${p.previous}: all ${fmt(p.kept)} previous messages are unchanged and ${p.added} were added. ` +
@@ -483,6 +493,7 @@ function toolsView(tools, p) {
   return box;
 }
 
+$("scope").addEventListener("change", e => { scopeFilter = e.target.value ? e.target.value.slice(1) : null; followLatest(); render(); });
 $("label").addEventListener("change", e => { labelFilter = e.target.value; followLatest(); render(); });
 $("follow").addEventListener("change", () => { followLatest(); render(); });
 addEventListener("resize", renderChart);

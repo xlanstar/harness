@@ -39,7 +39,7 @@ const (
 )
 
 // Status summarizes how a request relates to the previous request of its
-// label.
+// scope and label.
 type Status string
 
 // Statuses.
@@ -55,6 +55,7 @@ const (
 // Recorder.Section.
 type Record struct {
 	Seq           int64         `json:"seq"`
+	Scope         string        `json:"scope,omitempty"` // the conversation (Analyzer.Scope); empty without one, as in older logs
 	Label         string        `json:"label"`
 	Step          string        `json:"step,omitempty"`     // the step the call follows
 	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for auxiliary and Recorder.Wrap calls
@@ -116,7 +117,7 @@ const (
 )
 
 // SectionChange is how a section changed since the previous request of
-// the label.
+// the scope and label.
 type SectionChange string
 
 // Section changes. An unchanged section, or one of a first request, has
@@ -135,7 +136,8 @@ type SectionStat struct {
 	Change   SectionChange   `json:"change,omitempty"`
 }
 
-// Prefix compares a request with the previous request of its label.
+// Prefix compares a request with the previous request of its scope and
+// label.
 type Prefix struct {
 	Status   Status `json:"status"`
 	Previous int64  `json:"previous,omitempty"` // seq of the previous request
@@ -206,7 +208,8 @@ func (s Section) missing() bool { return s.Name == "" }
 // Recorder keeps the latest model calls. Messages, tool declarations and
 // sections are stored once however many requests repeat them. Set the
 // fields before the first call. A Recorder is safe for concurrent use and
-// may serve several sessions; give each its own label.
+// may serve several sessions; give each its own Analyzer.Scope, or their
+// calls are compared with each other's.
 type Recorder struct {
 	Max int // records kept; default DefaultMax
 	// Log, when set, receives every record as JSON Lines, written while the
@@ -221,8 +224,8 @@ type Recorder struct {
 	messages pool[Message]
 	tools    pool[Tool]
 	sections pool[Section]
-	last     map[string]lastRequest // by label
-	logged   map[string]bool        // hashes already in Log
+	last     map[callGroup]lastRequest
+	logged   map[string]bool // hashes already in Log
 	logErr   error
 	// needsNewline is set when the loaded log does not end in a newline, as
 	// after a crash: the next write starts with one, so its first line is
@@ -274,6 +277,9 @@ func (p pool[T]) get(h string) (T, bool) {
 	return e.v, true
 }
 
+// callGroup identifies the calls a call is compared with.
+type callGroup struct{ scope, label string }
+
 type lastRequest struct {
 	seq      int64
 	end      time.Time
@@ -295,7 +301,7 @@ func (r *Recorder) init() {
 		r.messages = pool[Message]{}
 		r.tools = pool[Tool]{}
 		r.sections = pool[Section]{}
-		r.last = map[string]lastRequest{}
+		r.last = map[callGroup]lastRequest{}
 		r.logged = map[string]bool{}
 	}
 }
@@ -413,9 +419,9 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 	r.keep(rec)
 }
 
-// keep stores rec, the latest request of its label.
+// keep stores rec, the latest request of its group.
 func (r *Recorder) keep(rec Record) {
-	r.last[rec.Label] = lastRequest{
+	r.last[groupOf(rec)] = lastRequest{
 		seq:      rec.Seq,
 		end:      rec.Start.Add(time.Duration(rec.DurationMS) * time.Millisecond),
 		messages: rec.Messages,
@@ -425,6 +431,8 @@ func (r *Recorder) keep(rec Record) {
 	r.records = append(r.records, rec)
 	r.evict()
 }
+
+func groupOf(rec Record) callGroup { return callGroup{scope: rec.Scope, label: rec.Label} }
 
 func (r *Recorder) evict() {
 	limit := r.Max
@@ -474,7 +482,8 @@ func (r *Recorder) writeLog(lines []logLine) {
 }
 
 // Load adds the records of a log written by a Recorder, so the page shows
-// them and the next call of a label is compared with the last loaded one.
+// them and the next call of a scope and label is compared with the last
+// loaded one.
 // Load before the first call. Lines cut off by a crash are ignored.
 // Messages, tools and sections read are taken as already in Log, so load
 // the log that Log appends to.
@@ -607,7 +616,7 @@ func (r *Recorder) analyze(rec Record, sections []SectionStat) Analysis {
 
 	a.setUsage(rec.Usage, rec.ContextWindow)
 
-	prev, ok := r.last[rec.Label]
+	prev, ok := r.last[groupOf(rec)]
 	if !ok {
 		a.Prefix = Prefix{Status: StatusFirst, Added: len(rec.Messages)}
 		return a
@@ -633,7 +642,7 @@ func (a *Analysis) setUsage(u *ai.Usage, contextWindow int) {
 	}
 }
 
-// comparePrefix compares rec with prev, the previous request of its label.
+// comparePrefix compares rec with prev, the previous request of its group.
 // msgTokens are the estimated tokens of rec's messages, toolTokens of its
 // tool declarations.
 func (r *Recorder) comparePrefix(prev lastRequest, rec Record, msgTokens []int, toolTokens int) Prefix {

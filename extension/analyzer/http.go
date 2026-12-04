@@ -56,6 +56,7 @@ func resolve[T poolValue](p pool[T], hashes []string) []*T {
 //
 //	GET /                    the page
 //	GET /api/records?after=N records after seq N, without message, tool and section hashes
+//	    &scope=S             only those of scope S (empty S: those without a scope)
 //	GET /api/records/{seq}   a Detail
 //
 // The page uses relative URLs, so it can be mounted under a prefix with
@@ -68,8 +69,9 @@ func (r *Recorder) Handler() http.Handler {
 		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("GET /api/records", func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
 		var after int64
-		if s := req.URL.Query().Get("after"); s != "" {
+		if s := q.Get("after"); s != "" {
 			n, err := strconv.ParseInt(s, 10, 64)
 			if err != nil {
 				http.Error(w, "bad after", http.StatusBadRequest)
@@ -77,7 +79,12 @@ func (r *Recorder) Handler() http.Handler {
 			}
 			after = n
 		}
-		writeJSON(w, r.summariesAfter(after))
+		matches := func(Record) bool { return true }
+		if q.Has("scope") {
+			scope := q.Get("scope")
+			matches = func(rec Record) bool { return rec.Scope == scope }
+		}
+		writeJSON(w, r.summariesAfter(after, matches))
 	})
 	mux.HandleFunc("GET /api/records/{seq}", func(w http.ResponseWriter, req *http.Request) {
 		seq, err := strconv.ParseInt(req.PathValue("seq"), 10, 64)
@@ -95,9 +102,9 @@ func (r *Recorder) Handler() http.Handler {
 	return mux
 }
 
-// summariesAfter returns the records after seq without their message, tool
-// and section hashes.
-func (r *Recorder) summariesAfter(seq int64) []Record {
+// summariesAfter returns the records after seq that match, without their
+// message, tool and section hashes.
+func (r *Recorder) summariesAfter(seq int64, matches func(Record) bool) []Record {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Not find(seq+1): it overflows for the largest seq.
@@ -105,8 +112,11 @@ func (r *Recorder) summariesAfter(seq int64) []Record {
 	if isFound {
 		i++
 	}
-	list := make([]Record, 0, len(r.records)-i)
+	list := []Record{}
 	for _, rec := range r.records[i:] {
+		if !matches(rec) {
+			continue
+		}
 		rec.Messages, rec.Tools, rec.Sections = nil, nil, nil
 		list = append(list, rec)
 	}

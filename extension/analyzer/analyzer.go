@@ -5,8 +5,8 @@
 //
 // A Recorder keeps the calls; Analyzer is the extension that feeds it,
 // with the agent's calls and those extensions make through
-// session.AuxModel, such as the compactor's. Recorder.Wrap feeds it from
-// models that do not go through the session's model middleware.
+// session.AuxModel, such as the compactor's. A call is compared with the
+// previous call of its conversation (Analyzer.Scope) and kind (its label).
 // Recorder.Handler serves a web page with the analysis. The recorded
 // requests hold the whole conversation: serve the page on a trusted
 // address only.
@@ -15,7 +15,7 @@
 //	sess, err := session.Open(ctx, store, "",
 //		assistant,
 //		compact.Compactor{Compact: compact.Model(m)},
-//		analyzer.Analyzer{Recorder: rec}, // last
+//		analyzer.Analyzer{Recorder: rec, Scope: conversationID}, // last
 //	)
 //	go http.ListenAndServe("localhost:9000", rec.Handler())
 package analyzer
@@ -40,9 +40,15 @@ const DefaultLabel = "agent"
 // transient changes of other middleware.
 type Analyzer struct {
 	Recorder *Recorder
-	// Label groups the agent's calls: a call is compared with the previous
-	// call of its label. Empty means DefaultLabel. An auxiliary call is
-	// labeled by its purpose (agent.StepInfo.Purpose) instead.
+	// Scope identifies the conversation, as llmproxy.Models.Scope does: a
+	// call is compared with the previous call of its scope and label only.
+	// Step IDs are content addressed, so two conversations that start alike
+	// cannot be told apart without it. Give each session a Recorder serves
+	// its own.
+	Scope string
+	// Label groups the agent's calls. Empty means DefaultLabel. An
+	// auxiliary call is labeled by its purpose (agent.StepInfo.Purpose)
+	// instead.
 	Label string
 	// Models is ignored: the context window comes from the session's
 	// effective model (session.ModelInfoFrom).
@@ -73,13 +79,15 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
 			info, _ := session.ModelInfoFrom(ctx)
 			// An auxiliary call is compared with the previous call of its
-			// purpose, not with the agent's. As for a Recorder.Wrap call, the
-			// session's model and instructions are not its own.
+			// purpose, not with the agent's. The session's model and
+			// instructions are not its own.
 			if purpose := agent.StepFrom(ctx).Purpose; purpose != "" {
-				return a.Recorder.observe(ctx, callSource{label: purpose, info: info}, req, next)
+				src := callSource{scope: a.Scope, label: purpose, info: info}
+				return a.Recorder.observe(ctx, src, req, next)
 			}
 			st := session.StateFrom(ctx)
 			src := callSource{
+				scope:    a.Scope,
 				label:    label,
 				modelRef: st.Model,
 				info:     info,
@@ -90,10 +98,13 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 	}
 }
 
-// Wrap returns m recording its calls under label, for models called outside
-// the session's model middleware. Do not wrap a model whose calls an
-// Analyzer already records, such as compact.Model's, or they are recorded
-// twice.
+// Wrap returns m recording its calls under label, with an empty scope, for
+// models called outside the session's model middleware. Do not wrap a
+// model whose calls an Analyzer already records, such as compact.Model's,
+// or they are recorded twice.
+//
+// Deprecated: Call the model through session.AuxModel, which an Analyzer
+// records with its Scope, labeled by the purpose.
 func (r *Recorder) Wrap(label string, m ai.ChatModel) ai.ChatModel {
 	return wrapped{r: r, label: label, m: m}
 }
@@ -115,6 +126,7 @@ func (w wrapped) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Ch
 
 // callSource describes where a recorded call comes from.
 type callSource struct {
+	scope    string
 	label    string
 	modelRef string
 	info     ai.ModelInfo
@@ -133,6 +145,7 @@ func (r *Recorder) observe(
 ) iter.Seq2[ai.Chunk, error] {
 	return func(yield func(ai.Chunk, error) bool) {
 		rec := Record{
+			Scope:         src.scope,
 			Label:         src.label,
 			Step:          agent.StepFrom(ctx).StepID,
 			ModelRef:      src.modelRef,

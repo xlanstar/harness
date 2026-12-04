@@ -3,6 +3,7 @@ package analyzer_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -106,6 +107,56 @@ func TestHandler_RecordsAfter(t *testing.T) {
 			}
 			if tt.expectedCode != http.StatusOK {
 				return
+			}
+			var list []analyzer.Record
+			if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil {
+				t.Fatal(err)
+			}
+			seqs := []int64{}
+			for _, r := range list {
+				seqs = append(seqs, r.Seq)
+			}
+			if !slices.Equal(seqs, tt.expectedSeqs) {
+				t.Errorf("seqs %v, want %v", seqs, tt.expectedSeqs)
+			}
+		})
+	}
+}
+
+func TestHandler_RecordsScope(t *testing.T) {
+	var log strings.Builder
+	for seq, scope := range []string{"a", "b", "", "a"} {
+		line := fmt.Sprintf(`{"record":{"seq":%d,"scope":%q,"label":"agent","start":"2025-01-01T00:00:00Z","durationMs":1,"analysis":{"prefix":{"status":"first"}}}}`,
+			seq+1, scope)
+		log.WriteString(line + "\n")
+	}
+	rec := &analyzer.Recorder{}
+	if err := rec.Load(strings.NewReader(log.String())); err != nil {
+		t.Fatal(err)
+	}
+	handler := rec.Handler()
+
+	tests := []struct {
+		name         string
+		query        string
+		expectedSeqs []int64
+	}{
+		{name: "no scope lists all", query: "", expectedSeqs: []int64{1, 2, 3, 4}},
+		{name: "one scope", query: "?scope=a", expectedSeqs: []int64{1, 4}},
+		{name: "empty scope lists those without one", query: "?scope=", expectedSeqs: []int64{3}},
+		{name: "unknown scope", query: "?scope=c", expectedSeqs: []int64{}},
+		{name: "scope and after", query: "?scope=a&after=1", expectedSeqs: []int64{4}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/records"+tt.query, nil)
+			res := httptest.NewRecorder()
+
+			handler.ServeHTTP(res, req)
+
+			if res.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", res.Code, res.Body)
 			}
 			var list []analyzer.Record
 			if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil {
