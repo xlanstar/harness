@@ -96,7 +96,9 @@
 //
 //	tool.MustNew(agent.ToolSpec{
 //		Name:   "set_level",
-//		Schema: json.RawMessage(`{"type":"object","properties":{"level":{"type":"string","enum":["debug","info"]}},"required":["level"],"additionalProperties":false}`),
+//		Schema: json.RawMessage(`{"type":"object",` +
+//			`"properties":{"level":{"type":"string","enum":["debug","info"]}},` +
+//			`"required":["level"],"additionalProperties":false}`),
 //	}, func(ctx context.Context, in struct {
 //		Level string `json:"level"`
 //	}) (string, error) {

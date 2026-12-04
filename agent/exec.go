@@ -543,7 +543,12 @@ func (e *Executor) runGates(ctx context.Context, s *slot, from int, resume *resu
 
 // gatedArgs returns the arguments a gate replaced, validated again, or args
 // unchanged.
-func (e *Executor) gatedArgs(spec ToolSpec, gate string, verdict Verdict, args json.RawMessage) (json.RawMessage, error) {
+func (e *Executor) gatedArgs(
+	spec ToolSpec,
+	gate string,
+	verdict Verdict,
+	args json.RawMessage,
+) (json.RawMessage, error) {
 	if verdict.Args == nil {
 		return args, nil
 	}

@@ -19,7 +19,8 @@ func BenchmarkValidateArgs(b *testing.B) {
 		"content":{"type":"string"},
 		"tags":{"type":"array","items":{"type":"string","enum":["a","b","c","d"]}}
 	},"required":["path","mode"],"additionalProperties":false}`)
-	args := json.RawMessage(`{"path":"src/main/app.go","mode":"patch","offset":10,"limit":200,"content":"hello world","tags":["c","d"]}`)
+	args := json.RawMessage(`{"path":"src/main/app.go","mode":"patch","offset":10,"limit":200,` +
+		`"content":"hello world","tags":["c","d"]}`)
 	b.ReportAllocs()
 	for b.Loop() {
 		if err := agent.ValidateArgs(schema, args); err != nil {
