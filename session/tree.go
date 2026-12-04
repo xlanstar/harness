@@ -118,8 +118,10 @@ func LatestLeaf(steps []Step, id string) string {
 	latest := id
 	inBranch := map[string]bool{}
 	for step, isRoot := range treeSteps(steps) {
+		isTarget := step.ID == id
+		isAnyTreeRoot := id == Root && isRoot
 		isDescendant := !isRoot && inBranch[step.ParentID]
-		if step.ID == id || (id == Root && isRoot) || isDescendant {
+		if isTarget || isAnyTreeRoot || isDescendant {
 			inBranch[step.ID] = true
 			latest = step.ID
 		}
@@ -216,7 +218,8 @@ func Turns(path []Step) []Turn {
 		}
 		last := &turns[len(turns)-1]
 		last.EndID = step.ID
-		if isMessage && body.Msg.Role == ai.RoleAssistant && body.Msg.Text() != "" {
+		isAssistant := isMessage && body.Msg.Role == ai.RoleAssistant
+		if isAssistant && body.Msg.Text() != "" {
 			last.Answer = body.Msg.Text()
 		}
 	}

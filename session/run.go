@@ -626,7 +626,9 @@ func (r *runner) applyIterationCommands(ctx context.Context, cmds []Command, it 
 		if err != nil {
 			return total, err
 		}
-		if eff.shouldEnd && r.endedBy == nil && len(it.Pending) == 0 {
+		isFirstEnd := eff.shouldEnd && r.endedBy == nil
+		isSuspending := len(it.Pending) > 0
+		if isFirstEnd && !isSuspending {
 			body := SettledBody{Reason: cmp.Or(eff.endReason, agent.ReasonEnd)}
 			if _, err := r.session.appendStep(ctx, r, KindSettled, body); err != nil {
 				return total, err

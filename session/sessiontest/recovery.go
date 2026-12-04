@@ -128,7 +128,9 @@ func runScenario(ctx context.Context, store session.Store, sc Scenario, isRecove
 		}
 	}
 	for _, input := range sc.Inputs {
-		if err := sess.Do(ctx, input); err != nil && (!isRecovering || errors.Is(err, ErrCrash)) {
+		err := sess.Do(ctx, input)
+		isAlreadyApplied := isRecovering && !errors.Is(err, ErrCrash)
+		if err != nil && !isAlreadyApplied {
 			return err
 		}
 	}
