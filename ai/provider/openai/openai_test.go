@@ -263,12 +263,30 @@ func TestConstructorsHeaderTimeout(t *testing.T) {
 		client *http.Client
 		want   time.Duration
 	}{
-		"New":            {New("k", "gpt-5.5").HTTPClient, httpclient.ResponseHeaderTimeout},
-		"NewCompletions": {NewCompletions("k", "gpt-5.5").HTTPClient, httpclient.ResponseHeaderTimeout},
-		"NewCompatible":  {NewCompatible("http://localhost/v1", "", "qwen").HTTPClient, httpclient.ResponseHeaderTimeout},
-		"NewImages":      {NewImages("k", "gpt-image-1").HTTPClient, httpclient.ResultTimeout},
-		"NewEmbeddings":  {NewEmbeddings("k", "text-embedding-3-small").HTTPClient, httpclient.ResultTimeout},
-		"NewClassifier":  {NewClassifier("k", "gpt-6-luna").HTTPClient, httpclient.ResultTimeout},
+		"New": {
+			client: New("k", "gpt-5.5").HTTPClient,
+			want:   httpclient.ResponseHeaderTimeout,
+		},
+		"NewCompletions": {
+			client: NewCompletions("k", "gpt-5.5").HTTPClient,
+			want:   httpclient.ResponseHeaderTimeout,
+		},
+		"NewCompatible": {
+			client: NewCompatible("http://localhost/v1", "", "qwen").HTTPClient,
+			want:   httpclient.ResponseHeaderTimeout,
+		},
+		"NewImages": {
+			client: NewImages("k", "gpt-image-1").HTTPClient,
+			want:   httpclient.ResultTimeout,
+		},
+		"NewEmbeddings": {
+			client: NewEmbeddings("k", "text-embedding-3-small").HTTPClient,
+			want:   httpclient.ResultTimeout,
+		},
+		"NewClassifier": {
+			client: NewClassifier("k", "gpt-6-luna").HTTPClient,
+			want:   httpclient.ResultTimeout,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tr, ok := tc.client.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != tc.want {

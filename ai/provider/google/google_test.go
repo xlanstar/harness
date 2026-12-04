@@ -39,9 +39,9 @@ func TestNew(t *testing.T) {
 		apiKey  string
 		wantKey string
 	}{
-		"key":            {[]string{"GEMINI_API_KEY", "g"}, "k", "k"},
-		"gemini key":     {[]string{"GEMINI_API_KEY", "g", "GOOGLE_API_KEY", "o"}, "", "g"},
-		"google api key": {[]string{"GOOGLE_API_KEY", "o"}, "", "o"},
+		"key":            {env: []string{"GEMINI_API_KEY", "g"}, apiKey: "k", wantKey: "k"},
+		"gemini key":     {env: []string{"GEMINI_API_KEY", "g", "GOOGLE_API_KEY", "o"}, wantKey: "g"},
+		"google api key": {env: []string{"GOOGLE_API_KEY", "o"}, wantKey: "o"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env(t, append(tc.env, "GOOGLE_GEMINI_BASE_URL", srv.URL)...)

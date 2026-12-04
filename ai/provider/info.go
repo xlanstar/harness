@@ -38,23 +38,23 @@ func editChatInfo(m ai.ChatModel, edit func(*ai.ModelInfo)) ai.ChatModel {
 	info := editedInfo(m, edit)
 	switch a := m.(type) {
 	case *anthropicmessages.Model:
-		chatLimits{&a.ContextWindow, &a.MaxOutput, &a.Pricing}.set(info)
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 	case *openairesponses.Model:
-		chatLimits{&a.ContextWindow, &a.MaxOutput, &a.Pricing}.set(info)
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 		a.Reasoning = info.Thinking
 	case *openaicompletions.Model:
-		chatLimits{&a.ContextWindow, &a.MaxOutput, &a.Pricing}.set(info)
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 		a.Reasoning, a.TextOnly, a.Documents = info.Thinking, !info.Images, info.Documents
 	case *openrouter.Model:
-		chatLimits{&a.ContextWindow, &a.MaxOutput, &a.Pricing}.set(info)
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 		a.TextOnly = !info.Images
 	case *bedrockconverse.Model:
-		chatLimits{&a.ContextWindow, &a.MaxOutput, &a.Pricing}.set(info)
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 		a.TextOnly = !info.Images
 	case *googlegenai.Model:
-		chatLimits{&a.ContextWindow, &a.MaxOutput, &a.Pricing}.set(info)
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 	}
-	return chatWithInfo{m, info}
+	return chatWithInfo{ChatModel: m, info: info}
 }
 
 func editClassifierInfo(m ai.ClassifierModel, edit func(*ai.ModelInfo)) ai.ClassifierModel {
@@ -67,19 +67,19 @@ func editClassifierInfo(m ai.ClassifierModel, edit func(*ai.ModelInfo)) ai.Class
 	case *systemone.Model:
 		a.Pricing = info.Pricing
 	}
-	return classifierWithInfo{m, info}
+	return classifierWithInfo{ClassifierModel: m, info: info}
 }
 
 func editImageInfo(m *openaiimages.Model, edit func(*ai.ModelInfo)) ai.ImageModel {
 	info := editedInfo(m, edit)
 	m.Pricing = info.Pricing
-	return imageWithInfo{m, info}
+	return imageWithInfo{ImageModel: m, info: info}
 }
 
 func editEmbeddingInfo(m *openaiembeddings.Model, edit func(*ai.ModelInfo)) ai.EmbeddingModel {
 	info := editedInfo(m, edit)
 	m.ContextWindow, m.Pricing = info.ContextWindow, info.Pricing
-	return embeddingWithInfo{m, info}
+	return embeddingWithInfo{EmbeddingModel: m, info: info}
 }
 
 type chatWithInfo struct {

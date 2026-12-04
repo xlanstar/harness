@@ -63,8 +63,8 @@ func TestAPIByModel(t *testing.T) {
 		path, auth, key string
 		cost            float64
 	}{
-		"anthropic/claude-sonnet-4.6": {"/api/v1/messages", "", "router-key", 0.01},
-		"google/gemini-3-pro":         {"/api/v1/chat/completions", "Bearer router-key", "", 0.02},
+		"anthropic/claude-sonnet-4.6": {path: "/api/v1/messages", key: "router-key", cost: 0.01},
+		"google/gemini-3-pro":         {path: "/api/v1/chat/completions", auth: "Bearer router-key", cost: 0.02},
 	} {
 		m := New("", id)
 		m.BaseURL, m.Routing = srv.URL+"/api/v1", routing

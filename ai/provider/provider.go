@@ -382,9 +382,9 @@ func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
 
 func classifierProviderWithKey() (string, error) {
 	for _, p := range []struct{ name, env string }{
-		{OpenAI, "OPENAI_API_KEY"},
-		{TypeSafe, "TYPESAFE_API_KEY"},
-		{OpenRouter, "OPENROUTER_API_KEY"},
+		{name: OpenAI, env: "OPENAI_API_KEY"},
+		{name: TypeSafe, env: "TYPESAFE_API_KEY"},
+		{name: OpenRouter, env: "OPENROUTER_API_KEY"},
 	} {
 		if os.Getenv(p.env) != "" {
 			return p.name, nil
@@ -594,13 +594,13 @@ func WithInfo(edit func(*ai.ModelInfo)) Option {
 
 func providerWithKey() (string, error) {
 	for _, p := range []struct{ name, env string }{
-		{Anthropic, "ANTHROPIC_API_KEY"},
-		{OpenAI, "OPENAI_API_KEY"},
-		{OpenRouter, "OPENROUTER_API_KEY"},
-		{Azure, "AZURE_OPENAI_API_KEY"},
-		{Bedrock, "AWS_BEARER_TOKEN_BEDROCK"},
-		{Google, "GEMINI_API_KEY"},
-		{Google, "GOOGLE_API_KEY"},
+		{name: Anthropic, env: "ANTHROPIC_API_KEY"},
+		{name: OpenAI, env: "OPENAI_API_KEY"},
+		{name: OpenRouter, env: "OPENROUTER_API_KEY"},
+		{name: Azure, env: "AZURE_OPENAI_API_KEY"},
+		{name: Bedrock, env: "AWS_BEARER_TOKEN_BEDROCK"},
+		{name: Google, env: "GEMINI_API_KEY"},
+		{name: Google, env: "GOOGLE_API_KEY"},
 	} {
 		if os.Getenv(p.env) != "" {
 			return p.name, nil

@@ -242,13 +242,21 @@ func TestFromEnvPicksFirstKey(t *testing.T) {
 		env  []string
 		want string // provider of the model
 	}{
-		{"anthropic first", []string{"ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o"}, provider.Anthropic},
-		{"openai", []string{"OPENAI_API_KEY", "o", "OPENROUTER_API_KEY", "r"}, provider.OpenAI},
-		{"openrouter", []string{"OPENROUTER_API_KEY", "r", "AZURE_OPENAI_API_KEY", "z"}, provider.OpenRouter},
-		{"azure", []string{"AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res", "AWS_BEARER_TOKEN_BEDROCK", "b"}, provider.Azure},
-		{"bedrock", []string{"AWS_BEARER_TOKEN_BEDROCK", "b", "GEMINI_API_KEY", "g"}, provider.Bedrock},
-		{"gemini key", []string{"GEMINI_API_KEY", "g"}, provider.Google},
-		{"google api key", []string{"GOOGLE_API_KEY", "o"}, provider.Google},
+		{name: "anthropic first", env: []string{"ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o"}, want: provider.Anthropic},
+		{name: "openai", env: []string{"OPENAI_API_KEY", "o", "OPENROUTER_API_KEY", "r"}, want: provider.OpenAI},
+		{
+			name: "openrouter",
+			env:  []string{"OPENROUTER_API_KEY", "r", "AZURE_OPENAI_API_KEY", "z"},
+			want: provider.OpenRouter,
+		},
+		{
+			name: "azure",
+			env:  []string{"AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res", "AWS_BEARER_TOKEN_BEDROCK", "b"},
+			want: provider.Azure,
+		},
+		{name: "bedrock", env: []string{"AWS_BEARER_TOKEN_BEDROCK", "b", "GEMINI_API_KEY", "g"}, want: provider.Bedrock},
+		{name: "gemini key", env: []string{"GEMINI_API_KEY", "g"}, want: provider.Google},
+		{name: "google api key", env: []string{"GOOGLE_API_KEY", "o"}, want: provider.Google},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env(t, tc.env...)

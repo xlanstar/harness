@@ -40,7 +40,7 @@ func TestNew(t *testing.T) {
 	type got struct{ path, auth, key string }
 	var g got
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g = got{r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("x-api-key")}
+		g = got{path: r.URL.Path, auth: r.Header.Get("Authorization"), key: r.Header.Get("x-api-key")}
 		w.Header().Set("content-type", "text/event-stream")
 		_, _ = io.WriteString(w, sampleStream)
 	}))
@@ -50,9 +50,19 @@ func TestNew(t *testing.T) {
 		apiKey string
 		want   got
 	}{
-		"key":        {[]string{"ANTHROPIC_AUTH_TOKEN", "tok"}, "k", got{"/v1/messages", "", "k"}},
-		"env key":    {[]string{"ANTHROPIC_API_KEY", "env", "ANTHROPIC_AUTH_TOKEN", "tok"}, "", got{"/v1/messages", "", "env"}},
-		"auth token": {[]string{"ANTHROPIC_AUTH_TOKEN", "tok"}, "", got{"/v1/messages", "Bearer tok", ""}},
+		"key": {
+			env:    []string{"ANTHROPIC_AUTH_TOKEN", "tok"},
+			apiKey: "k",
+			want:   got{path: "/v1/messages", key: "k"},
+		},
+		"env key": {
+			env:  []string{"ANTHROPIC_API_KEY", "env", "ANTHROPIC_AUTH_TOKEN", "tok"},
+			want: got{path: "/v1/messages", key: "env"},
+		},
+		"auth token": {
+			env:  []string{"ANTHROPIC_AUTH_TOKEN", "tok"},
+			want: got{path: "/v1/messages", auth: "Bearer tok"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env(t, append(tc.env, "ANTHROPIC_BASE_URL", srv.URL)...)
