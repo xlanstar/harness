@@ -65,7 +65,8 @@ func Prepare(msgs []ai.Message, o Options) []ai.Message {
 				})
 			}
 		}
-		pending, answered = nil, map[string]bool{}
+		pending = nil
+		clear(answered)
 		out = append(out, held...)
 		held = nil
 	}
@@ -122,7 +123,7 @@ func (o Options) mapMessage(m ai.Message, images *imageOmission) ai.Message {
 	if o.ToolID != nil && m.ToolCallID != "" {
 		m.ToolCallID = o.ToolID(m.ToolCallID)
 	}
-	mapsCallIDs := o.ToolID != nil && slices.ContainsFunc(m.Content, isToolCall)
+	mapsCallIDs := o.ToolID != nil && slices.ContainsFunc(m.Content, o.changesCallID)
 	omitsImages := images.left > 0 && slices.ContainsFunc(m.Content, isImage)
 	omitsDocuments := o.NoDocuments && slices.ContainsFunc(m.Content, isDocument)
 	if !mapsCallIDs && !omitsImages && !omitsDocuments {
@@ -151,7 +152,12 @@ func (o Options) mapMessage(m ai.Message, images *imageOmission) ai.Message {
 	return m
 }
 
-func isToolCall(p ai.Part) bool { return p.ToolCall != nil }
+// changesCallID reports whether ToolID changes the ID of p's tool call.
+// Most IDs are already in the API's form, and their messages are then
+// kept rather than copied on every request.
+func (o Options) changesCallID(p ai.Part) bool {
+	return p.ToolCall != nil && o.ToolID(p.ToolCall.ID) != p.ToolCall.ID
+}
 
 func isImage(p ai.Part) bool { return p.Type == ai.PartImage }
 
