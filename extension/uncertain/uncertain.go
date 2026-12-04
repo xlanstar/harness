@@ -149,6 +149,13 @@ func (b *batch) isTripped(ctx context.Context) bool {
 // last batch is uncertain. The results of a batch follow its assistant
 // message.
 func hasRecordedUncertain(st session.State) bool {
+	// Conversation copies the whole context, and this runs for every batch.
+	// Most batches have no result recorded yet, which Messages shows
+	// without a copy: the entries it leaves out (omitted by ContextEdit)
+	// are never results.
+	if !hasResultAfterReply(st.Messages) {
+		return false
+	}
 	ids := map[string]bool{}
 	for _, e := range slices.Backward(st.Conversation()) {
 		if e.Message.Role == ai.RoleAssistant {
@@ -164,4 +171,18 @@ func hasRecordedUncertain(st session.State) bool {
 	return slices.ContainsFunc(st.ToolResults(), func(r agent.ToolResult) bool {
 		return ids[r.StepID] && agent.IsAmbiguous(r.Result)
 	})
+}
+
+// hasResultAfterReply reports whether a tool result follows the last
+// assistant message.
+func hasResultAfterReply(msgs []ai.Message) bool {
+	for _, m := range slices.Backward(msgs) {
+		switch m.Role {
+		case ai.RoleAssistant:
+			return false
+		case ai.RoleTool:
+			return true
+		}
+	}
+	return false
 }
