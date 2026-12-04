@@ -25,9 +25,9 @@ func Clamp(t ai.Thinking, supported ...ai.Thinking) ai.Thinking {
 	if !isClampable || slices.Contains(supported, t) {
 		return t
 	}
-	for j := i - 1; j >= 0; j-- {
-		if slices.Contains(supported, order[j]) {
-			return order[j]
+	for _, level := range slices.Backward(order[:i]) {
+		if slices.Contains(supported, level) {
+			return level
 		}
 	}
 	for _, level := range order[i+1:] {
