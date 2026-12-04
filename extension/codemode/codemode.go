@@ -135,8 +135,12 @@ func (t Tool) Install(b *session.Builder) error {
 // successful script on the Path, applied in order.
 func StoredValues(st session.State) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
+	// One w for all writes: decoding into its cleared map and slice does
+	// not allocate them again for each write of the Path.
+	var w storeWrites
 	for _, raw := range st.Custom(StoreCustomType) {
-		var w storeWrites
+		clear(w.Set)
+		w.Delete = w.Delete[:0]
 		if json.Unmarshal(raw, &w) != nil {
 			continue
 		}

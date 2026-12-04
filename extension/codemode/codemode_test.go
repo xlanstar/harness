@@ -1,8 +1,10 @@
 package codemode_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -235,6 +237,36 @@ text(String(describeTool("secret")));`)
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %q in %q", w, got)
 		}
+	}
+}
+
+// TestStoredValues folds writes that reuse keys, delete them, and fail to
+// decode partway: a write that fails applies nothing, and no write carries
+// over into the next.
+func TestStoredValues(t *testing.T) {
+	sess, err := session.Open(t.Context(), memstore.New(), "", ext(func(b *session.Builder) error {
+		b.AddModel("m", Script())
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{
+		`{"set":{"a":1,"b":{"n":2},"c":3}}`,
+		`{"set":{"a":10},"delete":["c"]}`,
+		`{"set":{"x":1,"b":0},"delete":5}`,
+		`{"delete":["a"]}`,
+		`{"set":null}`,
+		`{"set":{"d":[4]}}`,
+	} {
+		if err := sess.Do(t.Context(), session.AppendCustom{Type: codemode.StoreCustomType, Data: json.RawMessage(data)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := codemode.StoredValues(sess.State())
+	want := map[string]json.RawMessage{"b": json.RawMessage(`{"n":2}`), "d": json.RawMessage(`[4]`)}
+	if !maps.EqualFunc(got, want, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+		t.Fatalf("store = %s, want %s", got, want)
 	}
 }
 
