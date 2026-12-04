@@ -11,13 +11,13 @@ func TestDelay(t *testing.T) {
 		n    int
 		want time.Duration // before the random part
 	}{
-		{Policy{}, 1, 2 * time.Second},
-		{Policy{}, 3, 8 * time.Second},
-		{Policy{}, 6, 60 * time.Second},
-		{Policy{}, 1000, 60 * time.Second},
-		{Policy{BaseDelay: time.Second, MaxDelay: 3 * time.Second}, 2, 2 * time.Second},
-		{Policy{BaseDelay: time.Second, MaxDelay: 3 * time.Second}, 3, 3 * time.Second},
-		{Policy{BaseDelay: time.Minute, MaxDelay: time.Second}, 1, time.Second},
+		{n: 1, want: 2 * time.Second},
+		{n: 3, want: 8 * time.Second},
+		{n: 6, want: 60 * time.Second},
+		{n: 1000, want: 60 * time.Second},
+		{p: Policy{BaseDelay: time.Second, MaxDelay: 3 * time.Second}, n: 2, want: 2 * time.Second},
+		{p: Policy{BaseDelay: time.Second, MaxDelay: 3 * time.Second}, n: 3, want: 3 * time.Second},
+		{p: Policy{BaseDelay: time.Minute, MaxDelay: time.Second}, n: 1, want: time.Second},
 	} {
 		for range 100 {
 			if d := tc.p.delay(tc.n); d < tc.want/2 || d > tc.want {

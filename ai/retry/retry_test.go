@@ -80,7 +80,7 @@ func TestRetriesBeforeContent(t *testing.T) {
 		if d <= 0 || d > 2*time.Millisecond {
 			t.Errorf("retry %d: delay %v", n, d)
 		}
-		got = append(got, retried{n, err})
+		got = append(got, retried{n: n, err: err})
 	}
 	chunks, err := drain(retry.Wrap(f, p).Stream(context.Background(), ai.ChatRequest{}))
 	if err != nil {
@@ -105,10 +105,19 @@ func TestDoesNotRetry(t *testing.T) {
 		retryable func(error) bool
 		want      []ai.Chunk
 	}{
-		{"after content", reply{chunks: []ai.Chunk{meta, text}, err: errTransient}, nil, []ai.Chunk{meta, text}},
-		{"overflow", reply{chunks: []ai.Chunk{meta}, err: overflow}, always, []ai.Chunk{meta}},
-		{"permanent", reply{err: errors.New("401 unauthorized")}, nil, nil},
-		{"not retryable", reply{err: errTransient}, func(error) bool { return false }, nil},
+		{
+			name:  "after content",
+			reply: reply{chunks: []ai.Chunk{meta, text}, err: errTransient},
+			want:  []ai.Chunk{meta, text},
+		},
+		{
+			name:      "overflow",
+			reply:     reply{chunks: []ai.Chunk{meta}, err: overflow},
+			retryable: always,
+			want:      []ai.Chunk{meta},
+		},
+		{name: "permanent", reply: reply{err: errors.New("401 unauthorized")}},
+		{name: "not retryable", reply: reply{err: errTransient}, retryable: func(error) bool { return false }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fake{replies: []reply{tc.reply, {chunks: []ai.Chunk{text, final}}}}
@@ -256,15 +265,15 @@ var unaryKinds = []struct {
 	name string
 	call func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error)
 }{
-	{"classifier", func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error) {
+	{name: "classifier", call: func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error) {
 		res, err := retry.WrapClassifier(u, p).Classify(ctx, ai.ClassifierRequest{})
 		return res.Usage, err
 	}},
-	{"image", func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error) {
+	{name: "image", call: func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error) {
 		res, err := retry.WrapImage(u, p).Generate(ctx, ai.ImageRequest{})
 		return res.Usage, err
 	}},
-	{"embedding", func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error) {
+	{name: "embedding", call: func(ctx context.Context, u *unary, p retry.Policy) (ai.Usage, error) {
 		res, err := retry.WrapEmbedding(u, p).Embed(ctx, ai.EmbeddingRequest{})
 		return res.Usage, err
 	}},
@@ -303,10 +312,15 @@ func TestUnaryDoesNotRetry(t *testing.T) {
 		err       error
 		retryable func(error) bool
 	}{
-		{"overflow", context.Background(), overflow, always},
-		{"permanent", context.Background(), errors.New("401 unauthorized"), nil},
-		{"not retryable", context.Background(), errTransient, func(error) bool { return false }},
-		{"ctx done", done, errTransient, always},
+		{name: "overflow", ctx: context.Background(), err: overflow, retryable: always},
+		{name: "permanent", ctx: context.Background(), err: errors.New("401 unauthorized")},
+		{
+			name:      "not retryable",
+			ctx:       context.Background(),
+			err:       errTransient,
+			retryable: func(error) bool { return false },
+		},
+		{name: "ctx done", ctx: done, err: errTransient, retryable: always},
 	} {
 		for _, kind := range unaryKinds {
 			t.Run(tc.name+"/"+kind.name, func(t *testing.T) {
