@@ -43,11 +43,11 @@ func benchConversation(n int) ([]ai.Message, []ai.ToolDecl) {
 	return msgs, tools
 }
 
-// BenchmarkRecorder_Wrap records the calls of a conversation growing by a
+// BenchmarkRecorder records the calls of a conversation growing by a
 // message per call, from n/2 to n messages and over again, as an agent loop
 // makes them: each call hashes the whole request and looks for its cached
 // prefix among the kept records, which share their leading messages.
-func BenchmarkRecorder_Wrap(b *testing.B) {
+func BenchmarkRecorder(b *testing.B) {
 	for _, n := range []int{50, 200} {
 		for _, logged := range []bool{false, true} {
 			b.Run(fmt.Sprintf("messages=%d/log=%t", n, logged), func(b *testing.B) {
@@ -56,7 +56,7 @@ func BenchmarkRecorder_Wrap(b *testing.B) {
 				if logged {
 					rec.Log = io.Discard
 				}
-				m := rec.Wrap("agent", replyModel{reply: ai.AssistantText("Done.")})
+				m := auxModel(b, rec, "agent", replyModel{reply: ai.AssistantText("Done.")})
 				call := 0
 				b.ReportAllocs()
 				for b.Loop() {

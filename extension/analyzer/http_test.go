@@ -19,7 +19,7 @@ import (
 
 func TestHandler(t *testing.T) {
 	rec := &analyzer.Recorder{}
-	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
 	for range 2 {
 		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}, Tools: []ai.ToolDecl{decl("a", "A")}}))
 	}
@@ -75,7 +75,7 @@ func TestHandler(t *testing.T) {
 
 func TestHandler_RecordsAfter(t *testing.T) {
 	rec := &analyzer.Recorder{}
-	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
 	for range 2 {
 		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}}))
 	}

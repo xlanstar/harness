@@ -64,7 +64,7 @@ type Record struct {
 	Scope         string        `json:"scope,omitempty"` // the conversation (Analyzer.Scope); empty without one, as in older logs
 	Label         string        `json:"label"`
 	Step          string        `json:"step,omitempty"`     // the step the call follows
-	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for auxiliary and Recorder.Wrap calls
+	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for auxiliary calls
 	Model         string        `json:"model,omitempty"`    // requested model ID
 	Provider      string        `json:"provider,omitempty"` // provider that answered
 	AnsweredBy    string        `json:"answeredBy,omitempty"`

@@ -129,7 +129,7 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 	}
 	req := m.Requests()[1]
 	req.Messages = append(req.Messages, ai.AssistantText("done"), ai.UserText("more"))
-	drain(again.Wrap(analyzer.DefaultLabel, Script(Reply("ok"))).Stream(t.Context(), req))
+	drain(auxModel(t, again, analyzer.DefaultLabel, Script(Reply("ok"))).Stream(t.Context(), req))
 	last := again.Records()[2]
 	if last.Seq != 3 || last.Analysis.Prefix.Status != analyzer.StatusAppend || last.Analysis.Prefix.Previous != 2 {
 		t.Fatalf("after reload = %+v", last)
@@ -140,8 +140,8 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 }
 
 // TestModelRef checks that session calls take the ref and context window of
-// the model they are made with, and that wrapped calls take neither from
-// the session.
+// the model they are made with, and that auxiliary calls take the window of
+// their own model and no ref.
 func TestModelRef(t *testing.T) {
 	small := Script(Reply("1"))
 	small.ModelInfo.ContextWindow = 1000
@@ -152,7 +152,7 @@ func TestModelRef(t *testing.T) {
 	sideModel.ModelInfo.ContextWindow = 200
 	rec := &analyzer.Recorder{}
 	aside := Tool{ToolSpec: agent.ToolSpec{Name: "aside", Description: "Ask a side model."}, Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
-		drain(rec.Wrap("side", sideModel).Stream(ctx, ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+		drain(session.AuxModel(ctx, "side", sideModel).Stream(ctx, ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 		return agent.TextResult("ok")
 	}}
 	sess, err := session.Open(t.Context(), memstore.New(), "",
@@ -196,51 +196,6 @@ func TestModelRef(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("calls = %+v, want %+v", got, want)
-	}
-}
-
-// TestDeprecatedModelsWindow checks that the deprecated Analyzer.Models
-// still gives the window of a session model that reports none, and does not
-// override one that does.
-func TestDeprecatedModelsWindow(t *testing.T) {
-	unknown := Script(Reply("1"))
-	unknown.ModelInfo.ContextWindow = 0
-	known := Script(Reply("2"))
-	known.ModelInfo.ContextWindow = 1000
-	rec := &analyzer.Recorder{}
-	sess, err := session.Open(t.Context(), memstore.New(), "",
-		ext(func(b *session.Builder) error {
-			b.AddModel("unknown", unknown)
-			b.AddModel("known", known)
-			return nil
-		}),
-		analyzer.Analyzer{Recorder: rec, Models: map[string]ai.ModelInfo{
-			"unknown": {ContextWindow: 3000},
-			"known":   {ContextWindow: 3000},
-		}},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cmd := range []session.Command{
-		session.Send{Msg: ai.UserText("go")},
-		session.SetModel{Ref: "known"},
-		session.Send{Msg: ai.UserText("again")},
-	} {
-		if err := sess.Do(t.Context(), cmd); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Drain(t.Context(), sess); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	got := []int{}
-	for _, r := range rec.Records() {
-		got = append(got, r.ContextWindow)
-	}
-	if want := []int{3000, 1000}; !slices.Equal(got, want) {
-		t.Fatalf("windows = %v, want %v", got, want)
 	}
 }
 
@@ -305,46 +260,6 @@ func TestAuxiliaryCallLabel(t *testing.T) {
 		if isSummary && (r.ContextWindow != 200 || r.Step == "") {
 			t.Errorf("summary %d = window %d, step %q; want the summarizer's window and a step", i, r.ContextWindow, r.Step)
 		}
-	}
-}
-
-// TestWrapUnderAnalyzer checks that a model wrapped by Recorder.Wrap and
-// called through the session's middleware is recorded once, by the
-// Analyzer with that Recorder, and that the wrapper still records when no
-// Analyzer with its Recorder is in the chain.
-func TestWrapUnderAnalyzer(t *testing.T) {
-	rec, other := &analyzer.Recorder{}, &analyzer.Recorder{}
-	sess, err := session.Open(t.Context(), memstore.New(), "",
-		ext(func(b *session.Builder) error {
-			b.AddModel("main", Script(Reply("1")))
-			return nil
-		}),
-		analyzer.Analyzer{Recorder: rec, Scope: "conv-1"},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := sess.Context(t.Context())
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
-	drain(session.AuxModel(ctx, "compact", rec.Wrap("compact", Script(Reply("s")))).Stream(ctx, req))
-	drain(session.AuxModel(ctx, "compact", other.Wrap("side", Script(Reply("s")))).Stream(ctx, req))
-
-	type call struct{ scope, label string }
-	gotRec := []call{}
-	for _, r := range rec.Records() {
-		gotRec = append(gotRec, call{r.Scope, r.Label})
-	}
-	wantRec := []call{{"conv-1", "compact"}, {"conv-1", "compact"}}
-	if !slices.Equal(gotRec, wantRec) {
-		t.Errorf("analyzer's recorder calls = %+v, want %+v", gotRec, wantRec)
-	}
-	gotOther := []call{}
-	for _, r := range other.Records() {
-		gotOther = append(gotOther, call{r.Scope, r.Label})
-	}
-	wantOther := []call{{"", "side"}}
-	if !slices.Equal(gotOther, wantOther) {
-		t.Errorf("other recorder calls = %+v, want %+v", gotOther, wantOther)
 	}
 }
 
@@ -500,11 +415,29 @@ func TestSections(t *testing.T) {
 		t.Fatalf("rewritten section = %+v", s)
 	}
 
-	// A wrapped model is not the session's: no sections.
-	drain(rec.Wrap("compact", Script(Reply("summary"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+	// An auxiliary call does not carry the session's instructions.
+	drain(auxModel(t, rec, "compact", Script(Reply("summary"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 	if r := rec.Records()[1]; r.Sections != nil || r.Analysis.Sections != nil {
-		t.Fatalf("wrapped call sections = %+v", r)
+		t.Fatalf("auxiliary call sections = %+v", r)
 	}
+}
+
+// auxModel returns m as an auxiliary model of an idle session that an
+// Analyzer with rec records, its calls labeled by purpose: no scope, model
+// ref or sections, and m's info.
+func auxModel(t testing.TB, rec *analyzer.Recorder, purpose string, m ai.ChatModel) ai.ChatModel {
+	t.Helper()
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("main", m)
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session.AuxModel(sess.Context(t.Context()), purpose, m)
 }
 
 // drain reads a stream to the end, ignoring its errors: the Recorder
@@ -531,7 +464,7 @@ func decl(name, desc string) ai.ToolDecl {
 
 func TestPrefixChanges(t *testing.T) {
 	rec := &analyzer.Recorder{}
-	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2"), Reply("3"), Reply("4")}, ByCall: true})
+	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2"), Reply("3"), Reply("4")}, ByCall: true})
 	sys, u1, u2, u3 := ai.SystemText("s"), ai.UserText("a"), ai.UserText("b"), ai.UserText("c")
 	call := func(tools []ai.ToolDecl, msgs ...ai.Message) analyzer.Prefix {
 		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
@@ -586,7 +519,7 @@ func TestCacheKeyAndGap(t *testing.T) {
 		if err := rec.Load(strings.NewReader(oldLog)); err != nil {
 			t.Fatal(err)
 		}
-		m := rec.Wrap("x", slowModel{ChatModel: &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true}, d: time.Second})
+		m := auxModel(t, rec, "x", slowModel{ChatModel: &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true}, d: time.Second})
 		call := func(key string) analyzer.Record {
 			drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}, CacheKey: key}))
 			r := rec.Records()
@@ -608,7 +541,7 @@ func TestCacheKeyAndGap(t *testing.T) {
 		}
 
 		// The first call of a label has no gap, whatever other labels did.
-		drain(rec.Wrap("y", Script(Reply("ok"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
+		drain(auxModel(t, rec, "y", Script(Reply("ok"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
 		if p := rec.Records()[3].Analysis.Prefix; p.Status != analyzer.StatusFirst || p.GapMS != 0 {
 			t.Fatalf("first of another label = %+v", p)
 		}
@@ -774,8 +707,8 @@ func TestCachePrediction(t *testing.T) {
 func TestErrorsAndAborts(t *testing.T) {
 	rec := &analyzer.Recorder{}
 	boom := errors.New("boom")
-	drain(rec.Wrap("x", Script(Fail(boom))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
-	for _, err := range rec.Wrap("x", Script(Reply("a long answer"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}) {
+	drain(auxModel(t, rec, "x", Script(Fail(boom))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
+	for _, err := range auxModel(t, rec, "x", Script(Reply("a long answer"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -792,7 +725,7 @@ func TestErrorsAndAborts(t *testing.T) {
 
 func TestEviction(t *testing.T) {
 	rec := &analyzer.Recorder{Max: 2}
-	m := rec.Wrap("x", &Model{Responses: []Response{Reply("1"), Reply("2"), Reply("3")}, ByCall: true})
+	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2"), Reply("3")}, ByCall: true})
 	shared := ai.UserText("shared")
 	var onlyFirst string
 	for i, text := range []string{"a", "b", "c"} {
@@ -826,7 +759,7 @@ func TestEviction(t *testing.T) {
 func TestLoadAfterTornLine(t *testing.T) {
 	call := func(rec *analyzer.Recorder, text string) {
 		req := ai.ChatRequest{Messages: []ai.Message{ai.UserText(text)}}
-		drain(rec.Wrap(analyzer.DefaultLabel, Script(Reply("ok"))).Stream(t.Context(), req))
+		drain(auxModel(t, rec, analyzer.DefaultLabel, Script(Reply("ok"))).Stream(t.Context(), req))
 	}
 	var log bytes.Buffer
 	call(&analyzer.Recorder{Log: &log}, "one")
@@ -984,7 +917,7 @@ func TestHashes(t *testing.T) {
 	tools := []ai.ToolDecl{decl("echo", "Echo <it>.")}
 
 	rec := &analyzer.Recorder{}
-	drain(rec.Wrap("x", replyModel{reply: ai.AssistantText("ok")}).Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
+	drain(auxModel(t, rec, "x", replyModel{reply: ai.AssistantText("ok")}).Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
 	r := rec.Records()[0]
 
 	sent := answer

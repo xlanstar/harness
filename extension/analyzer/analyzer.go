@@ -35,7 +35,6 @@
 package analyzer
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"iter"
@@ -67,12 +66,6 @@ type Analyzer struct {
 	// auxiliary call is labeled by its purpose (agent.StepInfo.Purpose)
 	// instead.
 	Label string
-	// Models gives, by the session's model ref, the context window of an
-	// agent's call whose model reports none; otherwise the window comes
-	// from the session's effective model (session.ModelInfoFrom).
-	//
-	// Deprecated: Set ContextWindow in the info of the session's models.
-	Models map[string]ai.ModelInfo
 }
 
 // Name implements the optional extension name.
@@ -95,7 +88,6 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 	}
 	return func(next agent.ModelFunc) agent.ModelFunc {
 		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
-			ctx = context.WithValue(ctx, recordedByKey{a.Recorder}, true)
 			info, _ := session.ModelInfoFrom(ctx)
 			// An auxiliary call is compared with the previous call of its
 			// purpose, not with the agent's. The session's model and
@@ -105,7 +97,6 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 				return a.Recorder.observe(ctx, src, req, next)
 			}
 			st := session.StateFrom(ctx)
-			info.ContextWindow = cmp.Or(info.ContextWindow, a.Models[st.Model].ContextWindow)
 			src := callSource{
 				scope:    a.Scope,
 				label:    label,
@@ -118,39 +109,6 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 	}
 }
 
-// Wrap returns m recording its calls under label, with an empty scope, for
-// models called outside the session's model middleware. A call that went
-// through the middleware of an Analyzer with the same Recorder, such as
-// compact.Model's, is recorded by that Analyzer only.
-//
-// Deprecated: Call the model through session.AuxModel, which an Analyzer
-// records with its Scope, labeled by the purpose.
-func (r *Recorder) Wrap(label string, m ai.ChatModel) ai.ChatModel {
-	return wrapped{r: r, label: label, m: m}
-}
-
-type wrapped struct {
-	r     *Recorder
-	label string
-	m     ai.ChatModel
-}
-
-func (w wrapped) Info() ai.ModelInfo { return w.m.Info() }
-
-func (w wrapped) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
-	if ctx.Value(recordedByKey{w.r}) != nil {
-		return w.m.Stream(ctx, req)
-	}
-	// No model ref or sections: the session's model and instructions are
-	// not this model's.
-	src := callSource{label: w.label, info: w.m.Info()}
-	return w.r.observe(ctx, src, req, w.m.Stream)
-}
-
-// recordedByKey marks the context of a call that the Analyzer middleware
-// of recorder already records, so that Wrap does not record it again.
-type recordedByKey struct{ recorder *Recorder }
-
 // callSource describes where a recorded call comes from.
 type callSource struct {
 	scope    string
@@ -158,7 +116,7 @@ type callSource struct {
 	modelRef string
 	info     ai.ModelInfo
 	// sections are the session's instructions the request carries; nil for
-	// auxiliary calls and calls outside the session.
+	// auxiliary calls.
 	sections []session.Section
 }
 
