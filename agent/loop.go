@@ -72,7 +72,7 @@ func (f failTurn) Unwrap() error { return f.err }
 
 // FailTurn marks a hook error as ending the turn (like a model error)
 // rather than aborting the run as a failure to record.
-func FailTurn(err error) error { return failTurn{err} }
+func FailTurn(err error) error { return failTurn{err: err} }
 
 // Loop is the agent loop. It records facts through Commit and only advances
 // once they are recorded.

@@ -489,16 +489,16 @@ func (e *Executor) prepare(ctx context.Context, s *slot, env BatchEnv) error {
 		}
 		s.isReady, s.hasStarted, s.startedID = true, true, bc.StartedID
 		if bc.Resumed && bc.Layer == LayerTool {
-			s.resume = &resumePayload{bc.Payload}
+			s.resume = &resumePayload{payload: bc.Payload}
 		}
 		return nil
 	case CallResumed:
 		if bc.Layer == LayerTool {
-			s.isReady, s.resume = true, &resumePayload{bc.Payload}
+			s.isReady, s.resume = true, &resumePayload{payload: bc.Payload}
 			return nil
 		}
 		if i := e.gateIndex(bc.Layer); i >= 0 {
-			return e.runGates(ctx, s, i, &resumePayload{bc.Payload}, env)
+			return e.runGates(ctx, s, i, &resumePayload{payload: bc.Payload}, env)
 		}
 		// The gate that suspended was removed since: no layer can take the
 		// payload, so the call goes through every gate again.

@@ -57,19 +57,19 @@ func TestValidateArgs_enumAndConst(t *testing.T) {
 		args    string
 		isValid bool
 	}{
-		{"string", `{"e":"1"}`, true},
-		{"string equal after unescaping", `{"e":"\u00e9<"}`, true},
-		{"bool", `{"e":true}`, true},
-		{"number by value", `{"e":2.0}`, true},
-		{"null", `{"e":null}`, true},
-		{"array", `{"e":["x"]}`, true},
-		{"object", `{"e":{"k":"v"}}`, true},
-		{"number is not its string", `{"e":1}`, false},
-		{"string is not the bool", `{"e":"true"}`, false},
-		{"other bool", `{"e":false}`, false},
-		{"const", `{"c":false}`, true},
-		{"const other bool", `{"c":true}`, false},
-		{"const string", `{"c":"false"}`, false},
+		{name: "string", args: `{"e":"1"}`, isValid: true},
+		{name: "string equal after unescaping", args: `{"e":"\u00e9<"}`, isValid: true},
+		{name: "bool", args: `{"e":true}`, isValid: true},
+		{name: "number by value", args: `{"e":2.0}`, isValid: true},
+		{name: "null", args: `{"e":null}`, isValid: true},
+		{name: "array", args: `{"e":["x"]}`, isValid: true},
+		{name: "object", args: `{"e":{"k":"v"}}`, isValid: true},
+		{name: "number is not its string", args: `{"e":1}`},
+		{name: "string is not the bool", args: `{"e":"true"}`},
+		{name: "other bool", args: `{"e":false}`},
+		{name: "const", args: `{"c":false}`, isValid: true},
+		{name: "const other bool", args: `{"c":true}`},
+		{name: "const string", args: `{"c":"false"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,17 +100,54 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 		name, tool, args string
 		expected         string
 	}{
-		{"valid", "named", `{"name":"a"}`, "ok"},
-		{"missing property", "named", `{}`, `invalid arguments for named: $: missing required property "name"`},
-		{"invalid json", "named", `{`, "invalid arguments for named: arguments are not valid JSON: unexpected EOF"},
-		{"valid again", "named", `{"name":"b"}`, "ok"},
-		{"invalid schema", "broken", `{}`, "invalid arguments for broken: invalid schema: unexpected EOF"},
-		{"invalid schema again", "broken", `{}`, "invalid arguments for broken: invalid schema: unexpected EOF"},
-		{"invalid json before schema", "broken", `x`, "invalid arguments for broken: arguments are not valid JSON: invalid character 'x' looking for beginning of value"},
-		{"pattern", "patterned", `{"word":"abc","list":["x1","y2"]}`, "ok"},
-		{"pattern mismatch", "patterned", `{"word":"ABC"}`, `invalid arguments for patterned: $.word: does not match pattern "^[a-z]+$"`},
-		{"nested pattern mismatch", "patterned", `{"list":["x","z"]}`, `invalid arguments for patterned: $.list[1]: does not match any allowed schema ($.list[1]: does not match pattern "^x")`},
-		{"invalid pattern ignored", "patterned", `{"any":"("}`, "ok"},
+		{name: "valid", tool: "named", args: `{"name":"a"}`, expected: "ok"},
+		{
+			name:     "missing property",
+			tool:     "named",
+			args:     `{}`,
+			expected: `invalid arguments for named: $: missing required property "name"`,
+		},
+		{
+			name:     "invalid json",
+			tool:     "named",
+			args:     `{`,
+			expected: "invalid arguments for named: arguments are not valid JSON: unexpected EOF",
+		},
+		{name: "valid again", tool: "named", args: `{"name":"b"}`, expected: "ok"},
+		{
+			name:     "invalid schema",
+			tool:     "broken",
+			args:     `{}`,
+			expected: "invalid arguments for broken: invalid schema: unexpected EOF",
+		},
+		{
+			name:     "invalid schema again",
+			tool:     "broken",
+			args:     `{}`,
+			expected: "invalid arguments for broken: invalid schema: unexpected EOF",
+		},
+		{
+			name: "invalid json before schema",
+			tool: "broken",
+			args: `x`,
+			expected: "invalid arguments for broken: arguments are not valid JSON: " +
+				"invalid character 'x' looking for beginning of value",
+		},
+		{name: "pattern", tool: "patterned", args: `{"word":"abc","list":["x1","y2"]}`, expected: "ok"},
+		{
+			name:     "pattern mismatch",
+			tool:     "patterned",
+			args:     `{"word":"ABC"}`,
+			expected: `invalid arguments for patterned: $.word: does not match pattern "^[a-z]+$"`,
+		},
+		{
+			name: "nested pattern mismatch",
+			tool: "patterned",
+			args: `{"list":["x","z"]}`,
+			expected: `invalid arguments for patterned: $.list[1]: does not match any allowed schema ` +
+				`($.list[1]: does not match pattern "^x")`,
+		},
+		{name: "invalid pattern ignored", tool: "patterned", args: `{"any":"("}`, expected: "ok"},
 	}
 	env := BatchEnv{
 		Commit: func(context.Context, Fact) (string, error) { return "s", nil },
@@ -233,12 +270,16 @@ func TestIsAmbiguous(t *testing.T) {
 		result   Result
 		expected bool
 	}{
-		{"ambiguous result", AmbiguousResult(), true},
-		{"outcome unknown error", ResultFromError(fmt.Errorf("charge: %w", ErrOutcomeUnknown)), true},
-		{"plain error", ResultFromError(errors.New("boom")), false},
-		{"error result", ErrorResult("boom"), false},
-		{"mark without error", Result{Detail: json.RawMessage(`{"outcome":"unknown"}`)}, false},
-		{"other detail", Result{IsError: true, Detail: json.RawMessage(`{"outcome":"done"}`)}, false},
+		{name: "ambiguous result", result: AmbiguousResult(), expected: true},
+		{
+			name:     "outcome unknown error",
+			result:   ResultFromError(fmt.Errorf("charge: %w", ErrOutcomeUnknown)),
+			expected: true,
+		},
+		{name: "plain error", result: ResultFromError(errors.New("boom"))},
+		{name: "error result", result: ErrorResult("boom")},
+		{name: "mark without error", result: Result{Detail: json.RawMessage(`{"outcome":"unknown"}`)}},
+		{name: "other detail", result: Result{IsError: true, Detail: json.RawMessage(`{"outcome":"done"}`)}},
 	}
 	for _, tt := range tests {
 		if got := IsAmbiguous(tt.result); got != tt.expected {
@@ -253,10 +294,10 @@ func TestIsAborted(t *testing.T) {
 		result   Result
 		expected bool
 	}{
-		{"aborted result", AbortedResult(), true},
-		{"ambiguous result", AmbiguousResult(), false},
-		{"error result", ErrorResult("aborted: the tool call was cancelled"), false},
-		{"mark without error", Result{Detail: json.RawMessage(`{"outcome":"aborted"}`)}, false},
+		{name: "aborted result", result: AbortedResult(), expected: true},
+		{name: "ambiguous result", result: AmbiguousResult()},
+		{name: "error result", result: ErrorResult("aborted: the tool call was cancelled")},
+		{name: "mark without error", result: Result{Detail: json.RawMessage(`{"outcome":"aborted"}`)}},
 	}
 	for _, tt := range tests {
 		if got := IsAborted(tt.result); got != tt.expected {
