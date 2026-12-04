@@ -110,3 +110,37 @@ func TestStepBodyEncoding(t *testing.T) {
 		t.Fatalf("ID = %s, want %s", got, expectedID)
 	}
 }
+
+// TestCustomBodyEncoding: a zero Usage is left out, so custom steps written
+// without one keep the bytes, and the IDs, they had before Usage was added.
+func TestCustomBodyEncoding(t *testing.T) {
+	tests := []struct {
+		name         string
+		cmd          session.AppendCustom
+		expectedBody string
+	}{
+		{
+			name:         "zero usage",
+			cmd:          session.AppendCustom{Type: "note", Data: json.RawMessage(`{"n":1}`)},
+			expectedBody: `{"type":"note","data":{"n":1}}`,
+		},
+		{
+			name:         "usage",
+			cmd:          session.AppendCustom{Type: "note", Usage: ai.Usage{Input: 5, CostUSD: 0.01}},
+			expectedBody: `{"type":"note","usage":{"input":5,"costUSD":0.01}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := memstore.New()
+			do(t, open(t, st, model(Script())), tt.cmd)
+			path, err := st.Path(t.Context(), session.Latest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(path[len(path)-1].Body); got != tt.expectedBody {
+				t.Fatalf("body = %s\nwant %s", got, tt.expectedBody)
+			}
+		})
+	}
+}

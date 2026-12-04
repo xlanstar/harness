@@ -387,6 +387,27 @@ func TestRecoveryEquivalenceWithDisabledTool(t *testing.T) {
 	CheckRecovery(t, sc)
 }
 
+func TestRecoveryEquivalenceWithCustomUsage(t *testing.T) {
+	sc := Scenario{
+		Extensions: func() []session.Extension {
+			m := Script(Calls("", Call("c1", "echo", `{"text":"a"}`)), Reply("done"))
+			m.Usage = ai.Usage{Input: 10, Output: 5}
+			bill := ext(func(b *session.Builder) error {
+				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
+					if !it.Called("echo") {
+						return nil
+					}
+					return []session.Command{session.AppendCustom{Type: "bill", Usage: ai.Usage{Output: 3, CostUSD: 0.01}}}
+				})
+				return nil
+			})
+			return []session.Extension{model(m), tools(Echo("echo")), bill}
+		},
+		Inputs: []session.Command{send("u1", "start")},
+	}
+	CheckRecovery(t, sc)
+}
+
 func TestRecoveryEquivalenceWithResume(t *testing.T) {
 	exts := func() []session.Extension {
 		m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
@@ -532,6 +553,30 @@ func TestTurnStats(t *testing.T) {
 	want("follow-up", 2, 0)
 	if Snapshot(open(t, st, exts...).State()) != Snapshot(sess.State()) {
 		t.Fatal("reopened state differs")
+	}
+}
+
+// TestCustomUsage: custom steps count their usage as compactions do, in the
+// turn only while one is in progress.
+func TestCustomUsage(t *testing.T) {
+	billed := ai.Usage{Input: 5, Output: 2, CostUSD: 0.01}
+	custom := func(id, parentID string, kind session.StepKind) session.Step {
+		return newStep(t, id, parentID, kind, session.CustomBody{Type: "bill", Content: agent.Text("x"), Usage: billed})
+	}
+	path := []session.Step{
+		custom("before", "", session.KindCustom),
+		messageStep(t, "u", "before", ai.UserText("go")),
+		custom("in", "u", session.KindCustom),
+		custom("in-message", "in", session.KindCustomMessage),
+		settledStep(t, "s", "in-message", session.SettledBody{Reason: agent.ReasonStop}),
+		custom("after", "s", session.KindCustom),
+	}
+	st := session.Project(path, session.Defaults{})
+	if expected := billed.Add(billed); st.Turn.Usage != expected {
+		t.Fatalf("Turn.Usage = %+v, want %+v", st.Turn.Usage, expected)
+	}
+	if expected := billed.Add(billed).Add(billed).Add(billed); st.Usage != expected {
+		t.Fatalf("Usage = %+v, want %+v", st.Usage, expected)
 	}
 }
 

@@ -250,6 +250,9 @@ type CustomBody struct {
 	Type    string          `json:"type"`
 	Data    json.RawMessage `json:"data,omitempty"`
 	Content []ai.Part       `json:"content,omitempty"` // KindCustomMessage
+	// Usage is left out when zero, so bodies without it keep the bytes,
+	// and so the IDs, they had before the field was added.
+	Usage ai.Usage `json:"usage,omitzero"`
 }
 
 // SettledBody is the body of a KindSettled step.

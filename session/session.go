@@ -303,7 +303,7 @@ func (s *Session) apply(ctx context.Context, r *runner, cmd Command, from origin
 		if len(c.Content) > 0 {
 			kind = KindCustomMessage
 		}
-		return s.writeStep(ctx, r, kind, CustomBody{Type: c.Type, Data: c.Data, Content: c.Content})
+		return s.writeStep(ctx, r, kind, CustomBody{Type: c.Type, Data: c.Data, Content: c.Content, Usage: c.Usage})
 	case Continue:
 		return effect{shouldContinue: true}, nil
 	case End:

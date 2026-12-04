@@ -124,7 +124,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 **Step ID 是內容定址的**（`ParentID`、Kind、Body 的雜湊）：恢復後重寫同一步會得到同一個 ID（Append 冪等），同一個 parent 的不同分支也不會衝突。`Send.ID` 記在 user Message 上，同一條 Path 上重複的 `Send` 不會再寫入。
 
-Body 由 Kernel 以 `encoding/json` 的 `Marshal` 編碼。**Body 的 JSON 是穩定的格式**：各 `*Body` 型別（與其中的 `ai` 型別）的欄位名稱與型別只增不改，新版本讀得懂舊的 Body，所以 Store 與應用程式可以不經 Kernel 讀它（例如在 SQL 裡）。編碼本身（緊湊、依宣告順序、省略空的選填欄位、HTML 跳脫）也固定：ID 是對這些位元組的雜湊，改變編碼（例如不再把 `<` 寫成 `\u003c`）會讓升級後恢復時重寫的 Step 得到新的 ID，從同一步送出相同的內容也不再合流到既有的 child（6.3）。跳脫只影響外觀，解碼結果相同，所以保留。應用程式以 `Step.Message`、`Step.Settled` 讀取；只有 Body 時（例如查詢選出的欄位）用 `DecodeBody`。規則與投影相同：解不開時回報失敗（投影是全函式，略過這種 Step）。
+Body 由 Kernel 以 `encoding/json` 的 `Marshal` 編碼。**Body 的 JSON 是穩定的格式**：各 `*Body` 型別（與其中的 `ai` 型別）的欄位名稱與型別只增不改，新版本讀得懂舊的 Body，所以 Store 與應用程式可以不經 Kernel 讀它（例如在 SQL 裡）。新增的選填欄位在零值時省略（例如 `CustomBody` 的 `Usage`），沒有用到它的 Body 位元組不變，ID 也不變。編碼本身（緊湊、依宣告順序、省略空的選填欄位、HTML 跳脫）也固定：ID 是對這些位元組的雜湊，改變編碼（例如不再把 `<` 寫成 `\u003c`）會讓升級後恢復時重寫的 Step 得到新的 ID，從同一步送出相同的內容也不再合流到既有的 child（6.3）。跳脫只影響外觀，解碼結果相同，所以保留。應用程式以 `Step.Message`、`Step.Settled` 讀取；只有 Body 時（例如查詢選出的欄位）用 `DecodeBody`。規則與投影相同：解不開時回報失敗（投影是全函式，略過這種 Step）。
 
 ### 4.5 `session`：State
 
@@ -140,6 +140,8 @@ Body 由 Kernel 以 `encoding/json` 的 `Marshal` 編碼。**Body 的 JSON 是�
 **`Outcome` 是上一個 Turn 的結束方式**：Path 處於 Settled 時，為最後一個 `Settled` 的 body；之後有新輸入或 `Resume` 就沒有。模型錯誤結束、但 crash 前還沒寫入 `Settled` 的 Path 不回報：那個 `Settled` 由恢復寫入（6.1）。
 
 **`Turn` 是 Path 的投影**，不看 Run 的邊界（crash 會多出 Run），所以恢復後相同。上一個 Turn 停下之後，第一個 user 訊息或 `Resume` 開始新的 Turn（在安全點 ② 套用的 `Resume` 也是，因為那時這批工具已全部停在暫停）；Steer、FollowUp 與 hook 寫入的訊息計入進行中的 Turn。Turn 之間的 `Compact` 不屬於任何 Turn。
+
+**`Usage` 是 Path 記錄的用量**：模型回覆、工具結果，以及 Extension 在 Loop 之外的計費：`Compaction` 與帶 `Usage` 的 `AppendCustom`（例如失敗的摘要：`ai` 連同 error 回傳已計費的 `Usage`，不記錄就會少算）。`Turn.Usage` 只計入 Turn 進行中寫入的；Turn 之間寫入的只在 `Usage`。
 
 **設定的來源**：Builder 提供預設值；`Config` Step 記錄覆寫。覆寫跨 `Open` 保留，並且**跟著分支走**。Extension 應只覆寫自己擁有的 section。
 
@@ -164,6 +166,7 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 - Run 結束時還沒遇到適用安全點的 Command，在 Run 結束後依閒置規則套用（Run 以 error 結束時也是）。唯一的例外是 `Send`：有 call 等待 `Resume` 時仍寫入。`Do` 已經接受它，這時拒絕沒有人收得到錯誤，等於默默遺失。
 - `AfterIteration` 回傳的 `End` 立即寫入 `Settled`（6.1），之後的 Command 與 hook 照常寫在它之後，但不再經過安全點 ②。同一次 `AfterIteration` 中 `End` 優先於 `Continue` 與寫入的 `Send`，多個 `End` 以第一個為準；有 call 等待 `Resume` 時 `End` 無作用。寫在 `Settled` 之後的 user 訊息開始新的 Turn，由下一次 Run 回答。
 - 寫入 Path 之後每次呼叫都會失敗的值，寫入前就拒絕（例如 `SetModel` 的 thinking 以 `ai.ChatRequest.Validate` 檢查）；檢查之前已寫入的未知值，投影時視為模型預設，舊 session 照舊能恢復。
+- `AppendCustom` 的 `Usage` 記在 Custom Step 上（4.5），預算與觀測從 Path 讀到同一份用量。
 - `Resume` 只接受等待中的 CallID。Hook 回傳不合法的 Command 是 Extension 的錯誤，Run 以 error 結束。
 - `OnInput` 附帶的 Command 視同 Hook 回傳，且在寫入訊息**之前**全部檢查：只要一個不合法，訊息就不寫入。
 - Run 中排隊的 `Resume` 若套用前已失效、`Compact` 若已過期，會被略過；其他排隊 Command 套用失敗時，Run 以 error 結束。
@@ -421,7 +424,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 - **`extension/policy`**：`Decision` 的零值是拒絕，忘了寫決定時失敗在安全的一邊。只擋呼叫、不以 `SetTools` 隱藏被拒絕的工具：hook 拿不到已註冊的工具，對已不存在的工具 `SetTools` 會讓 Run 失敗；不想讓模型看到就不註冊。要問人的 Gate 註冊在它之後。
 - **`extension/approval`**：Gate 暫停需要審批的呼叫。「一律允許」記成 Custom Step，跟著分支走；它寫在 `Resume` 之前，兩者之間 crash 時，恢復後直接核准，不會再問一次。以 call ID 回答（例如 HTTP 請求）用 `RespondTo`：只接受等待審批的 call，決定不會送到別的 Extension 的暫停，「一律允許」記的是 call 實際的工具。
-- **`extension/limit`**：到上限時**不直接中斷**：下一次模型呼叫是最後一次，保留工具宣告（7.1）、設 `ToolChoiceNone`，仍呼叫的工具由 Gate 阻擋，之後以 `End` 結束；直接結束等於白花已用的預算。計數都是 Path 的投影，恢復或 `Resume` 重跑 Gate 時不重複計數。不設定 Kernel 的斷路器：它是覆寫、最後設定者勝，會蓋掉應用程式的值。
+- **`extension/limit`**：到上限時**不直接中斷**：下一次模型呼叫是最後一次，保留工具宣告（7.1）、設 `ToolChoiceNone`，仍呼叫的工具由 Gate 阻擋，之後以 `End` 結束；直接結束等於白花已用的預算。計數都是 Path 的投影（用量含 `Compaction` 與 Custom Step 記錄的，4.5；在 `AfterIteration` 記錄用量的 Extension 要註冊在它之後，否則 Turn 會在一次沒被告知是最後一次的呼叫之後結束），恢復或 `Resume` 重跑 Gate 時不重複計數。不設定 Kernel 的斷路器：它是覆寫、最後設定者勝，會蓋掉應用程式的值。
 - 預算從 Path 加總，跨 Turn、跨 crash 都正確；遮罩在 `WrapModel` 改寫請求，不寫入 Path。
 
 ### 9.4 系統提示與 RAG

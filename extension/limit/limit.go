@@ -80,7 +80,9 @@ const DefaultFinalPrompt = "You have reached the limit of this turn and can no l
 // Register Limit before gates that ask the user (approval), so that a call
 // over the limit is blocked instead of asked about, and before extensions
 // whose AfterIteration hooks write steps, so that a crash cannot lose its
-// End (design doc 6.1).
+// End (design doc 6.1), and so that the usage they record (Compact,
+// AppendCustom) counts toward the next call instead of ending the turn after
+// a call that was not told it was the last.
 type Limit struct {
 	// MaxModelCalls is the number of model calls in a turn; the last one
 	// cannot use tools.
@@ -94,7 +96,7 @@ type Limit struct {
 	// (State.Turn.Usage); MaxTokens and MaxUSD bound the whole
 	// conversation (State.Usage). Tokens are the input, cached or not, and
 	// the output of every model call (ai.Usage.ContextTokens), plus what
-	// tools and compaction report.
+	// tools, compaction and custom steps (session.AppendCustom) report.
 	MaxTurnTokens int
 	MaxTurnUSD    float64
 	MaxTokens     int
@@ -235,7 +237,8 @@ func spentNow(st session.State) spent {
 
 // spentBeforeCall returns what the turn had spent when the model was called
 // for msg, the last assistant message of the turn: since then only msg and
-// the results of its calls were recorded.
+// the results of its calls were recorded, as long as the AfterIteration
+// hooks that record usage run after Limit's.
 func spentBeforeCall(st session.State, msg ai.Message) spent {
 	s := spentNow(st)
 	s.modelCalls--

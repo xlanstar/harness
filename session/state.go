@@ -40,7 +40,7 @@ type State struct {
 	Sections []Section // effective instructions
 	Tools    []string  // active tools
 	Pending  []PendingCall
-	Usage    ai.Usage  // model, tools and compaction along the Path
+	Usage    ai.Usage  // model, tools, compaction and custom steps along the Path
 	Turn     TurnStats // the current turn, or the last one until the next starts
 	Settled  bool
 
@@ -68,13 +68,13 @@ type State struct {
 // TurnStats counts what happened in a turn. A turn starts at the first user
 // message or Resume after the previous turn stopped (Settled, or every call
 // of the last batch answered or suspended), so Steer and FollowUp messages
-// and crash recovery stay in the same turn. Compactions count only within a
-// turn.
+// and crash recovery stay in the same turn. The usage of compactions and
+// custom steps counts only within a turn.
 type TurnStats struct {
 	StartID    string   // the user message or Resume step that started the turn
 	ModelCalls int      // assistant messages, including aborted and failed ones
 	ToolCalls  int      // tool results recorded
-	Usage      ai.Usage // model, tools and compaction
+	Usage      ai.Usage // model, tools, compaction and custom steps
 }
 
 type customRecord struct {
@@ -295,11 +295,11 @@ func (p *projector) apply(step Step) {
 		}
 	case KindCustom:
 		if body, ok := decodeStep[CustomBody](step); ok {
-			p.customs = append(p.customs, customRecord{typ: body.Type, data: body.Data})
+			p.applyCustom(body)
 		}
 	case KindCustomMessage:
 		if body, ok := decodeStep[CustomBody](step); ok {
-			p.customs = append(p.customs, customRecord{typ: body.Type, data: body.Data})
+			p.applyCustom(body)
 			p.entries = append(p.entries, entry{
 				id:   step.ID,
 				kind: entryCustom,
@@ -314,6 +314,20 @@ func (p *projector) apply(step Step) {
 		}
 		p.failure = ""
 		p.isBetweenTurns = true
+	}
+}
+
+func (p *projector) applyCustom(body CustomBody) {
+	p.customs = append(p.customs, customRecord{typ: body.Type, data: body.Data})
+	p.addUsageOutsideLoop(body.Usage)
+}
+
+// addUsageOutsideLoop counts usage an extension recorded (Compaction,
+// Custom): written between turns, it belongs to none.
+func (p *projector) addUsageOutsideLoop(usage ai.Usage) {
+	p.usage = p.usage.Add(usage)
+	if !p.isBetweenTurns {
+		p.turn.Usage = p.turn.Usage.Add(usage)
 	}
 }
 
@@ -629,10 +643,7 @@ func (p *projector) applyConfig(body ConfigBody) {
 }
 
 func (p *projector) applyCompaction(id string, body CompactionBody) {
-	p.usage = p.usage.Add(body.Usage)
-	if !p.isBetweenTurns {
-		p.turn.Usage = p.turn.Usage.Add(body.Usage)
-	}
+	p.addUsageOutsideLoop(body.Usage)
 	var kept []entry
 	if body.FirstKeptID != "" {
 		isKept := false

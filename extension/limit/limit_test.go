@@ -234,6 +234,32 @@ func TestConversationBudgetSpent(t *testing.T) {
 	}
 }
 
+// TestCustomUsage: usage that an extension registered after Limit records
+// after a call counts toward the next call, without making the call just
+// made a last one that was not told so.
+func TestCustomUsage(t *testing.T) {
+	m := Script(Calls("", echo("c1")), Calls("", echo("c2")), Reply("done"))
+	m.Usage = ai.Usage{Input: 90, Output: 10} // 100 tokens
+	bill := ext(func(b *session.Builder) error {
+		b.AfterIteration(func(_ context.Context, it session.Iteration) []session.Command {
+			if !it.Called("echo") {
+				return nil
+			}
+			return []session.Command{session.AppendCustom{Type: "bill", Usage: ai.Usage{Input: 100}}}
+		})
+		return nil
+	})
+	var runs atomic.Int32
+	sess := open(t, append(exts(m, limit.Limit{MaxTurnTokens: 250}, &runs), bill))
+	done, err := turn(t, sess, "u")
+	if err != nil || done.Reason != limit.ReasonTokens {
+		t.Fatalf("reason %q, err %v", done.Reason, err)
+	}
+	if got := finals(t, m); !slices.Equal(got, []bool{false, false, true}) {
+		t.Fatalf("last calls = %v", got)
+	}
+}
+
 // hold suspends calls to tool until they are resumed.
 func hold(tool string) session.Extension {
 	return ext(func(b *session.Builder) error {

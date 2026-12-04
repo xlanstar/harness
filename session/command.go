@@ -120,6 +120,11 @@ type (
 		Type    string
 		Data    json.RawMessage
 		Content []ai.Part
+		// Usage is what the extension was billed for outside the agent
+		// loop (for example a model call whose summary failed). It counts
+		// in State.Usage, and in State.Turn.Usage when written within a
+		// turn, as Compact.Usage does.
+		Usage ai.Usage
 	}
 	// Continue calls the model again (AfterIteration / BeforeSettle only).
 	Continue struct{}
