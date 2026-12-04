@@ -192,13 +192,14 @@ func (l Limit) gate(ctx context.Context, call agent.Call) agent.Verdict {
 // a result (recovery, Resume), so a call never counts itself and the answer
 // does not depend on how much of the batch was recorded.
 func callsBefore(st session.State, msg ai.Message, at int, id string) int {
-	recorded := resultsAfter(st, at)
+	results := recordedAfter(st, at)
 	n := st.Turn.ToolCalls
 	for _, c := range msg.ToolCalls() {
 		if c.ID == id {
 			break
 		}
-		if _, ok := recorded[c.ID]; !ok {
+		isRecorded := slices.ContainsFunc(results, func(m ai.Message) bool { return m.ToolCallID == c.ID })
+		if !isRecorded {
 			n++
 		}
 	}
@@ -305,8 +306,10 @@ func assistantOf(st session.State, id string) (ai.Message, int) {
 		if msg.Role != ai.RoleAssistant {
 			continue
 		}
-		for _, c := range msg.ToolCalls() {
-			if c.ID == id {
+		// The parts, not ToolCalls: a nested call is looked for in every
+		// message, and ToolCalls allocates a slice for each.
+		for _, p := range msg.Content {
+			if p.Type == ai.PartToolCall && p.ToolCall != nil && p.ToolCall.ID == id {
 				return msg, i
 			}
 		}
@@ -321,10 +324,7 @@ func assistantOf(st session.State, id string) (ai.Message, int) {
 // messages).
 func resultsAfter(st session.State, at int) map[string]*ai.Usage {
 	out := map[string]*ai.Usage{}
-	for _, m := range st.Messages[at+1:] {
-		if m.Role != ai.RoleTool {
-			break
-		}
+	for _, m := range recordedAfter(st, at) {
 		out[m.ToolCallID] = nil
 	}
 	if len(out) == 0 {
@@ -337,6 +337,17 @@ func resultsAfter(st session.State, at int) map[string]*ai.Usage {
 		}
 	}
 	return out
+}
+
+// recordedAfter returns the results of the calls of st.Messages[at] that
+// are recorded: the context places them right after their calls.
+func recordedAfter(st session.State, at int) []ai.Message {
+	after := st.Messages[at+1:]
+	n := slices.IndexFunc(after, func(m ai.Message) bool { return m.Role != ai.RoleTool })
+	if n < 0 {
+		n = len(after)
+	}
+	return after[:n]
 }
 
 func subtractUsage(a, b ai.Usage) ai.Usage {
