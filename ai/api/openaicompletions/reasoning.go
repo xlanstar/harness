@@ -107,7 +107,8 @@ func mergeDetail(prev, d map[string]any) {
 		case "text", "summary":
 			prev[k] = asString(prev[k]) + asString(v)
 		default:
-			if v != nil && (prev[k] == nil || prev[k] == "") {
+			isUnset := prev[k] == nil || prev[k] == ""
+			if v != nil && isUnset {
 				prev[k] = v
 			}
 		}
@@ -129,7 +130,10 @@ func replayDetails(signatures []string) json.RawMessage {
 			continue
 		}
 		var items []map[string]any
-		if json.Unmarshal([]byte(s), &items) != nil || len(items) == 0 || slices.ContainsFunc(items, isInvalid) {
+		if json.Unmarshal([]byte(s), &items) != nil {
+			continue
+		}
+		if len(items) == 0 || slices.ContainsFunc(items, isInvalid) {
 			continue
 		}
 		all = append(all, items...)

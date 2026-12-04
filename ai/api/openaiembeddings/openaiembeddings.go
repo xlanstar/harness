@@ -99,7 +99,8 @@ func (m *Model) result(res *sdk.CreateEmbeddingResponse, inputs int) (ai.Embeddi
 		out.Model = m.ID
 	}
 	for _, e := range res.Data {
-		if e.Index < 0 || e.Index >= int64(inputs) || out.Vectors[e.Index] != nil {
+		isInput := e.Index >= 0 && e.Index < int64(inputs)
+		if !isInput || out.Vectors[e.Index] != nil {
 			return ai.EmbeddingResult{Usage: usage, Provider: out.Provider, Model: out.Model},
 				fmt.Errorf("%s: the reply has an embedding for input %d of %d", m.Provider, e.Index, inputs)
 		}

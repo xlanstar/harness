@@ -95,7 +95,8 @@ func MediaURL(p ai.Part) string {
 // ObjectArgs returns the arguments of a call if they are a JSON object, and
 // "{}" otherwise.
 func ObjectArgs(raw json.RawMessage) string {
-	if !json.Valid(raw) || len(raw) == 0 || raw[0] != '{' {
+	opensObject := len(raw) > 0 && raw[0] == '{'
+	if !opensObject || !json.Valid(raw) {
 		return "{}"
 	}
 	return string(raw)

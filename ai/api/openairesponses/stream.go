@@ -222,7 +222,8 @@ func (r *streamReader) endItem(i int64, item responses.ResponseOutputItemUnion) 
 func (r *streamReader) backfill(output []responses.ResponseOutputItemUnion) {
 	for _, item := range output {
 		i, isStreamed := r.reasoningIndexes[item.ID]
-		if item.Type != "reasoning" || !isStreamed || item.EncryptedContent == "" {
+		isEncryptedReasoning := item.Type == "reasoning" && item.EncryptedContent != ""
+		if !isEncryptedReasoning || !isStreamed {
 			continue
 		}
 		if !strings.Contains(r.reasoning[i], `"encrypted_content":"`) {

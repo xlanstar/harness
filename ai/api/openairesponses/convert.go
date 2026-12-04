@@ -143,7 +143,8 @@ func (m *Model) assistantItems(msg ai.Message) []responses.ResponseInputItemUnio
 		switch p.Type {
 		case ai.PartThinking:
 			isFollowed := slices.ContainsFunc(msg.Content[i+1:], func(q ai.Part) bool { return q.Type != ai.PartThinking })
-			if raw, ok := reasoningItem(p.Signature); ok && isFollowed && !isAborted {
+			isReplayable := isFollowed && !isAborted
+			if raw, ok := reasoningItem(p.Signature); ok && isReplayable {
 				out = append(out, param.Override[responses.ResponseInputItemUnionParam](raw))
 			}
 		case ai.PartText:
@@ -198,7 +199,11 @@ type textSignature struct {
 // false for other data.
 func parseTextSignature(s string) (textSignature, bool) {
 	var sig textSignature
-	if json.Unmarshal([]byte(s), &sig) != nil || sig.V != 1 || sig.ID == "" || len(sig.ID) > maxIDLength {
+	if json.Unmarshal([]byte(s), &sig) != nil {
+		return textSignature{}, false
+	}
+	hasValidID := sig.ID != "" && len(sig.ID) <= maxIDLength
+	if sig.V != 1 || !hasValidID {
 		return textSignature{}, false
 	}
 	return sig, true
@@ -220,7 +225,10 @@ type replayedReasoning struct {
 // the fields an input item takes, or false for other data (another API's).
 func reasoningItem(sig string) (json.RawMessage, bool) {
 	var item map[string]any
-	if json.Unmarshal([]byte(sig), &item) != nil || item["type"] != "reasoning" || asString(item["id"]) == "" {
+	if json.Unmarshal([]byte(sig), &item) != nil {
+		return nil, false
+	}
+	if item["type"] != "reasoning" || asString(item["id"]) == "" {
 		return nil, false
 	}
 	out := replayedReasoning{

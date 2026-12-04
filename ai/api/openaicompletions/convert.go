@@ -104,7 +104,8 @@ func (m *Model) messages(msgs []ai.Message) []sdk.ChatCompletionMessageParamUnio
 	)
 	out = slices.Grow(out, len(msgs)) // stays nil without messages, which omits the field
 	push := func(msg sdk.ChatCompletionMessageParamUnion) {
-		if c.AssistantAfterToolResult && lastWasTool && msg.OfUser != nil {
+		bridgesToolResults := c.AssistantAfterToolResult && lastWasTool
+		if bridgesToolResults && msg.OfUser != nil {
 			out = append(out, bridgeMessage())
 		}
 		out = append(out, msg)
@@ -162,7 +163,8 @@ func (m *Model) messages(msgs []ai.Message) []sdk.ChatCompletionMessageParamUnio
 func userMessage(parts []ai.Part) (sdk.ChatCompletionMessageParamUnion, bool) {
 	// Most messages are one text, resent with every request: they skip
 	// building content parts only to join them again.
-	if len(parts) == 1 && parts[0].Type == ai.PartText && parts[0].Text != "" {
+	isSingleText := len(parts) == 1 && parts[0].Type == ai.PartText
+	if isSingleText && parts[0].Text != "" {
 		return sdk.UserMessage(parts[0].Text), true
 	}
 	var (
@@ -258,7 +260,8 @@ func (m *Model) assistantMessage(msg ai.Message) (sdk.ChatCompletionMessageParam
 		return sdk.ChatCompletionMessageParamUnion{}, false
 	}
 	_, hasReasoningContent := extra["reasoning_content"]
-	if c.EmptyReasoningContent && m.Reasoning && !hasReasoningContent {
+	needsReasoningContent := c.EmptyReasoningContent && m.Reasoning
+	if needsReasoningContent && !hasReasoningContent {
 		extra["reasoning_content"] = ""
 	}
 	if len(extra) > 0 {
