@@ -27,12 +27,15 @@ func (m *Model) readStream(stream *bedrockruntime.ConverseStreamEventStream, yie
 		blocks    = startedBlocks{}
 	)
 	for event := range stream.Events() {
-		var c *ai.Chunk
+		var (
+			c      ai.Chunk
+			isPart bool
+		)
 		switch e := event.(type) {
 		case *types.ConverseStreamOutputMemberContentBlockStart:
-			c = blocks.startChunk(e.Value)
+			c, isPart = blocks.startChunk(e.Value)
 		case *types.ConverseStreamOutputMemberContentBlockDelta:
-			c = blocks.deltaChunk(e.Value)
+			c, isPart = blocks.deltaChunk(e.Value)
 		case *types.ConverseStreamOutputMemberMessageStop:
 			stop, isStopped = e.Value.StopReason, true
 		case *types.ConverseStreamOutputMemberMetadata:
@@ -40,7 +43,7 @@ func (m *Model) readStream(stream *bedrockruntime.ConverseStreamEventStream, yie
 				u = m.tokenUsage(e.Value.Usage)
 			}
 		}
-		if c != nil && !yield(*c, nil) {
+		if isPart && !yield(c, nil) {
 			return
 		}
 	}
@@ -78,21 +81,22 @@ func (s startedBlocks) chunk(i int, t ai.PartType) ai.Chunk {
 	return c
 }
 
-// startChunk returns the first chunk of a tool use block, or nil for other
-// blocks.
-func (s startedBlocks) startChunk(e types.ContentBlockStartEvent) *ai.Chunk {
+// startChunk returns the first chunk of a tool use block, or false for
+// other blocks. Chunks are returned by value: a pointer would allocate one
+// per streamed token.
+func (s startedBlocks) startChunk(e types.ContentBlockStartEvent) (ai.Chunk, bool) {
 	start, ok := e.Start.(*types.ContentBlockStartMemberToolUse)
 	if !ok {
-		return nil
+		return ai.Chunk{}, false
 	}
 	c := s.chunk(int(aws.ToInt32(e.ContentBlockIndex)), ai.PartToolCall)
 	c.ToolCallID, c.ToolName = aws.ToString(start.Value.ToolUseId), aws.ToString(start.Value.Name)
-	return &c
+	return c, true
 }
 
-// deltaChunk returns the chunk of a delta, or nil for deltas that are not
+// deltaChunk returns the chunk of a delta, or false for deltas that are not
 // part of the message.
-func (s startedBlocks) deltaChunk(e types.ContentBlockDeltaEvent) *ai.Chunk {
+func (s startedBlocks) deltaChunk(e types.ContentBlockDeltaEvent) (ai.Chunk, bool) {
 	i := int(aws.ToInt32(e.ContentBlockIndex))
 	var c ai.Chunk
 	switch d := e.Delta.(type) {
@@ -113,9 +117,9 @@ func (s startedBlocks) deltaChunk(e types.ContentBlockDeltaEvent) *ai.Chunk {
 			c.Text, c.Redacted = base64.StdEncoding.EncodeToString(r.Value), true
 		}
 	default:
-		return nil
+		return ai.Chunk{}, false
 	}
-	return &c
+	return c, true
 }
 
 // tokenUsage returns the usage of the metadata event. Cache writes with a
