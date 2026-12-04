@@ -77,6 +77,11 @@ func TestGrep(t *testing.T) {
 			want: "many.txt-4- line 4\nmany.txt:5: line 5\nmany.txt-6- line 6\nmany.txt:7: line 7\nmany.txt-8- line 8",
 		},
 		{
+			name: "context before a match drops older lines", in: args{Pattern: "line (10|16)$", Path: "many.txt", ContextLines: 2},
+			want: "many.txt-8- line 8\nmany.txt-9- line 9\nmany.txt:10: line 10\nmany.txt-11- line 11\nmany.txt-12- line 12\n" +
+				"many.txt-14- line 14\nmany.txt-15- line 15\nmany.txt:16: line 16\nmany.txt-17- line 17\nmany.txt-18- line 18",
+		},
+		{
 			name: "limit", in: args{Pattern: "line", Path: "many.txt", Limit: 2},
 			want: "many.txt:1: line 1\nmany.txt:2: line 2\n\n[Reached limit=2; more lines match. Use limit=4 for more, or narrow the pattern, path or glob.]",
 		},
@@ -161,6 +166,18 @@ func TestGrepLongLine(t *testing.T) {
 	}
 	want := "huge.txt:1: " + strings.Repeat("y", maxLineLength) + "... [truncated]\nhuge.txt-2- next"
 	if !strings.HasPrefix(res.Text(), want) {
+		t.Fatalf("text = %q", res.Text())
+	}
+}
+
+func TestGrepContextPerFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.txt": "a1\na2\na3\n", "b.txt": "match\n"})
+	res, err := run(local{dir: dir}, Tool{})(t.Context(), args{Pattern: "match", ContextLines: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text() != "b.txt:1: match" {
 		t.Fatalf("text = %q", res.Text())
 	}
 }

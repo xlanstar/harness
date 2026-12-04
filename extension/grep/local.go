@@ -66,6 +66,11 @@ type searcher struct {
 	glob    func(string) bool // nil: every file
 	context int
 	yield   func(Line, error) bool
+
+	// Reused from file to file: a reader per file allocated its 64KB
+	// buffer for every file of a tree.
+	reader *bufio.Reader
+	before heldLines
 }
 
 func newSearcher(q Query, yield func(Line, error) bool) (*searcher, error) {
@@ -80,7 +85,13 @@ func newSearcher(q Query, yield func(Line, error) bool) (*searcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w (set literal to search for plain text)", err)
 	}
-	s := &searcher{re: re, context: q.ContextLines, yield: yield}
+	s := &searcher{
+		re:      re,
+		context: q.ContextLines,
+		yield:   yield,
+		reader:  bufio.NewReaderSize(nil, 64<<10),
+		before:  heldLines{max: q.ContextLines},
+	}
 	if q.Glob != "" {
 		if s.glob, err = walk.Glob(q.Glob); err != nil {
 			return nil, fmt.Errorf("invalid glob %q: %w", q.Glob, err)
@@ -140,15 +151,15 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }() // only read
-	r := bufio.NewReaderSize(f, 64<<10)
+	r := s.reader
+	r.Reset(f)
 	if head, _ := r.Peek(binaryProbe); bytes.IndexByte(head, 0) >= 0 {
 		return errBinary
 	}
-	var (
-		before []Line // context lines kept for the next match
-		after  int    // context lines still to yield after a match
-		long   []byte // a line longer than the reader's buffer
-	)
+	before := &s.before // context lines kept for the next match
+	before.clear()
+	after := 0      // context lines still to yield after a match
+	var long []byte // a line longer than the reader's buffer
 	emit := func(l Line) error {
 		if !s.yield(l, nil) {
 			return errStopped
@@ -174,12 +185,12 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 		switch {
 		case s.re.Match(line):
-			for _, l := range before {
-				if err := emit(l); err != nil {
+			for held := range before.all() {
+				if err := emit(Line{Path: name, Num: held.num, Text: string(held.text), IsContext: true}); err != nil {
 					return err
 				}
 			}
-			before = before[:0]
+			before.clear()
 			if err := emit(Line{Path: name, Num: num, Text: keptText(line)}); err != nil {
 				return err
 			}
@@ -190,10 +201,7 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 			}
 			after--
 		case s.context > 0:
-			if len(before) == s.context {
-				before = append(before[:0], before[1:]...)
-			}
-			before = append(before, Line{Path: name, Num: num, Text: keptText(line), IsContext: true})
+			before.add(num, line[:min(len(line), maxText)])
 		}
 		if err != nil {
 			return nil
@@ -204,4 +212,47 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 // keptText copies a line, without what the tool would not show.
 func keptText(line []byte) string {
 	return string(line[:min(len(line), maxText)])
+}
+
+// heldLines keeps the last lines of a file before a possible match in a
+// ring of buffers reused from line to line: a string per line searched cost
+// an allocation for every line when context lines are asked for.
+type heldLines struct {
+	max   int
+	ring  []heldLine // grows up to max, as lines come
+	start int        // the oldest line
+	n     int
+}
+
+type heldLine struct {
+	num  int
+	text []byte
+}
+
+func (h *heldLines) clear() { h.start, h.n = 0, 0 }
+
+// add keeps a copy of text, dropping the oldest line when the ring is full.
+func (h *heldLines) add(num int, text []byte) {
+	if h.n == len(h.ring) && h.n < h.max {
+		h.ring = append(h.ring, heldLine{})
+	}
+	i := (h.start + h.n) % len(h.ring)
+	if h.n == len(h.ring) {
+		h.start = (h.start + 1) % len(h.ring)
+	} else {
+		h.n++
+	}
+	h.ring[i].num = num
+	h.ring[i].text = append(h.ring[i].text[:0], text...)
+}
+
+// all yields the lines kept, oldest first.
+func (h *heldLines) all() iter.Seq[heldLine] {
+	return func(yield func(heldLine) bool) {
+		for k := range h.n {
+			if !yield(h.ring[(h.start+k)%len(h.ring)]) {
+				return
+			}
+		}
+	}
 }
