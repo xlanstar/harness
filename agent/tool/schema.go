@@ -107,7 +107,7 @@ func (g *generator) node(t reflect.Type) (*node, error) {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return &node{Type: "integer"}, nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		zero := 0
+		var zero int
 		return &node{Type: "integer", Minimum: &zero}, nil
 	case reflect.Float32, reflect.Float64:
 		return &node{Type: "number"}, nil

@@ -300,7 +300,7 @@ func (a *argsSchema) validateCombinators(s map[string]any, v any, path string) e
 		}
 	}
 	if oneOf, ok := s["oneOf"].([]any); ok {
-		matches := 0
+		var matches int
 		for _, sub := range oneOf {
 			if a.validate(sub, v, path) == nil {
 				matches++
