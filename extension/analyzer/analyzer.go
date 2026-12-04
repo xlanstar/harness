@@ -59,8 +59,8 @@ type Analyzer struct {
 	// Scope identifies the conversation, as llmproxy.Models.Scope does: a
 	// call is compared with the previous call of its scope and label only.
 	// Step IDs are content addressed, so two conversations that start alike
-	// cannot be told apart without it. Give each session a Recorder serves
-	// its own.
+	// cannot be told apart without it. Give each session that a Recorder
+	// serves its own Scope.
 	Scope string
 	// Label groups the agent's calls. Empty means DefaultLabel. An
 	// auxiliary call is labeled by its purpose (agent.StepInfo.Purpose)
@@ -93,6 +93,7 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 	}
 	return func(next agent.ModelFunc) agent.ModelFunc {
 		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+			ctx = context.WithValue(ctx, recordedByKey{a.Recorder}, true)
 			info, _ := session.ModelInfoFrom(ctx)
 			// An auxiliary call is compared with the previous call of its
 			// purpose, not with the agent's. The session's model and
@@ -115,9 +116,9 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 }
 
 // Wrap returns m recording its calls under label, with an empty scope, for
-// models called outside the session's model middleware. Do not wrap a
-// model whose calls an Analyzer already records, such as compact.Model's,
-// or they are recorded twice.
+// models called outside the session's model middleware. A call that went
+// through the middleware of an Analyzer with the same Recorder, such as
+// compact.Model's, is recorded by that Analyzer only.
 //
 // Deprecated: Call the model through session.AuxModel, which an Analyzer
 // records with its Scope, labeled by the purpose.
@@ -134,11 +135,18 @@ type wrapped struct {
 func (w wrapped) Info() ai.ModelInfo { return w.m.Info() }
 
 func (w wrapped) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	if ctx.Value(recordedByKey{w.r}) != nil {
+		return w.m.Stream(ctx, req)
+	}
 	// No model ref or sections: the session's model and instructions are
 	// not this model's.
 	src := callSource{label: w.label, info: w.m.Info()}
 	return w.r.observe(ctx, src, req, w.m.Stream)
 }
+
+// recordedByKey marks the context of a call that the Analyzer middleware
+// of recorder already records, so that Wrap does not record it again.
+type recordedByKey struct{ recorder *Recorder }
 
 // callSource describes where a recorded call comes from.
 type callSource struct {

@@ -261,6 +261,46 @@ func TestAuxiliaryCallLabel(t *testing.T) {
 	}
 }
 
+// TestWrapUnderAnalyzer checks that a model wrapped by Recorder.Wrap and
+// called through the session's middleware is recorded once, by the
+// Analyzer with that Recorder, and that the wrapper still records when no
+// Analyzer with its Recorder is in the chain.
+func TestWrapUnderAnalyzer(t *testing.T) {
+	rec, other := &analyzer.Recorder{}, &analyzer.Recorder{}
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("main", Script(Reply("1")))
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec, Scope: "conv-1"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := sess.Context(t.Context())
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
+	drain(session.AuxModel(ctx, "compact", rec.Wrap("compact", Script(Reply("s")))).Stream(ctx, req))
+	drain(session.AuxModel(ctx, "compact", other.Wrap("side", Script(Reply("s")))).Stream(ctx, req))
+
+	type call struct{ scope, label string }
+	gotRec := []call{}
+	for _, r := range rec.Records() {
+		gotRec = append(gotRec, call{r.Scope, r.Label})
+	}
+	wantRec := []call{{"conv-1", "compact"}, {"conv-1", "compact"}}
+	if !slices.Equal(gotRec, wantRec) {
+		t.Errorf("analyzer's recorder calls = %+v, want %+v", gotRec, wantRec)
+	}
+	gotOther := []call{}
+	for _, r := range other.Records() {
+		gotOther = append(gotOther, call{r.Scope, r.Label})
+	}
+	wantOther := []call{{"", "side"}}
+	if !slices.Equal(gotOther, wantOther) {
+		t.Errorf("other recorder calls = %+v, want %+v", gotOther, wantOther)
+	}
+}
+
 // TestScopes checks that two conversations sharing a Recorder and starting
 // alike, so with the same step IDs, are each compared within their scope.
 func TestScopes(t *testing.T) {
