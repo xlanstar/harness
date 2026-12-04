@@ -256,15 +256,15 @@ func TestReasoningEffort(t *testing.T) {
 		t    ai.Thinking
 		want string
 	}{
-		{"gpt-5.5", ai.ThinkingOff, `{"effort":"none"}`},
-		{"gpt-5", ai.ThinkingOff, `{"effort":"minimal","summary":"auto"}`},
-		{"gpt-6-astra", ai.ThinkingOff, `{"effort":"low","summary":"auto"}`},
-		{"gpt-5.5", ai.ThinkingDefault, `{"summary":"auto"}`},
-		{"gpt-4.1", ai.ThinkingHigh, `null`},
-		{"gpt-6-astra", ai.ThinkingMax, `{"effort":"max","summary":"auto"}`},
-		{"gpt-5.5", ai.ThinkingMax, `{"effort":"xhigh","summary":"auto"}`},
-		{"gpt-5", ai.ThinkingMinimal, `{"effort":"minimal","summary":"auto"}`},
-		{"gpt-6-astra", ai.ThinkingMinimal, `{"effort":"low","summary":"auto"}`},
+		{id: "gpt-5.5", t: ai.ThinkingOff, want: `{"effort":"none"}`},
+		{id: "gpt-5", t: ai.ThinkingOff, want: `{"effort":"minimal","summary":"auto"}`},
+		{id: "gpt-6-astra", t: ai.ThinkingOff, want: `{"effort":"low","summary":"auto"}`},
+		{id: "gpt-5.5", t: ai.ThinkingDefault, want: `{"summary":"auto"}`},
+		{id: "gpt-4.1", t: ai.ThinkingHigh, want: `null`},
+		{id: "gpt-6-astra", t: ai.ThinkingMax, want: `{"effort":"max","summary":"auto"}`},
+		{id: "gpt-5.5", t: ai.ThinkingMax, want: `{"effort":"xhigh","summary":"auto"}`},
+		{id: "gpt-5", t: ai.ThinkingMinimal, want: `{"effort":"minimal","summary":"auto"}`},
+		{id: "gpt-6-astra", t: ai.ThinkingMinimal, want: `{"effort":"low","summary":"auto"}`},
 	} {
 		got := jsonString(requestBody(t, newModel(tc.id), ai.ChatRequest{Thinking: tc.t})["reasoning"])
 		if got != tc.want {
@@ -493,10 +493,10 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 		thinking  ai.Thinking
 		wantFound bool
 	}{
-		{"model without reasoning", &Model{ID: "gpt-4.1"}, ai.ThinkingHigh, true},
-		{"reasoning off", newModel("gpt-5.5"), ai.ThinkingOff, true},
-		{"reasoning drops sampling", newModel("gpt-5.5"), ai.ThinkingDefault, false},
-		{"lowest effort still reasons", newModel("gpt-5"), ai.ThinkingOff, false},
+		{name: "model without reasoning", model: &Model{ID: "gpt-4.1"}, thinking: ai.ThinkingHigh, wantFound: true},
+		{name: "reasoning off", model: newModel("gpt-5.5"), thinking: ai.ThinkingOff, wantFound: true},
+		{name: "reasoning drops sampling", model: newModel("gpt-5.5"), thinking: ai.ThinkingDefault},
+		{name: "lowest effort still reasons", model: newModel("gpt-5"), thinking: ai.ThinkingOff},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := sampling

@@ -122,20 +122,20 @@ func TestReasoningEffort(t *testing.T) {
 		t       ai.Thinking
 		want    any
 	}{
-		{"gpt-5.5", nil, ai.ThinkingOff, "none"},
-		{"gpt-5-mini", nil, ai.ThinkingOff, "minimal"},
-		{"o4-mini", nil, ai.ThinkingOff, "low"},
-		{"gpt-6-astra", nil, ai.ThinkingOff, "low"},
-		{"gpt-5.5", nil, ai.ThinkingHigh, "high"},
-		{"gpt-5.5", nil, ai.ThinkingDefault, nil},
-		{"x", map[ai.Thinking]string{ai.ThinkingOff: "minimal"}, ai.ThinkingOff, "minimal"},
-		{"x", map[ai.Thinking]string{ai.ThinkingLow: ""}, ai.ThinkingLow, nil},
-		{"gpt-5.5", nil, ai.ThinkingMax, "xhigh"},
-		{"gpt-6-astra", nil, ai.ThinkingMax, "max"},
-		{"gpt-5.1", nil, ai.ThinkingMinimal, "low"},
-		{"o3", nil, ai.ThinkingXHigh, "high"},
+		{id: "gpt-5.5", t: ai.ThinkingOff, want: "none"},
+		{id: "gpt-5-mini", t: ai.ThinkingOff, want: "minimal"},
+		{id: "o4-mini", t: ai.ThinkingOff, want: "low"},
+		{id: "gpt-6-astra", t: ai.ThinkingOff, want: "low"},
+		{id: "gpt-5.5", t: ai.ThinkingHigh, want: "high"},
+		{id: "gpt-5.5", t: ai.ThinkingDefault},
+		{id: "x", efforts: map[ai.Thinking]string{ai.ThinkingOff: "minimal"}, t: ai.ThinkingOff, want: "minimal"},
+		{id: "x", efforts: map[ai.Thinking]string{ai.ThinkingLow: ""}, t: ai.ThinkingLow},
+		{id: "gpt-5.5", t: ai.ThinkingMax, want: "xhigh"},
+		{id: "gpt-6-astra", t: ai.ThinkingMax, want: "max"},
+		{id: "gpt-5.1", t: ai.ThinkingMinimal, want: "low"},
+		{id: "o3", t: ai.ThinkingXHigh, want: "high"},
 		// A compatible server's model gets the level's name.
-		{"deepseek-v4", nil, ai.ThinkingMax, "max"},
+		{id: "deepseek-v4", t: ai.ThinkingMax, want: "max"},
 	} {
 		m := &Model{ID: tc.id, Reasoning: true, Efforts: tc.efforts}
 		if got := requestBody(t, m, ai.ChatRequest{Thinking: tc.t})["reasoning_effort"]; got != tc.want {
@@ -381,9 +381,9 @@ func TestFinishReasons(t *testing.T) {
 		delta, finish          string
 		isRefusal, isTransient bool
 	}{
-		"content filter": {`{"content":"x"}`, "content_filter", true, false},
-		"refusal":        {`{"refusal":"x"}`, "stop", true, false},
-		"network error":  {`{"content":"x"}`, "network_error", false, true},
+		"content filter": {delta: `{"content":"x"}`, finish: "content_filter", isRefusal: true},
+		"refusal":        {delta: `{"refusal":"x"}`, finish: "stop", isRefusal: true},
+		"network error":  {delta: `{"content":"x"}`, finish: "network_error", isTransient: true},
 	} {
 		event := `data: {"model":"m-1","choices":[{"index":0,"delta":` + tc.delta + `,"finish_reason":"` + tc.finish + `"}]}`
 		srv := serve(t, event+"\n\n")
@@ -467,15 +467,26 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 		thinking  ai.Thinking
 		wantFound bool
 	}{
-		{"model without reasoning", &Model{ID: "gpt-4.1"}, ai.ThinkingHigh, true},
-		{"openai reasoning off", &Model{ID: "gpt-5.5", Reasoning: true}, ai.ThinkingOff, true},
-		{"openai reasoning drops sampling", &Model{ID: "gpt-5.5", Reasoning: true}, ai.ThinkingHigh, false},
-		{"openai default reasons", &Model{ID: "o4-mini", Reasoning: true}, ai.ThinkingDefault, false},
-		{"other reasoning models take sampling", &Model{ID: "qwen3-32b", Reasoning: true}, ai.ThinkingHigh, true},
+		{name: "model without reasoning", model: &Model{ID: "gpt-4.1"}, thinking: ai.ThinkingHigh, wantFound: true},
 		{
-			"openrouter drops what a model does not take",
-			&Model{ID: "openai/gpt-5.5", Reasoning: true, Compat: Compat{Thinking: ThinkingFormatReasoning}},
-			ai.ThinkingHigh, true,
+			name:      "openai reasoning off",
+			model:     &Model{ID: "gpt-5.5", Reasoning: true},
+			thinking:  ai.ThinkingOff,
+			wantFound: true,
+		},
+		{name: "openai reasoning drops sampling", model: &Model{ID: "gpt-5.5", Reasoning: true}, thinking: ai.ThinkingHigh},
+		{name: "openai default reasons", model: &Model{ID: "o4-mini", Reasoning: true}, thinking: ai.ThinkingDefault},
+		{
+			name:      "other reasoning models take sampling",
+			model:     &Model{ID: "qwen3-32b", Reasoning: true},
+			thinking:  ai.ThinkingHigh,
+			wantFound: true,
+		},
+		{
+			name:      "openrouter drops what a model does not take",
+			model:     &Model{ID: "openai/gpt-5.5", Reasoning: true, Compat: Compat{Thinking: ThinkingFormatReasoning}},
+			thinking:  ai.ThinkingHigh,
+			wantFound: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
