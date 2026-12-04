@@ -80,7 +80,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -410,9 +409,8 @@ type conversation struct {
 	sess    *session.Session
 
 	// Set only with -analyze.
-	recorder    *analyzer.Recorder
-	recorderLog *os.File
-	analysisURL string
+	closeRecorderLog func() error
+	analysisURL      string
 }
 
 // openConversation opens a new session when id is empty.
@@ -432,19 +430,23 @@ func openConversation(ctx context.Context, sessionsDir, id string, cfg conversat
 	}
 	c.store = store
 	exts := slices.Clone(cfg.exts)
+	var recorder *analyzer.Recorder
 	if cfg.analysis != nil {
-		if c.recorder, c.recorderLog, err = openRecorder(c.dir); err != nil {
+		// The model calls of earlier runs are loaded from analyzer.jsonl in
+		// the session directory, and the new ones appended to it.
+		recorder = &analyzer.Recorder{}
+		if c.closeRecorderLog, err = recorder.OpenLog(filepath.Join(c.dir, "analyzer.jsonl")); err != nil {
 			return nil, errors.Join(err, store.Close())
 		}
 		// Last, so it sees the requests as they are sent, the compactor's
 		// summaries included.
-		exts = append(exts, analyzer.Analyzer{Recorder: c.recorder})
+		exts = append(exts, analyzer.Analyzer{Recorder: recorder})
 	}
 	if c.sess, err = session.Open(ctx, store, session.Latest, exts...); err != nil {
 		return nil, errors.Join(err, c.closeFiles())
 	}
 	if cfg.analysis != nil {
-		c.analysisURL = cfg.analysis.serve(c.id, c.recorder.Handler())
+		c.analysisURL = cfg.analysis.serve(c.id, recorder.Handler())
 	}
 	return c, nil
 }
@@ -453,8 +455,8 @@ func openConversation(ctx context.Context, sessionsDir, id string, cfg conversat
 // not return when they happened.
 func (c *conversation) closeFiles() error {
 	err := c.store.Close()
-	if c.recorderLog != nil {
-		err = errors.Join(err, c.recorder.Err(), c.recorderLog.Close())
+	if c.closeRecorderLog != nil {
+		err = errors.Join(err, c.closeRecorderLog())
 	}
 	return err
 }
@@ -472,28 +474,6 @@ func (c *conversation) close() error {
 	return nil
 }
 
-// openRecorder loads the model calls of earlier runs from analyzer.jsonl in
-// the session directory, and appends the new ones to it.
-func openRecorder(dir string) (*analyzer.Recorder, *os.File, error) {
-	path := filepath.Join(dir, "analyzer.jsonl")
-	rec := &analyzer.Recorder{}
-	earlier, err := os.Open(path) //nolint:gosec // G304: in the session directory
-	switch {
-	case err == nil:
-		if err := errors.Join(rec.Load(earlier), earlier.Close()); err != nil {
-			return nil, nil, err
-		}
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, nil, err
-	}
-	log, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: in the session directory
-	if err != nil {
-		return nil, nil, err
-	}
-	rec.Log = log
-	return rec, log, nil
-}
-
 // analysisServer serves the analysis of the open conversation at
 // /<session ID>/; / leads there. It follows /new and /resume.
 type analysisServer struct {
@@ -506,17 +486,17 @@ type analysisServer struct {
 
 // startAnalysis serves the analysis on addr until stop.
 func startAnalysis(ctx context.Context, addr string) (s *analysisServer, stop func() error, err error) {
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	s = &analysisServer{}
+	ctx, stopServing := context.WithCancel(ctx)
+	base, waitServer, err := analyzer.Serve(ctx, addr, s)
 	if err != nil {
+		stopServing()
 		return nil, nil, err
 	}
-	s = &analysisServer{base: "http://" + ln.Addr().String()}
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }() // returns http.ErrServerClosed after Shutdown
+	s.base = base
 	stop = func() error {
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		stopServing()
+		return waitServer()
 	}
 	return s, stop, nil
 }

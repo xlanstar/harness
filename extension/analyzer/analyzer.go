@@ -12,17 +12,26 @@
 // still have cached, and compares it with the reported cache read.
 // Recorder.Handler serves a web page with the analysis. The recorded
 // requests hold the whole conversation: serve the page on a trusted
-// address only. Against DNS rebinding, the Handler answers only requests
-// for a loopback host name, unless Recorder.AllowedHosts names others (for
-// an app that serves it behind its own authentication).
+// address only; Serve listens on loopback only. Against DNS rebinding, the
+// Handler answers only requests for a loopback host name, unless
+// Recorder.AllowedHosts names others (for an app that serves it behind its
+// own authentication). Recorder.OpenLog keeps the calls in a file across
+// runs.
 //
 //	rec := &analyzer.Recorder{}
+//	closeLog, err := rec.OpenLog("analyzer.jsonl")
+//	...
+//	defer closeLog()
 //	sess, err := session.Open(ctx, store, "",
 //		assistant,
 //		compact.Compactor{Compact: compact.Model(m)},
 //		analyzer.Analyzer{Recorder: rec, Scope: conversationID}, // last
 //	)
-//	go http.ListenAndServe("localhost:9000", rec.Handler())
+//	...
+//	serveCtx, stop := context.WithCancel(ctx)
+//	url, wait, err := analyzer.Serve(serveCtx, "localhost:9000", rec.Handler())
+//	...
+//	defer func() { stop(); _ = wait() }()
 package analyzer
 
 import (

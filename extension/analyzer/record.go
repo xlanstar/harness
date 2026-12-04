@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -260,7 +261,8 @@ type Recorder struct {
 	// Log, when set, receives every record as JSON Lines, written while the
 	// call ends: use a file, not something that can block. Messages, tools
 	// and sections are written once, before the first record that uses
-	// them. Reload the log with Load before appending to it.
+	// them. Reload the log with Load before appending to it; OpenLog does
+	// both for a file.
 	Log io.Writer
 	// AllowedHosts are host names, besides loopback ones, that Handler
 	// serves, for an app that puts it behind its own authentication on
@@ -561,6 +563,28 @@ func (r *Recorder) Load(rd io.Reader) error {
 			return nil
 		}
 	}
+}
+
+// OpenLog loads the log at path, written by earlier runs, and makes it r's
+// Log, so new calls are appended to it; the file is created (mode 0600) if
+// it does not exist. Call it before the first call, as Load. closeLog
+// closes the file and also returns Err, the first error writing it, which
+// the calls could not return.
+func (r *Recorder) OpenLog(path string) (closeLog func() error, err error) {
+	// One descriptor reads and appends: O_APPEND writes at the end however
+	// far Load read.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // G304: the caller chooses the path
+	if err != nil {
+		return nil, fmt.Errorf("analyzer: %w", err)
+	}
+	if err := r.Load(f); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	r.Log = f
+	closeLog = func() error {
+		return errors.Join(r.Err(), f.Close())
+	}
+	return closeLog, nil
 }
 
 // loadLine adds a line of the log. It fails only on a malformed line, not

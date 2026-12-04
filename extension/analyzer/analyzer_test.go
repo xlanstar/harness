@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -782,4 +785,86 @@ func TestLoadLogWithoutScope(t *testing.T) {
 	if p := call(""); p.Status != analyzer.StatusAppend || p.Previous != 1 {
 		t.Fatalf("call without a scope = %+v, want compared with the loaded record", p)
 	}
+}
+
+// TestRecorder_OpenLog checks that a log opened by OpenLog survives runs:
+// each run loads the calls of the earlier ones and appends its own.
+func TestRecorder_OpenLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "analyzer.jsonl")
+	run := func() *analyzer.Recorder {
+		t.Helper()
+		rec := &analyzer.Recorder{}
+		closeLog, err := rec.OpenLog(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recordCall(t.Context(), rec)
+		if err := closeLog(); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+
+	run()
+	if info, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+	}
+	records := run().Records()
+	if len(records) != 2 || records[1].Seq != 2 {
+		t.Fatalf("records = %+v, want the earlier run's and a new one", records)
+	}
+	if p := records[1].Analysis.Prefix; p.Previous != 1 {
+		t.Fatalf("prefix = %+v, want compared with the earlier run's call", p)
+	}
+	log, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &analyzer.Recorder{}
+	if err := again.Load(bytes.NewReader(log)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(again.Records()); n != 2 {
+		t.Fatalf("log holds %d records, want 2", n)
+	}
+}
+
+func TestRecorder_OpenLog_Errors(t *testing.T) {
+	t.Run("malformed log", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "analyzer.jsonl")
+		if err := os.WriteFile(path, []byte("{\"rec{\"a\":1}\n{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&analyzer.Recorder{}).OpenLog(path); err == nil {
+			t.Fatal("malformed log opened")
+		}
+	})
+	t.Run("missing directory", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing", "analyzer.jsonl")
+		if _, err := (&analyzer.Recorder{}).OpenLog(path); err == nil {
+			t.Fatal("log opened in a missing directory")
+		}
+	})
+	t.Run("write error reported on close", func(t *testing.T) {
+		rec := &analyzer.Recorder{}
+		closeLog, err := rec.OpenLog(filepath.Join(t.TempDir(), "analyzer.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := closeLog(); err != nil {
+			t.Fatal(err)
+		}
+		// Writing to the closed file fails.
+		recordCall(t.Context(), rec)
+		if err := closeLog(); err == nil || !strings.Contains(err.Error(), "write log") {
+			t.Fatalf("close = %v, want the write error", err)
+		}
+	})
+}
+
+func recordCall(ctx context.Context, rec *analyzer.Recorder) {
+	model := analyzer.Analyzer{Recorder: rec}.Middleware()(Script(Reply("ok")).Stream)
+	drain(model(ctx, ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
 }

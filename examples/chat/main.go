@@ -30,9 +30,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -161,34 +158,22 @@ func startAnalyzer(
 	ctx context.Context,
 	dir, addr string,
 ) (rec *analyzer.Recorder, url string, stop func() error, err error) {
-	path := filepath.Join(dir, "analyzer.jsonl")
 	rec = &analyzer.Recorder{}
-	earlierCalls, err := os.Open(path) //nolint:gosec // G304: in the directory the user chose
-	switch {
-	case err == nil:
-		if err := errors.Join(rec.Load(earlierCalls), earlierCalls.Close()); err != nil {
-			return nil, "", nil, err
-		}
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, "", nil, err
-	}
-	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: in the directory the user chose
+	closeLog, err := rec.OpenLog(filepath.Join(dir, "analyzer.jsonl"))
 	if err != nil {
 		return nil, "", nil, err
 	}
-	rec.Log = logFile
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	ctx, stopServing := context.WithCancel(ctx)
+	url, waitServer, err := analyzer.Serve(ctx, addr, rec.Handler())
 	if err != nil {
-		return nil, "", nil, errors.Join(err, logFile.Close())
+		stopServing()
+		return nil, "", nil, errors.Join(err, closeLog())
 	}
-	srv := &http.Server{Handler: rec.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }() // returns http.ErrServerClosed after Shutdown
 	stop = func() error {
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		return errors.Join(srv.Shutdown(shutdownCtx), rec.Err(), logFile.Close())
+		stopServing()
+		return errors.Join(waitServer(), closeLog())
 	}
-	return rec, "http://" + ln.Addr().String() + "/", stop, nil
+	return rec, url + "/", stop, nil
 }
 
 // withRetries repeats model calls that fail before the reply starts, such
