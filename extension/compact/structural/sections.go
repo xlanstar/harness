@@ -120,20 +120,29 @@ func Commits() Section {
 // recent messages kept after the summary may resolve the rest.
 func Errors() Section {
 	return Section{Title: "Errors", Keep: Latest(5), Extract: func(msgs []ai.Message) []string {
-		var errs []string
 		all := calls(msgs)
-		for i, c := range all {
-			if !c.isFailed() {
-				continue
-			}
-			isResolved := slices.ContainsFunc(all[i+1:], func(later call) bool {
-				return later.Name == c.Name && later.target() == c.target() && later.result != nil && !later.isFailed()
-			})
-			if !isResolved {
-				label := strings.TrimSpace(c.Name + " " + clip(subject(c.Args), 80))
-				errs = append(errs, label+": "+clip(c.result.Text(), 200))
+		firstFailed := slices.IndexFunc(all, call.isFailed)
+		if firstFailed < 0 {
+			return nil
+		}
+		// Walking back, the calls that got past a failure are seen before
+		// it: each target, a JSON decode, is computed once instead of once
+		// per earlier failure.
+		type attempt struct{ name, target string }
+		passed := map[attempt]bool{}
+		var errs []string
+		for _, c := range slices.Backward(all[firstFailed:]) {
+			switch {
+			case c.isFailed():
+				if !passed[attempt{c.Name, c.target()}] {
+					label := strings.TrimSpace(c.Name + " " + clip(subject(c.Args), 80))
+					errs = append(errs, label+": "+clip(c.result.Text(), 200))
+				}
+			case c.result != nil:
+				passed[attempt{c.Name, c.target()}] = true
 			}
 		}
+		slices.Reverse(errs)
 		return errs
 	}}
 }

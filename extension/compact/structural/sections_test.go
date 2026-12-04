@@ -91,3 +91,26 @@ func TestErrors_retryElsewhereDoesNotResolve(t *testing.T) {
 		t.Errorf("Errors = %q", got)
 	}
 }
+
+func TestErrors_onlyALaterSuccessResolves(t *testing.T) {
+	failedA := called("c1", "edit", map[string]string{"path": "a.go"})
+	failedTest := called("c2", "bash", map[string]string{"command": "go test"})
+	editedB := called("c3", "edit", map[string]string{"path": "b.go"})
+	failedB := called("c4", "edit", map[string]string{"path": "b.go"})
+	failedAAgain := called("c5", "edit", map[string]string{"path": "a.go"})
+	unanswered := called("c6", "bash", map[string]string{"command": "go test"})
+	editedA := called("c7", "edit", map[string]string{"path": "a.go"})
+	got := structural.Errors().Extract([]ai.Message{
+		failedA, result(failedA, "e1", true),
+		failedTest, result(failedTest, "e2", true),
+		editedB, result(editedB, "ok", false),
+		failedB, result(failedB, "e3", true),
+		failedAAgain, result(failedAAgain, "e4", true),
+		unanswered,
+		editedA, result(editedA, "ok", false),
+	})
+	expected := []string{"bash go test: e2", "edit b.go: e3"}
+	if !slices.Equal(got, expected) {
+		t.Errorf("Errors = %q, want %q", got, expected)
+	}
+}
