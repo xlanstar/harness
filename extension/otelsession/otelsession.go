@@ -7,9 +7,11 @@
 // wraps a run in an "invoke_agent" span. Spans nest through the context:
 // tool and model spans are children of the span in Run's context, and a
 // nested call (agent.ExecuteTool) or a sub-agent's call is a child of the
-// call that made it.
+// call that made it. Tracing.Conversation ties the spans of one
+// conversation together, and the model spans of calls an extension makes
+// through session.AuxModel name their purpose.
 //
-//	tracing := otelsession.Tracing{Agent: "coder"} // the global TracerProvider
+//	tracing := otelsession.Tracing{Agent: "coder", Conversation: id} // the global TracerProvider
 //	sess, err := session.Open(ctx, store, head,
 //		tracing, // first: outermost
 //		compact.Compactor{Compact: compact.Model(m)},
@@ -54,19 +56,21 @@ const scope = "github.com/xlanstar/harness/extension/otelsession"
 // Attribute keys and values of semantic conventions v1.41 (gen_ai.*), and
 // the keys this package adds (agent.*).
 const (
-	keyOperationName = "gen_ai.operation.name"
-	keyAgentName     = "gen_ai.agent.name"
-	keyToolName      = "gen_ai.tool.name"
-	keyToolCallID    = "gen_ai.tool.call.id"
-	keyToolArguments = "gen_ai.tool.call.arguments"
-	keyToolResult    = "gen_ai.tool.call.result"
-	keyErrorType     = "error.type"
+	keyOperationName  = "gen_ai.operation.name"
+	keyAgentName      = "gen_ai.agent.name"
+	keyConversationID = "gen_ai.conversation.id"
+	keyToolName       = "gen_ai.tool.name"
+	keyToolCallID     = "gen_ai.tool.call.id"
+	keyToolArguments  = "gen_ai.tool.call.arguments"
+	keyToolResult     = "gen_ai.tool.call.result"
+	keyErrorType      = "error.type"
 
 	keyRunCause      = "agent.run.cause"
 	keyDoneReason    = "agent.done.reason"
 	keyStepID        = "agent.step.id"
 	keyPendingCalls  = "agent.pending_calls"
 	keySuspendReason = "agent.suspend.reason"
+	keyCallPurpose   = "agent.call.purpose"
 
 	operationTool  = "execute_tool"
 	operationAgent = "invoke_agent"
@@ -96,10 +100,12 @@ const (
 //
 // Model spans cover one model call of the kernel or of session.AuxModel:
 // retries and fallbacks inside the model (ai/retry, ai/fallback) are part
-// of it. Tool spans cover the execution only (WrapTool): validation and
-// gates come before, and a blocked call has no span. A call recovery
-// records as ambiguous without running it has none either. An error result
-// is an error status, with error.type outcome_unknown when
+// of it. A call of session.AuxModel has agent.call.purpose, its
+// agent.StepInfo.Purpose, so that a compaction summary is not taken for
+// the agent's call. Tool spans cover the execution only (WrapTool):
+// validation and gates come before, and a blocked call has no span. A call
+// recovery records as ambiguous without running it has none either. An
+// error result is an error status, with error.type outcome_unknown when
 // agent.IsAmbiguous; an error result of a call the run cancelled gets an
 // "aborted" event instead, as a cancelled model call does, unless it is
 // ambiguous.
@@ -119,6 +125,11 @@ type Tracing struct {
 	// Agent is the gen_ai.agent.name of Run's span, and part of its name.
 	// Optional.
 	Agent string
+	// Conversation is the gen_ai.conversation.id of Run's span and of model
+	// spans, for example the ID the application keeps the conversation
+	// under. Optional. Tool spans do not have it: the conventions do not
+	// list it for them, and they are children of the run's span.
+	Conversation string
 	// RecordContent records the content of model calls (see
 	// otelmodel.Config.RecordContent) and the arguments and result of tool
 	// calls (gen_ai.tool.call.arguments, gen_ai.tool.call.result; an error
@@ -143,11 +154,15 @@ func (t Tracing) Install(b *session.Builder) error {
 	return nil
 }
 
-// Model returns m with its calls traced like the session's. Use it for
-// models called outside the session's model middleware; do not wrap a
-// model whose calls the middleware sees, the session's own or one called
-// through session.AuxModel such as compact.Model's, or its calls are
-// traced twice.
+// Model returns m with its calls traced like the session's, without the
+// conversation and purpose. Do not wrap a model whose calls the middleware
+// sees, the session's own or one called through session.AuxModel such as
+// compact.Model's, or its calls are traced twice.
+//
+// Deprecated: Call models on the session's behalf through
+// session.AuxModel, whose calls the model middleware traces with their
+// conversation and purpose; wrap models called outside a session with
+// otelmodel.Wrap.
 func (t Tracing) Model(m ai.ChatModel) ai.ChatModel {
 	return otelmodel.Wrap(m, t.modelConfig())
 }
@@ -178,19 +193,39 @@ func (t Tracing) maxContentBytes() int {
 func (t Tracing) modelMiddleware(next agent.ModelFunc) agent.ModelFunc {
 	return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
 		info, _ := session.ModelInfoFrom(ctx)
-		return otelmodel.Wrap(funcModel{info: info, stream: next}, t.modelConfig()).Stream(ctx, req)
+		rest := funcModel{info: info, stream: next, attrs: t.modelAttributes(ctx)}
+		return otelmodel.Wrap(rest, t.modelConfig()).Stream(ctx, req)
 	}
 }
 
+// modelAttributes are the attributes this package adds to the model span
+// of the call in ctx.
+func (t Tracing) modelAttributes(ctx context.Context) []attribute.KeyValue {
+	var attrs []attribute.KeyValue
+	if t.Conversation != "" {
+		attrs = append(attrs, attribute.String(keyConversationID, t.Conversation))
+	}
+	if purpose := agent.StepFrom(ctx).Purpose; purpose != "" {
+		attrs = append(attrs, attribute.String(keyCallPurpose, purpose))
+	}
+	return attrs
+}
+
 // funcModel is the rest of the model middleware chain as an ai.ChatModel.
+// It sets attrs on the span otelmodel started, found in the context of
+// its call, which keeps the session's notions out of the ai module.
 type funcModel struct {
 	info   ai.ModelInfo
 	stream agent.ModelFunc
+	attrs  []attribute.KeyValue
 }
 
 func (m funcModel) Info() ai.ModelInfo { return m.info }
 
 func (m funcModel) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	if len(m.attrs) > 0 {
+		trace.SpanFromContext(ctx).SetAttributes(m.attrs...)
+	}
 	return m.stream(ctx, req)
 }
 
@@ -277,6 +312,9 @@ func (t Tracing) Run(ctx context.Context, sess *session.Session) iter.Seq2[agent
 		if t.Agent != "" {
 			name += " " + t.Agent
 			attrs = append(attrs, attribute.String(keyAgentName, t.Agent))
+		}
+		if t.Conversation != "" {
+			attrs = append(attrs, attribute.String(keyConversationID, t.Conversation))
 		}
 		ctx, span := t.tracer().Start(ctx, name, trace.WithSpanKind(trace.SpanKindInternal), trace.WithAttributes(attrs...))
 		before := sess.State().Usage

@@ -355,6 +355,69 @@ func TestCompacted(t *testing.T) {
 	}
 }
 
+func TestConversation(t *testing.T) {
+	p := &provider{}
+	m := Script(Calls("", Call("c1", "echo", `{"text":"hi"}`)), Reply("done"))
+	if _, err := run(t, otelsession.Tracing{TracerProvider: p, Conversation: "conv-1"}, setup(m, Echo("echo"))); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.one(t, "invoke_agent").str("gen_ai.conversation.id"); got != "conv-1" {
+		t.Fatalf("agent conversation = %q", got)
+	}
+	for _, c := range p.named(t, "chat fake-1") {
+		if got := c.str("gen_ai.conversation.id"); got != "conv-1" {
+			t.Fatalf("chat conversation = %q", got)
+		}
+	}
+	if _, ok := p.one(t, "execute_tool echo").attrs["gen_ai.conversation.id"]; ok {
+		t.Fatal("tool span has gen_ai.conversation.id")
+	}
+}
+
+func TestNoConversation(t *testing.T) {
+	p := &provider{}
+	if _, err := run(t, otelsession.Tracing{TracerProvider: p}, setup(Script(Reply("done")))); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"invoke_agent", "chat fake-1"} {
+		if _, ok := p.one(t, name).attrs["gen_ai.conversation.id"]; ok {
+			t.Fatalf("%s has gen_ai.conversation.id without Tracing.Conversation", name)
+		}
+	}
+}
+
+func TestAuxModelPurpose(t *testing.T) {
+	p := &provider{}
+	aux := Script(Reply("summary"))
+	aux.ModelInfo.ID = "summary-1"
+	summarizeOnce := ext(func(b *session.Builder) error {
+		b.BeforeModel(func(ctx context.Context, _ session.ModelPoint) []session.Command {
+			if len(aux.Requests()) > 0 {
+				return nil
+			}
+			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
+			if _, _, err := ai.Complete(ctx, session.AuxModel(ctx, "summary", aux), req); err != nil {
+				t.Errorf("aux call: %v", err)
+			}
+			return nil
+		})
+		return nil
+	})
+	tracing := otelsession.Tracing{TracerProvider: p, Conversation: "conv-1"}
+	if _, err := run(t, tracing, setup(Script(Reply("done"))), summarizeOnce); err != nil {
+		t.Fatal(err)
+	}
+	agentSpan := p.one(t, "invoke_agent")
+	summary := p.one(t, "chat summary-1")
+	isTraced := summary.parent == agentSpan && summary.str("gen_ai.conversation.id") == "conv-1"
+	if !isTraced || summary.str("agent.call.purpose") != "summary" {
+		t.Fatalf("summary span = %+v", summary)
+	}
+	if _, ok := p.one(t, "chat fake-1").attrs["agent.call.purpose"]; ok {
+		t.Fatal("the agent's chat span has agent.call.purpose")
+	}
+}
+
 func TestModel(t *testing.T) {
 	p := &provider{}
 	tracing := otelsession.Tracing{TracerProvider: p, RecordContent: true}
