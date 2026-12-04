@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"maps"
 	"os"
@@ -415,13 +416,14 @@ func (r *Recorder) Err() error {
 // session's instructions, or nil for auxiliary calls and calls outside the
 // session.
 func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, sections []session.Section, resp *ai.Message) {
+	hs := newHasher()
 	rec.Messages = make([]string, len(msgs))
-	for i, m := range msgs {
-		rec.Messages[i] = hashMessage(m)
+	for i := range msgs {
+		rec.Messages[i] = hs.message(&msgs[i])
 	}
 	rec.Tools = make([]string, len(decls))
-	for i, d := range decls {
-		rec.Tools[i] = hashTool(d)
+	for i := range decls {
+		rec.Tools[i] = hashOf(hs, &decls[i])
 	}
 	var stats []SectionStat
 	if len(sections) > 0 {
@@ -429,12 +431,12 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 		stats = make([]SectionStat, len(sections))
 	}
 	for i, sec := range sections {
-		rec.Sections[i] = hashSection(sec)
+		rec.Sections[i] = hashOf(hs, &sections[i])
 		stats[i] = SectionStat{Name: sec.Name, Tokens: textTokens(sec.Text)}
 		stats[i].Message, stats[i].Location = locateSection(msgs, sec.Text)
 	}
 	if resp != nil {
-		rec.Response = hashMessage(*resp)
+		rec.Response = hs.message(resp)
 	}
 
 	r.mu.Lock()
@@ -899,22 +901,55 @@ func locateSection(msgs []ai.Message, text string) (int, SectionLocation) {
 	return -1, SectionMissing
 }
 
-// hashMessage identifies what is sent of m: not the usage or who answered.
-func hashMessage(m ai.Message) string {
-	m.Provider, m.Model, m.StopReason, m.Usage = "", "", "", nil
-	return hash(m)
+// hasher identifies values by their JSON encoding, as json.Marshal writes
+// it. It encodes straight into the hash: every request repeats the whole
+// conversation, which json.Marshal would copy out on every call.
+type hasher struct {
+	sum     hash.Hash
+	enc     *json.Encoder
+	last    [1]byte // the last byte written, held back
+	hasLast bool
+	msg     ai.Message // message hashes its copy here, so the copy is not allocated each time
 }
 
-func hashTool(d ai.ToolDecl) string        { return hash(d) }
-func hashSection(s session.Section) string { return hash(s) }
+func newHasher() *hasher {
+	h := &hasher{sum: sha256.New()}
+	h.enc = json.NewEncoder(h)
+	return h
+}
 
-// hash identifies v by its JSON encoding.
-func hash(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil { // invalid raw JSON, as in tool arguments
-		b = fmt.Appendf(nil, "%#v", v)
+// Write hashes what the encoder writes but its last byte, the newline
+// json.Encoder ends a value with: the hashes stay those of json.Marshal,
+// which logs written before hold.
+func (h *hasher) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
 	}
-	sum := sha256.Sum256(b)
+	if h.hasLast {
+		h.sum.Write(h.last[:])
+	}
+	h.sum.Write(p[:len(p)-1])
+	h.last[0], h.hasLast = p[len(p)-1], true
+	return len(p), nil
+}
+
+// message identifies what is sent of m: not the usage or who answered.
+func (h *hasher) message(m *ai.Message) string {
+	h.msg = *m
+	h.msg.Provider, h.msg.Model, h.msg.StopReason, h.msg.Usage = "", "", "", nil
+	return hashOf(h, &h.msg)
+}
+
+// hashOf identifies *v by its JSON encoding.
+func hashOf[T any](h *hasher, v *T) string {
+	h.sum.Reset()
+	h.hasLast = false
+	var sum [sha256.Size]byte
+	if err := h.enc.Encode(v); err != nil { // invalid raw JSON, as in tool arguments
+		sum = sha256.Sum256(fmt.Appendf(nil, "%#v", *v))
+	} else {
+		h.sum.Sum(sum[:0])
+	}
 	return hex.EncodeToString(sum[:8])
 }
 

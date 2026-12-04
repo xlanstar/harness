@@ -3,6 +3,8 @@ package analyzer_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -513,6 +515,16 @@ func drain(seq iter.Seq2[ai.Chunk, error]) {
 	}
 }
 
+// replyModel answers every request with the same message, without keeping
+// the requests as aitest.Model does.
+type replyModel struct{ reply ai.Message }
+
+func (replyModel) Info() ai.ModelInfo { return ai.ModelInfo{Provider: "fake", ID: "fake-1"} }
+
+func (m replyModel) Stream(ctx context.Context, _ ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	return StreamMessage(ctx, m.reply)
+}
+
 func decl(name, desc string) ai.ToolDecl {
 	return ai.ToolDecl{Name: name, Description: desc, Schema: json.RawMessage(`{"type":"object"}`)}
 }
@@ -947,6 +959,48 @@ func TestRecorder_OpenLog_Errors(t *testing.T) {
 			t.Fatalf("close = %v, want the write error", err)
 		}
 	})
+}
+
+// TestHashes pins the hashes to those of the logs written before: the first
+// 8 bytes of the SHA-256 of what json.Marshal writes (or of %#v when that
+// fails), without who answered a message.
+func TestHashes(t *testing.T) {
+	want := func(b []byte) string {
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:8])
+	}
+	marshal := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	answer := ai.AssistantText("<b>done</b> & more")
+	answer.Provider, answer.Model, answer.Usage = "p", "m", &ai.Usage{Input: 3}
+	badCall := ai.ToolCall{ID: "c1", Name: "echo", Args: json.RawMessage(`{`)}
+	badArgs := ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &badCall}}}
+	msgs := []ai.Message{ai.SystemText("s"), ai.UserText("a <&> b"), answer, badArgs}
+	tools := []ai.ToolDecl{decl("echo", "Echo <it>.")}
+
+	rec := &analyzer.Recorder{}
+	drain(rec.Wrap("x", replyModel{reply: ai.AssistantText("ok")}).Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
+	r := rec.Records()[0]
+
+	sent := answer
+	sent.Provider, sent.Model, sent.StopReason, sent.Usage = "", "", "", nil
+	wantMessages := []string{
+		want(marshal(msgs[0])),
+		want(marshal(msgs[1])),
+		want(marshal(sent)),
+		want(fmt.Appendf(nil, "%#v", badArgs)),
+	}
+	if !slices.Equal(r.Messages, wantMessages) {
+		t.Fatalf("message hashes = %v, want %v", r.Messages, wantMessages)
+	}
+	if wantTools := []string{want(marshal(tools[0]))}; !slices.Equal(r.Tools, wantTools) {
+		t.Fatalf("tool hashes = %v, want %v", r.Tools, wantTools)
+	}
 }
 
 func recordCall(ctx context.Context, rec *analyzer.Recorder) {
