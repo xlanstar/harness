@@ -294,22 +294,25 @@ type poolValue interface{ missing() bool }
 type pool[T poolValue] map[string]*entry[T]
 
 type entry[T any] struct {
+	hash string // the key: records keep it rather than a copy each
 	v    T
 	refs int
 }
 
-// ref references h, storing view() if it is new or only a placeholder. It
-// returns the stored value, valid until h is stored again.
-func (p pool[T]) ref(h string, view func() T) *T {
-	e, ok := p[h]
+// ref references h, storing view(h) if it is new or only a placeholder. It
+// returns the stored hash, for the record to keep, and the stored value,
+// valid until h is stored again.
+func (p pool[T]) ref(h []byte, view func(h string) T) (string, *T) {
+	e, ok := p[string(h)]
 	if !ok {
-		e = &entry[T]{v: view()}
-		p[h] = e
+		e = &entry[T]{hash: string(h)}
+		e.v = view(e.hash)
+		p[e.hash] = e
 	} else if e.v.missing() {
-		e.v = view()
+		e.v = view(e.hash)
 	}
 	e.refs++
-	return &e.v
+	return e.hash, &e.v
 }
 
 func (p pool[T]) unref(h string) {
@@ -417,26 +420,27 @@ func (r *Recorder) Err() error {
 // session.
 func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, sections []session.Section, resp *ai.Message) {
 	hs := newHasher()
-	rec.Messages = make([]string, len(msgs))
+	msgHashes := make([]hashKey, len(msgs))
 	for i := range msgs {
-		rec.Messages[i] = hs.message(&msgs[i])
+		msgHashes[i] = hs.message(&msgs[i])
 	}
-	rec.Tools = make([]string, len(decls))
+	toolHashes := make([]hashKey, len(decls))
 	for i := range decls {
-		rec.Tools[i] = hashOf(hs, &decls[i])
+		toolHashes[i] = hashOf(hs, &decls[i])
 	}
+	sectionHashes := make([]hashKey, len(sections))
 	var stats []SectionStat
 	if len(sections) > 0 {
-		rec.Sections = make([]string, len(sections))
 		stats = make([]SectionStat, len(sections))
 	}
 	for i, sec := range sections {
-		rec.Sections[i] = hashOf(hs, &sections[i])
+		sectionHashes[i] = hashOf(hs, &sections[i])
 		stats[i] = SectionStat{Name: sec.Name, Tokens: textTokens(sec.Text)}
 		stats[i].Message, stats[i].Location = locateSection(msgs, sec.Text)
 	}
+	var respHash hashKey
 	if resp != nil {
-		rec.Response = hs.message(resp)
+		respHash = hs.message(resp)
 	}
 
 	r.mu.Lock()
@@ -452,20 +456,29 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 			out = append(out, l)
 		}
 	}
-	for i, h := range rec.Messages {
-		m := r.messages.ref(h, func() Message { return viewMessage(h, msgs[i]) })
+	rec.Messages = make([]string, len(msgs))
+	for i, key := range msgHashes {
+		h, m := r.messages.ref(key[:], func(h string) Message { return viewMessage(h, msgs[i]) })
+		rec.Messages[i] = h
 		logNew(h, logLine{Message: m})
 	}
 	if resp != nil {
-		m := r.messages.ref(rec.Response, func() Message { return viewMessage(rec.Response, *resp) })
-		logNew(rec.Response, logLine{Message: m})
+		h, m := r.messages.ref(respHash[:], func(h string) Message { return viewMessage(h, *resp) })
+		rec.Response = h
+		logNew(h, logLine{Message: m})
 	}
-	for i, h := range rec.Tools {
-		t := r.tools.ref(h, func() Tool { return viewTool(h, decls[i]) })
+	rec.Tools = make([]string, len(decls))
+	for i, key := range toolHashes {
+		h, t := r.tools.ref(key[:], func(h string) Tool { return viewTool(h, decls[i]) })
+		rec.Tools[i] = h
 		logNew(h, logLine{Tool: t})
 	}
-	for i, h := range rec.Sections {
-		s := r.sections.ref(h, func() Section { return viewSection(h, sections[i]) })
+	if len(sections) > 0 {
+		rec.Sections = make([]string, len(sections))
+	}
+	for i, key := range sectionHashes {
+		h, s := r.sections.ref(key[:], func(h string) Section { return viewSection(h, sections[i]) })
+		rec.Sections[i] = h
 		logNew(h, logLine{Section: s})
 	}
 	rec.Analysis = r.analyze(rec, stats)
@@ -634,12 +647,20 @@ type loaded struct {
 
 // lookup returns the value of h read from the log, or a placeholder so the
 // references stay balanced when the record is evicted.
-func lookup[T any](m map[string]T, h string, placeholder T) func() T {
-	return func() T {
+func lookup[T any](m map[string]T, placeholder func(h string) T) func(h string) T {
+	return func(h string) T {
 		if v, ok := m[h]; ok {
 			return v
 		}
-		return placeholder
+		return placeholder(h)
+	}
+}
+
+// refLoaded references the hashes of a loaded record, keeping the stored
+// hashes instead of the decoded ones.
+func refLoaded[T poolValue](p pool[T], hashes []string, view func(h string) T) {
+	for i, h := range hashes {
+		hashes[i], _ = p.ref([]byte(h), view)
 	}
 }
 
@@ -648,18 +669,13 @@ func (r *Recorder) load(rec Record, read loaded) {
 		rec.Seq = r.seq + 1
 	}
 	r.seq = rec.Seq
-	for _, h := range rec.Messages {
-		r.messages.ref(h, lookup(read.messages, h, Message{Hash: h}))
-	}
+	loadedMessage := lookup(read.messages, func(h string) Message { return Message{Hash: h} })
+	refLoaded(r.messages, rec.Messages, loadedMessage)
 	if rec.Response != "" {
-		r.messages.ref(rec.Response, lookup(read.messages, rec.Response, Message{Hash: rec.Response}))
+		rec.Response, _ = r.messages.ref([]byte(rec.Response), loadedMessage)
 	}
-	for _, h := range rec.Tools {
-		r.tools.ref(h, lookup(read.tools, h, Tool{Hash: h}))
-	}
-	for _, h := range rec.Sections {
-		r.sections.ref(h, lookup(read.sections, h, Section{Hash: h}))
-	}
+	refLoaded(r.tools, rec.Tools, lookup(read.tools, func(h string) Tool { return Tool{Hash: h} }))
+	refLoaded(r.sections, rec.Sections, lookup(read.sections, func(h string) Section { return Section{Hash: h} }))
 	r.keep(rec)
 }
 
@@ -941,21 +957,28 @@ func (h *hasher) Write(p []byte) (int, error) {
 }
 
 // message identifies what is sent of m: not the usage or who answered.
-func (h *hasher) message(m *ai.Message) string {
+func (h *hasher) message(m *ai.Message) hashKey {
 	h.msg = *m
 	h.msg.Provider, h.msg.Model, h.msg.StopReason, h.msg.Usage = "", "", "", nil
 	return hashOf(h, &h.msg)
 }
 
+// hashKey is a hash, the hex digits of the first 8 bytes of a SHA-256,
+// before the pool that stores its value makes it a string.
+type hashKey [16]byte
+
 // hashOf identifies *v by its JSON encoding.
-func hashOf[T any](h *hasher, v *T) string {
+func hashOf[T any](h *hasher, v *T) hashKey {
 	h.sum.Reset()
 	h.hasLast = false
 	if err := h.enc.Encode(v); err != nil { // invalid raw JSON, as in tool arguments
-		sum := sha256.Sum256(fmt.Appendf(nil, "%#v", *v))
-		return hex.EncodeToString(sum[:8])
+		h.digest = sha256.Sum256(fmt.Appendf(nil, "%#v", *v))
+	} else {
+		h.sum.Sum(h.digest[:0])
 	}
-	return hex.EncodeToString(h.sum.Sum(h.digest[:0])[:8])
+	var key hashKey
+	hex.Encode(key[:], h.digest[:8])
+	return key
 }
 
 func viewMessage(h string, m ai.Message) Message {
