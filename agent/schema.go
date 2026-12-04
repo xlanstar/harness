@@ -112,11 +112,23 @@ func asNumber(v any) (float64, bool) {
 	return 0, false
 }
 
-// jsonEqual compares numbers by value, so 2 equals 2.0.
+// jsonEqual compares numbers by value, so 2 equals 2.0. Strings and
+// booleans, the usual enum values, skip encoding: decoded JSON strings are
+// valid UTF-8, whose encoding is the same only for the same string.
 func jsonEqual(a, b any) bool {
 	if na, ok := asNumber(a); ok {
 		if nb, ok := asNumber(b); ok {
 			return na == nb
+		}
+	}
+	switch x := a.(type) {
+	case string:
+		if y, ok := b.(string); ok {
+			return x == y
+		}
+	case bool:
+		if y, ok := b.(bool); ok {
+			return x == y
 		}
 	}
 	ab, _ := json.Marshal(a)

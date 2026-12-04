@@ -47,6 +47,40 @@ func TestValidateArgs(t *testing.T) {
 	}
 }
 
+func TestValidateArgs_enumAndConst(t *testing.T) {
+	schema := json.RawMessage(`{"properties":{
+		"e":{"enum":["1",true,2,null,["x"],{"k":"v"},"é\u003c"]},
+		"c":{"const":false}
+	}}`)
+	tests := []struct {
+		name    string
+		args    string
+		isValid bool
+	}{
+		{"string", `{"e":"1"}`, true},
+		{"string equal after unescaping", `{"e":"\u00e9<"}`, true},
+		{"bool", `{"e":true}`, true},
+		{"number by value", `{"e":2.0}`, true},
+		{"null", `{"e":null}`, true},
+		{"array", `{"e":["x"]}`, true},
+		{"object", `{"e":{"k":"v"}}`, true},
+		{"number is not its string", `{"e":1}`, false},
+		{"string is not the bool", `{"e":"true"}`, false},
+		{"other bool", `{"e":false}`, false},
+		{"const", `{"c":false}`, true},
+		{"const other bool", `{"c":true}`, false},
+		{"const string", `{"c":"false"}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateArgs(schema, json.RawMessage(tt.args))
+			if (err == nil) != tt.isValid {
+				t.Errorf("ValidateArgs(%s) = %v, want valid %v", tt.args, err, tt.isValid)
+			}
+		})
+	}
+}
+
 func TestAnnotations(t *testing.T) {
 	if !(Annotations{}).MayDestroy() || !(Annotations{}).OpenWorldHint() {
 		t.Error("unannotated tools must default to MCP hints")
