@@ -74,7 +74,7 @@ func parseVersion(id string) (major, minor int, family string, ok bool) {
 	if !found {
 		return 0, 0, "", false
 	}
-	hasMajor := false
+	var hasMajor bool
 	for _, token := range strings.FieldsFunc(rest, func(r rune) bool { return r == '-' || r == '.' }) {
 		n, err := strconv.Atoi(token)
 		isNumber := err == nil
@@ -263,7 +263,7 @@ func ToolID(id string) string {
 		return "_"
 	}
 	id = id[:min(len(id), 64)]
-	valid := 0
+	var valid int
 	for valid < len(id) && isToolIDByte(id[valid]) {
 		valid++
 	}

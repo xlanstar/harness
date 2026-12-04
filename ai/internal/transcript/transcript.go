@@ -100,7 +100,7 @@ type imageOmission struct {
 // omittedImages returns the images of msgs that o omits: all of them for a
 // text-only target, else those beyond MaxImages.
 func (o Options) omittedImages(msgs []ai.Message) imageOmission {
-	n := 0
+	var n int
 	for _, m := range msgs {
 		for _, p := range m.Content {
 			if isImage(p) {

@@ -298,7 +298,7 @@ func estimateDocumentTokens(p Part) int {
 // countPDFPages counts the page objects ("/Type /Page") of a PDF, at least
 // one. PDFs that compress their objects hide them; their size stands in.
 func countPDFPages(data []byte) int {
-	pages := 0
+	var pages int
 	for rest := data; ; {
 		i := bytes.Index(rest, []byte("/Type"))
 		if i < 0 {

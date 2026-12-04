@@ -188,7 +188,7 @@ func PeakConfidence(probabilities []float64) float64 {
 	if n < 2 {
 		return 1
 	}
-	peak := 0.0
+	var peak float64
 	for _, p := range probabilities {
 		peak = max(peak, p)
 	}
