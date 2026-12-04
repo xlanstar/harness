@@ -1,6 +1,7 @@
 package googlegenai
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"math"
 	"strings"
@@ -368,9 +369,29 @@ func formatSignature(sig []byte) string {
 // parseSignature returns the thought signature of a part signature, or nil
 // when s is empty or another API's.
 func parseSignature(s string) []byte {
+	if sig, ok := parseFormattedSignature(s); ok {
+		return sig
+	}
 	var sig signature
 	if s == "" || json.Unmarshal([]byte(s), &sig) != nil {
 		return nil
 	}
 	return sig.ThoughtSignature
+}
+
+// parseFormattedSignature decodes a part signature exactly as
+// formatSignature writes it, or returns false: it skips the JSON decoder
+// and its copy of s, as every request replays the signatures of the
+// history. Escapes and line breaks are left to the decoder.
+func parseFormattedSignature(s string) ([]byte, bool) {
+	encoded, ok := strings.CutPrefix(s, `{"thoughtSignature":"`)
+	if !ok {
+		return nil, false
+	}
+	encoded, ok = strings.CutSuffix(encoded, `"}`)
+	if !ok || strings.ContainsAny(encoded, "\"\\\r\n") {
+		return nil, false
+	}
+	sig, err := base64.StdEncoding.DecodeString(encoded)
+	return sig, err == nil
 }

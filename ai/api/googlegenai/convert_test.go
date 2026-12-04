@@ -156,10 +156,18 @@ func TestParseSignature(t *testing.T) {
 		"EqQBCkgIBxABGAIiQL":                     "", // Claude's
 		`{"type":"reasoning","id":"rs_1"}`:       "", // OpenAI Responses'
 		`[{"type":"reasoning.text","text":"a"}]`: "", // OpenRouter's
+		`{"thoughtSignature":"U0lH","other":1}`:  "SIG",
+		`{"thoughtSignature":"U0\/H"}`:           "SO\xc7",
+		`{"thoughtSignature":"U0lH\n"}`:          "SIG",
+		`{"thoughtSignature":"U0l"}`:             "",
+		`{"thoughtsignature":"U0lH"}`:            "SIG",
 	} {
 		if got := string(parseSignature(s)); got != want {
 			t.Errorf("parseSignature(%q) = %q, want %q", s, got, want)
 		}
+	}
+	if parseSignature(`{"thoughtSignature":""}`) == nil {
+		t.Error("an empty signature is not kept")
 	}
 	if s := formatSignature([]byte("SIG")); string(parseSignature(s)) != "SIG" {
 		t.Errorf("round trip = %q", s)
