@@ -24,7 +24,10 @@ type costUsage struct {
 // router's fee and the upstream cost are billed separately; both count.
 func Cost(raw string) (float64, bool) {
 	var u costUsage
-	if raw == "" || json.Unmarshal([]byte(raw), &u) != nil || !isValidCost(u.Cost) {
+	if raw == "" || json.Unmarshal([]byte(raw), &u) != nil {
+		return 0, false
+	}
+	if !isValidCost(u.Cost) {
 		return 0, false
 	}
 	if !u.IsBYOK {

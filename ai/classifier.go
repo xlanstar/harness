@@ -203,7 +203,8 @@ func (r ClassifierRequest) Validate() error {
 	if len(r.State) > 0 && !json.Valid(r.State) {
 		return errors.New("ai: classifier state is not valid json")
 	}
-	if r.Temperature < 0 || math.IsNaN(r.Temperature) || math.IsInf(r.Temperature, 0) {
+	isFinite := !math.IsNaN(r.Temperature) && !math.IsInf(r.Temperature, 0)
+	if r.Temperature < 0 || !isFinite {
 		return fmt.Errorf("ai: classifier temperature %v is not a positive number", r.Temperature)
 	}
 	if len(r.Questions) == 0 {

@@ -121,7 +121,8 @@ func budgetTokens(t ai.Thinking) int {
 // max on all of them, xhigh from Claude 4.7 on.
 func adaptiveEfforts(major, minor int, hasVersion bool) []ai.Thinking {
 	efforts := []ai.Thinking{ai.ThinkingLow, ai.ThinkingMedium, ai.ThinkingHigh, ai.ThinkingMax}
-	if !hasVersion || major > 4 || major == 4 && minor >= 7 {
+	hasXHigh := !hasVersion || major > 4 || major == 4 && minor >= 7
+	if hasXHigh {
 		efforts = append(efforts, ai.ThinkingXHigh)
 	}
 	return efforts

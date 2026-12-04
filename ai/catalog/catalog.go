@@ -19,7 +19,8 @@ import "github.com/xlanstar/harness/ai"
 // The result is a copy: changing it does not change the catalog.
 func Lookup(provider string, typ ai.ModelType, id string) (ai.ModelInfo, bool) {
 	for _, m := range models {
-		if m.Provider == provider && m.Type == typ && m.ID == id {
+		isRequested := m.Provider == provider && m.Type == typ && m.ID == id
+		if isRequested {
 			if m.Pricing.LongContext != nil {
 				longContext := *m.Pricing.LongContext
 				m.Pricing.LongContext = &longContext

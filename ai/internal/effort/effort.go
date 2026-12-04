@@ -21,7 +21,8 @@ var order = []ai.Thinking{
 // returned unchanged, as is t when supported is empty.
 func Clamp(t ai.Thinking, supported ...ai.Thinking) ai.Thinking {
 	i := slices.Index(order, t)
-	if i < 0 || len(supported) == 0 || slices.Contains(supported, t) {
+	isClampable := i >= 0 && len(supported) > 0
+	if !isClampable || slices.Contains(supported, t) {
 		return t
 	}
 	for j := i - 1; j >= 0; j-- {

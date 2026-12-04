@@ -129,7 +129,8 @@ func (s OutputSchema) validate() error {
 		return fmt.Errorf("ai: output schema name %q is not 1 to 64 letters, digits, _ or -", s.Name)
 	}
 	trimmed := bytes.TrimSpace(s.Schema)
-	if !json.Valid(trimmed) || len(trimmed) == 0 || trimmed[0] != '{' {
+	opensObject := len(trimmed) > 0 && trimmed[0] == '{'
+	if !opensObject || !json.Valid(trimmed) {
 		return fmt.Errorf("ai: output schema %q is not a json object", s.Name)
 	}
 	return nil
@@ -304,7 +305,9 @@ func countPDFPages(data []byte) int {
 			break
 		}
 		rest = bytes.TrimLeft(rest[i+len("/Type"):], " \t\r\n")
-		if name, ok := bytes.CutPrefix(rest, []byte("/Page")); ok && (len(name) == 0 || !isPDFNameByte(name[0])) {
+		name, isPage := bytes.CutPrefix(rest, []byte("/Page"))
+		endsName := len(name) == 0 || !isPDFNameByte(name[0])
+		if isPage && endsName {
 			pages++
 		}
 	}

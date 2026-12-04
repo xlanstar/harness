@@ -56,7 +56,8 @@ func (r ImageRequest) Validate() error {
 	if r.Count < 0 {
 		return errors.New("ai: negative image count")
 	}
-	if r.Size != "" && r.Size != "auto" && !isImageDimensions(r.Size) {
+	isModelChosen := r.Size == "" || r.Size == "auto"
+	if !isModelChosen && !isImageDimensions(r.Size) {
 		return fmt.Errorf("ai: image size %q is not WIDTHxHEIGHT", r.Size)
 	}
 	return nil

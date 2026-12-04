@@ -68,8 +68,9 @@ func Is(status int, msg string) bool {
 // a transient failure (see Is), and err unchanged otherwise. A context
 // overflow stays one, and the caller's cancellation is never transient.
 func Wrap(err error, status int, msg string) error {
+	isOverflow := errors.Is(err, ai.ErrContextOverflow)
 	isCallerDone := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-	if errors.Is(err, ai.ErrContextOverflow) || isCallerDone || !Is(status, msg) {
+	if isOverflow || isCallerDone || !Is(status, msg) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", ai.ErrTransient, err)
@@ -98,7 +99,8 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 // parseUnits reads v, a non-negative number of units.
 func parseUnits(v string, unit time.Duration) (time.Duration, bool) {
 	n, err := strconv.ParseFloat(v, 64)
-	if err != nil || math.IsNaN(n) || n < 0 {
+	isNonNegative := !math.IsNaN(n) && n >= 0
+	if err != nil || !isNonNegative {
 		return 0, false
 	}
 	if n*float64(unit) >= math.MaxInt64 {

@@ -36,7 +36,8 @@ func Run(seq iter.Seq2[ai.Chunk, error], yield func(ai.Chunk, error) bool) Resul
 			r.Err = err
 			return r
 		}
-		if !r.Sent && !c.HasContent() && !c.IsFinal() {
+		isMetadata := !c.HasContent() && !c.IsFinal()
+		if !r.Sent && isMetadata {
 			r.Held = append(r.Held, c)
 			continue
 		}
