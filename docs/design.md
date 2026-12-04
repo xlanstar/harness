@@ -99,7 +99,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 - **Result** 只有 `Content`、`Detail`、`IsError`、`Usage`、`Terminate` 寫入 Store；`Data` 給程式（巢狀呼叫、腳本），不寫入。`Suspend` 非 nil 表示暫停，等 Resume。
 - **Gate** 依序執行，判決可以允許、阻擋（成為錯誤結果）、改寫參數（會再驗證一次）或暫停。Model 與 Tool 以 middleware 包住。
 - Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。
-- **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`StepFrom(ctx).Purpose` 標示 Extension 為自己發出的輔助模型呼叫（例如 compaction 摘要）：它與 Agent 自己的呼叫可能接續同一個 Step，middleware、觀察者與冪等鍵要靠它分開。Agent 自己的模型與工具呼叫為空，Kernel 從不設定。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
+- **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`StepFrom(ctx).Purpose` 標示 Extension 為自己發出的輔助模型呼叫（例如 compaction 摘要）：它與 Agent 自己的呼叫可能接續同一個 Step，middleware、觀察者與冪等鍵要靠它分開。Agent 自己的模型與工具呼叫為空；Kernel 不自行設定，只帶上 `session.AuxModel` 的呼叫者給的值（7.3）。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
 - `Annotations` 的零值代表「未標示」，套用 MCP 預設（非唯讀、可能有破壞性、接觸外部世界）。
 - **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。Kernel 因取消而補上的結果（`AbortedResult`）同樣在 `Detail` 標記，`IsAborted` 判讀，畫面才能把「被中止」和「失敗」分開；標記出現之前記錄的結果沒有它，只是一般的錯誤結果；Body 多了這個欄位，同一個 call 新寫入的 aborted 結果與升級前的 Step ID 不同（4.4）。接受這個改變：恢復不會重寫已記錄的 aborted 結果，相同的取消也幾乎不會再從同一步發生、需要合流。
 - **進度**：`Progress` 的 partial 是**到目前為止的快照**，取代前一個，不是增量。事件可能遺失（6.4），快照讓即時畫面只要顯示最新一個，不必合併；輸出很長的工具送尾端的視窗。
@@ -180,7 +180,7 @@ Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O
 | `OnInput` | `Send` 寫入前 | 改寫訊息、標記已處理、附帶 Command |
 | `BeforeRun` | Run 開始 | 回傳 Command；知道 Run 的起因（Input / Resume / Recover） |
 | `BeforeModel` | 安全點 ①：每次呼叫模型前；overflow 後的重試前也會執行 | 回傳 Command（壓縮的時機） |
-| `WrapModel` | 呼叫模型 | 暫時的請求轉換（不寫入 Path） |
+| `WrapModel` | 呼叫模型（含 `AuxModel` 的輔助呼叫） | 暫時的請求轉換（不寫入 Path） |
 | `ToolGate` | 參數驗證後，依序執行 | 允許、阻擋、改寫參數、暫停 |
 | `WrapTool` | 執行工具 | 包住執行 |
 | `AfterIteration` | 一個 Iteration 的結果都寫入後 | 回傳 Command，可含 `Continue` / `End` |
@@ -189,7 +189,8 @@ Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O
 
 - `OnInput` 只處理應用程式送來的 `Send`；Hook 回傳的 `Send` 不再經過 `OnInput`（避免遞迴）。
 - Gate 以註冊它的 Extension 名稱命名，這個名稱就是 `Suspend` 記錄的層。
-- Hook、middleware、Gate 與 Tool 從 `ctx` 取得當下的 State（唯讀）與生效模型的 `ModelInfo`。Builder 不提供查詢，所以 Install 之間沒有順序依賴。
+- Hook、middleware、Gate 與 Tool 從 `ctx` 取得當下的 State（唯讀）與生效模型的 `ModelInfo`。Builder 不提供查詢，所以 Install 之間沒有順序依賴。應用程式在閒置時代 Session 執行的程式（例如手動壓縮）以 `Session.Context` 取得同樣的 ctx（State 是當下的快照）。
+- `AuxModel(ctx, purpose, m)` 讓 Extension 代 Session 發出的模型呼叫經過 `WrapModel`（7.3）；ctx 不屬於任何 Session 時原樣回傳 `m`。`purpose` 為空是呼叫者的錯誤，以呼叫失敗回報，不 panic。
 
 ### 4.8 `session`：Session
 
@@ -345,6 +346,8 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 最後一關，例如動態注入記憶或遮罩 PII。它的轉換**是暫時的**，不寫入 Path，下一次請求就看不到；需要之後的請求也看得到時，改用 `AppendCustom`（帶 Content）。
 
+**輔助呼叫**：Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）以 `session.AuxModel` 包住，經過同一條 chain、順序與 Agent 的呼叫相同。ctx 帶著呼叫者當下的 State、實際呼叫的模型的 `ModelInfo`，以及 `StepInfo{StepID: 呼叫者的 StepID，沒有時為 State.Head, Purpose}`。middleware 以 `Purpose` 不為空分辨它們：塑形 Agent context 的（注入記憶、RAG、cache key）應直接放行；遮罩、預算與觀察照常作用，PII 遮罩因此也涵蓋送給摘要模型的對話。
+
 取樣、結構化輸出與 cache key 也在這裡逐次設定：它們是每次請求的選項，沒有 Command 或 Step（4.2）；恢復時重新呼叫模型，middleware 同樣會再設定一次。不另設 `context` hook：`ai.ChatRequest` 已是 provider 中立的型別，`WrapModel` 涵蓋同樣的能力。
 
 ### 7.4 Skill 漸進揭露
@@ -445,7 +448,7 @@ Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4�
 - **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到 Store 還沒有的部分當快照：上一個 `StepAppended` 之後的文字與 thinking（依 part 合併，之前的已在 Store），以及執行中各工具最新的 `ToolUpdate`（`ToolDone` 或 `Done` 清除，所以 `Bridge.Filter` 保留 `ToolUpdate` 時也要保留 `ToolDone`）；快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達，`Final`、`Done` 也把它交給不訂閱的程式（例如等這個 Run 結束再開下一個），應用程式自己的結果放在它的 `Err`、`Reason`，不必另外保存。thinking 的 `TextDelta` 帶 `Redacted`（provider 的不透明資料，不是可以顯示的推理）與 `Part`（同一個回覆裡不同的 part），合併 delta 時不跨 part。
 - **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。
 - **`extension/otelsession`**（OpenTelemetry）要**最先註冊**，span 才涵蓋其他 middleware 的作為。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。
-- Session 外的模型呼叫（例如壓縮的摘要）不經過 `WrapModel`，要另外包住那個模型。
+- Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）經 `session.AuxModel` 同樣經過 `WrapModel`（7.3），觀察的 middleware 不必另外包住那個模型，以 `StepFrom(ctx).Purpose` 分辨它們。
 
 ### 9.7 暫停與恢復
 
@@ -530,5 +533,6 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 模型層叫 `ai`，對話模型叫 `ChatModel`；四種模型各自一個介面 | 模型層也容納分類、圖片、embedding，`llm` 不再準確，`ai.Model` 會被讀成總稱；合併介面會逼實作替不支援的方法寫空殼 |
 | 文件是一種 `Part` | 與圖片一樣跟著訊息走、需要重播與正規化，沿用同一套 transcript 修正與儲存 |
 | 新增 `steer.Runs`（原本列為不做的 Host 生命週期） | 應用程式各自手寫同樣的登記、驅動 goroutine 與 Hub，也各自踩到結束與送訊息的競爭；它在 Kernel 外、只組合既有的 `Queue`、`Drive`、`Hub`，Kernel 只為並行工具開 goroutine、不持有 Session，都不變 |
+| 輔助模型呼叫經過 `WrapModel`（`AuxModel` + `Purpose`），不新增 hook 點 | 壓縮摘要等呼叫原本繞過 middleware：每個基礎設施 Extension 各自附上包裝、要應用程式手動疊，`WrapModel` 的 PII 遮罩不套用在送給摘要模型的對話，預算也擋不住。新 hook 點超出複雜度預算（第 10 章），且遮罩與預算必須能作用在這些呼叫上，不只是觀察；沿用同一條 chain，再以 `Purpose` 讓塑形 Agent context 的 middleware 放行 |
 | `ai/otelmodel`、`ai/aitest` 放在 `ai` 下 | 放置規則：只用 `ai` module 的服務（LLM Proxy）不裝框架也能追蹤與測試 |
 | provider adapter 用官方 SDK（沒有官方 Go SDK 的協定例外） | 不自行維護 HTTP/SSE 協定；SDK 會讀環境變數時，adapter 明確給每個設定，金鑰不會交給別的 provider |

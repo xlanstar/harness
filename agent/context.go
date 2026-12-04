@@ -15,7 +15,8 @@ import (
 // Purpose names a model call an extension makes on its own behalf (such as
 // a compaction summary), so that middleware, observers and idempotency keys
 // can tell it from the agent's call that follows the same step. It is empty
-// for the agent's own model and tool calls; the kernel never sets it.
+// for the agent's own model and tool calls; the kernel sets it only to the
+// purpose an extension gives session.AuxModel.
 type StepInfo struct {
 	StepID  string // model call: the step it follows; tool call: its ToolStarted step
 	CallID  string // tool call ID (empty during model calls)

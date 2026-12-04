@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -379,5 +380,144 @@ func TestFollowUpLeftWhenRunSuspends(t *testing.T) {
 	}
 	if st := sess.State(); !st.Sent("f") || len(st.Pending) != 1 {
 		t.Fatalf("the FollowUp left when the Run ended was lost: sent=%v pending=%+v", st.Sent("f"), st.Pending)
+	}
+}
+
+// modelCall is what a model middleware saw of a call.
+type modelCall struct {
+	middleware string
+	purpose    string
+	stepID     string
+	head       string // StateFrom(ctx).Head
+	modelID    string // ModelInfoFrom(ctx).ID
+}
+
+func recordModelCalls(name string, calls *[]modelCall) session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
+			return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+				step := agent.StepFrom(ctx)
+				info, _ := session.ModelInfoFrom(ctx)
+				*calls = append(*calls, modelCall{
+					middleware: name,
+					purpose:    step.Purpose,
+					stepID:     step.StepID,
+					head:       session.StateFrom(ctx).Head,
+					modelID:    info.ID,
+				})
+				return next(ctx, req)
+			}
+		})
+		return nil
+	})
+}
+
+func summaryModel() *Model {
+	m := Script(Reply("summary"))
+	m.ModelInfo.ID = "summary-1"
+	return m
+}
+
+func summarize(ctx context.Context, m ai.ChatModel) (string, error) {
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
+	msg, err := ai.Collect(m.Stream(ctx, req))
+	return msg.Text(), err
+}
+
+func TestAuxModel(t *testing.T) {
+	aux := summaryModel()
+	var calls []modelCall
+	var hookHead string
+	summarizeOnce := ext(func(b *session.Builder) error {
+		b.BeforeModel(func(ctx context.Context, p session.ModelPoint) []session.Command {
+			if hookHead != "" {
+				return nil
+			}
+			hookHead = p.State.Head
+			wrapped := session.AuxModel(ctx, "summary", aux)
+			if wrapped.Info() != aux.Info() {
+				t.Errorf("Info() = %+v, want the aux model's %+v", wrapped.Info(), aux.Info())
+			}
+			if text, err := summarize(ctx, wrapped); err != nil || text != "summary" {
+				t.Errorf("aux call = %q, %v", text, err)
+			}
+			return nil
+		})
+		return nil
+	})
+	exts := []session.Extension{
+		model(Script(Reply("done"))),
+		recordModelCalls("outer", &calls),
+		recordModelCalls("inner", &calls),
+		summarizeOnce,
+	}
+	sess := open(t, memstore.New(), exts...)
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Text != "done" {
+		t.Fatalf("last = %+v", e)
+	}
+	if len(calls) != 4 {
+		t.Fatalf("middleware saw %+v, want an aux call then the agent's, each through both", calls)
+	}
+	wantAux := modelCall{purpose: "summary", stepID: hookHead, head: hookHead, modelID: "summary-1"}
+	for i, middleware := range []string{"outer", "inner"} {
+		want := wantAux
+		want.middleware = middleware
+		if calls[i] != want {
+			t.Errorf("aux call #%d = %+v, want %+v", i, calls[i], want)
+		}
+		agentCall := calls[2+i]
+		isAgentCall := agentCall.middleware == middleware && agentCall.purpose == "" && agentCall.modelID == "fake-1"
+		if !isAgentCall || agentCall.stepID != agentCall.head {
+			t.Errorf("agent call #%d = %+v, want %s with no purpose", i, agentCall, middleware)
+		}
+	}
+}
+
+func TestAuxModelOutsideSession(t *testing.T) {
+	m := summaryModel()
+	if got := session.AuxModel(t.Context(), "summary", m); got != ai.ChatModel(m) {
+		t.Errorf("AuxModel outside a session = %v, want m", got)
+	}
+	if _, err := summarize(t.Context(), session.AuxModel(t.Context(), "", m)); err == nil {
+		t.Error("a call with an empty purpose succeeded")
+	}
+	if len(m.Requests()) != 0 {
+		t.Errorf("a call with an empty purpose reached the model: %+v", m.Requests())
+	}
+}
+
+func TestSessionContext(t *testing.T) {
+	var calls []modelCall
+	sess := open(t, memstore.New(), model(Script(Reply("hi"))), recordModelCalls("mw", &calls))
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	calls = nil
+
+	ctx := sess.Context(t.Context())
+	head := sess.State().Head
+	if got := session.StateFrom(ctx).Head; got != head {
+		t.Errorf("StateFrom(ctx).Head = %q, want %q", got, head)
+	}
+	if info, ok := session.ModelInfoFrom(ctx); !ok || info.ID != "fake-1" {
+		t.Errorf("ModelInfoFrom(ctx) = %+v, %v, want the effective model", info, ok)
+	}
+	aux := summaryModel()
+	if _, err := summarize(ctx, session.AuxModel(ctx, "summary", aux)); err != nil {
+		t.Fatal(err)
+	}
+	inStep := agent.WithStep(ctx, agent.StepInfo{StepID: "s1"})
+	if _, err := summarize(ctx, session.AuxModel(inStep, "summary", aux)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := summarize(ctx, session.AuxModel(ctx, "", aux)); err == nil {
+		t.Error("a call with an empty purpose succeeded")
+	}
+	want := []modelCall{
+		{middleware: "mw", purpose: "summary", stepID: head, head: head, modelID: "summary-1"},
+		{middleware: "mw", purpose: "summary", stepID: "s1", head: head, modelID: "summary-1"},
+	}
+	if !slices.Equal(calls, want) {
+		t.Errorf("middleware saw %+v, want %+v", calls, want)
 	}
 }

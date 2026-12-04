@@ -1,10 +1,12 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"sync"
 	"time"
@@ -89,13 +91,14 @@ type stateKey struct{}
 // stateValue is what hooks, middleware, gates and tools read from their
 // context.
 type stateValue struct {
-	state     State
-	modelInfo ai.ModelInfo
-	hasModel  bool
+	state           State
+	modelInfo       ai.ModelInfo
+	hasModel        bool
+	modelMiddleware []agent.ModelMiddleware // for AuxModel
 }
 
 func (s *Session) withState(ctx context.Context, st State) context.Context {
-	v := stateValue{state: st}
+	v := stateValue{state: st, modelMiddleware: s.config.modelMiddleware}
 	if model, ok := s.config.models[st.Model]; ok {
 		v.modelInfo, v.hasModel = model.Info(), true
 	}
@@ -110,8 +113,8 @@ func StateFrom(ctx context.Context) State {
 }
 
 // ModelInfoFrom returns the info of the effective model (State.Model) as of
-// the hook, gate, middleware or tool currently running. It reports false
-// outside a session.
+// the hook, gate, middleware or tool currently running; in a call of an
+// AuxModel, that of the model called. It reports false outside a session.
 func ModelInfoFrom(ctx context.Context) (ai.ModelInfo, bool) {
 	v, _ := ctx.Value(stateKey{}).(stateValue)
 	return v.modelInfo, v.hasModel
@@ -125,6 +128,63 @@ func (s *Session) ModelInfo() (ai.ModelInfo, bool) {
 		return ai.ModelInfo{}, false
 	}
 	return model.Info(), true
+}
+
+// Context returns ctx carrying the current State, the effective model's
+// info and the model middleware, as the contexts of hooks do, so that
+// StateFrom, ModelInfoFrom and AuxModel work in code the application runs
+// on the session's behalf while idle (for example a manual compaction).
+// The State is a snapshot: a later Do or Run does not update it.
+func (s *Session) Context(ctx context.Context) context.Context {
+	return s.withState(ctx, s.State())
+}
+
+var errEmptyPurpose = errors.New("session: AuxModel: empty purpose")
+
+// AuxModel returns m with its calls going through the WrapModel chain of
+// the session in ctx, in the order the agent's calls do, so that masking,
+// budgets and observers apply to model calls an extension makes on the
+// session's behalf (such as a compaction summary). ctx is that of a hook,
+// gate, middleware or tool, or Session.Context.
+//
+// The context of each call carries the State of ctx (StateFrom), m's info
+// (ModelInfoFrom) and agent.StepInfo{StepID, Purpose: purpose}, where
+// StepID is agent.StepFrom(ctx).StepID, or State.Head when that is empty.
+// Middleware tells these calls from the agent's by a non-empty Purpose.
+//
+// Outside a session AuxModel returns m. An empty purpose is a caller bug:
+// every call of the returned model fails, inside a session or not.
+func AuxModel(ctx context.Context, purpose string, m ai.ChatModel) ai.ChatModel {
+	if purpose == "" {
+		failed := func(context.Context, ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+			return ai.ErrorStream(errEmptyPurpose)
+		}
+		return auxModel{model: m, stream: failed}
+	}
+	v, ok := ctx.Value(stateKey{}).(stateValue)
+	if !ok {
+		return m
+	}
+	v.modelInfo, v.hasModel = m.Info(), true
+	step := agent.StepInfo{StepID: cmp.Or(agent.StepFrom(ctx).StepID, v.state.Head), Purpose: purpose}
+	wrapped := agent.ChainModel(m.Stream, v.modelMiddleware...)
+	stream := func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+		ctx = context.WithValue(ctx, stateKey{}, v)
+		return wrapped(agent.WithStep(ctx, step), req)
+	}
+	return auxModel{model: m, stream: stream}
+}
+
+// auxModel is a model returned by AuxModel.
+type auxModel struct {
+	model  ai.ChatModel
+	stream agent.ModelFunc
+}
+
+func (a auxModel) Info() ai.ModelInfo { return a.model.Info() }
+
+func (a auxModel) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	return a.stream(ctx, req)
 }
 
 // Do applies a command. It may be called from any goroutine. While idle it

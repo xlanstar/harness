@@ -167,7 +167,11 @@ func (b *Builder) BeforeModel(fn BeforeModelFunc) {
 	b.beforeModelHooks = append(b.beforeModelHooks, fn)
 }
 
-// WrapModel wraps model calls. Its transformations are transient.
+// WrapModel wraps model calls: the agent's, and those made through
+// AuxModel, told apart by a non-empty agent.StepFrom(ctx).Purpose.
+// Middleware that shapes the agent's context should pass auxiliary calls
+// through; masking, budgets and observers apply to both. Its
+// transformations are transient.
 func (b *Builder) WrapModel(mw agent.ModelMiddleware) {
 	b.modelMiddleware = append(b.modelMiddleware, mw)
 }
