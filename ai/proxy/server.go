@@ -62,6 +62,11 @@ func WriteResult[T ai.ClassifierResult | ai.ImageResult | ai.EmbeddingResult](w 
 type StreamWriter struct {
 	enc *json.Encoder
 	rc  *http.ResponseController
+	// frame and chunk hold the frame Send encodes: encoding a pointer to
+	// them, rather than a Frame value, saves copying every chunk to the
+	// heap.
+	frame Frame
+	chunk ai.Chunk
 }
 
 // NewStreamWriter starts a stream reply. It sends the headers at once, so
@@ -78,7 +83,11 @@ func NewStreamWriter(w http.ResponseWriter) *StreamWriter {
 
 // Send writes a chunk. An error means the client is gone.
 func (s *StreamWriter) Send(c ai.Chunk) error {
-	if err := s.enc.Encode(Frame{Chunk: &c}); err != nil {
+	s.chunk = c
+	s.frame = Frame{Chunk: &s.chunk}
+	err := s.enc.Encode(&s.frame)
+	s.chunk = ai.Chunk{} // do not hold an image's data until the next chunk
+	if err != nil {
 		return err
 	}
 	return s.rc.Flush()

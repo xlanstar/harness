@@ -180,12 +180,15 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 		limit := m.client.maxFrameBytes()
 		frames := bufio.NewScanner(resp.Body)
 		frames.Buffer(nil, limit)
+		// One Frame for the stream, reset per line: decoding into it moves it
+		// to the heap, once rather than for every chunk.
+		var f Frame
 		for frames.Scan() {
 			line := frames.Bytes()
 			if len(bytes.TrimSpace(line)) == 0 {
 				continue
 			}
-			var f Frame
+			f = Frame{}
 			if err := json.Unmarshal(line, &f); err != nil {
 				yield(ai.Chunk{}, fmt.Errorf("llm proxy: %w", err))
 				return
