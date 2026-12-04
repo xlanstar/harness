@@ -323,9 +323,10 @@ func observe(ctx context.Context, ev agent.Event) {
 // Run runs sess inside an invoke_agent span ("invoke_agent {Agent}"), the
 // parent of the run's model and tool spans and the span of its events. The
 // span holds the usage of the run (what State.Usage grew by: model calls,
-// compaction and tools) and fails with the error that ended the run: the
-// model error of Done.Err, or the error Run yields. Stopping the loop early
-// aborts the run, as with sess.Run.
+// tools, compaction and custom steps, such as billed failed summaries) and
+// fails with the error that ended the run: the model error of Done.Err, or
+// the error Run yields. Stopping the loop early aborts the run, as with
+// sess.Run.
 //
 // Applications that want other attributes on the span start their own and
 // call sess.Run under it: the extension records the same spans and events.
