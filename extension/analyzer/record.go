@@ -740,6 +740,11 @@ func (r *Recorder) predictCache(rec *Record, msgTokens []int, toolTokens int) Ca
 	// Newest first: of equal prefixes, the latest is the likeliest cached.
 	for i := len(r.records) - 1; i >= 0; i-- {
 		src := &r.records[i]
+		// Kept records of a conversation share its leading messages: skip
+		// those too short to share more than the source found.
+		if p.Source != 0 && min(len(src.Messages), len(rec.Messages)) <= kept {
+			continue
+		}
 		if !maySupplyCache(src, rec, ttl) || !slices.Equal(src.Tools, rec.Tools) {
 			continue
 		}
