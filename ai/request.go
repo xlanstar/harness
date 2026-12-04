@@ -339,23 +339,41 @@ func EstimateTokens(r ChatRequest) int {
 // provider. Provider-specific data produced by another provider (thinking
 // signatures, redacted thinking) cannot be replayed: thinking from other
 // providers is dropped. Messages without a recorded provider are kept as is.
+// The result shares msgs when nothing is dropped: Clone a request built from
+// it before changing its messages in place.
 func Normalize(msgs []Message, provider string) []Message {
-	out := make([]Message, 0, len(msgs))
-	for _, m := range msgs {
+	// Copied only from the first message to change: in a history from one
+	// provider nothing changes, and every model call normalizes it all.
+	var out []Message
+	for i, m := range msgs {
 		isReplayable := m.Role != RoleAssistant || m.Provider == "" || provider == "" || m.Provider == provider
-		if isReplayable {
-			out = append(out, m)
+		firstThinking := -1
+		if !isReplayable {
+			firstThinking = slices.IndexFunc(m.Content, isThinking)
+		}
+		if firstThinking < 0 {
+			if out != nil {
+				out = append(out, m)
+			}
 			continue
 		}
-		parts := make([]Part, 0, len(m.Content))
-		for _, p := range m.Content {
-			if p.Type == PartThinking {
-				continue
+		if out == nil {
+			out = make([]Message, i, len(msgs))
+			copy(out, msgs)
+		}
+		parts := append(make([]Part, 0, len(m.Content)-1), m.Content[:firstThinking]...)
+		for _, p := range m.Content[firstThinking+1:] {
+			if !isThinking(p) {
+				parts = append(parts, p)
 			}
-			parts = append(parts, p)
 		}
 		m.Content = parts
 		out = append(out, m)
 	}
+	if out == nil {
+		return msgs
+	}
 	return out
 }
+
+func isThinking(p Part) bool { return p.Type == PartThinking }

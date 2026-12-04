@@ -349,7 +349,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 **輔助呼叫**：Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）以 `session.AuxModel` 包住，經過同一條 chain、順序與 Agent 的呼叫相同。ctx 帶著呼叫者當下的 State、實際呼叫的模型的 `ModelInfo`，以及 `StepInfo{StepID: 呼叫者的 StepID，沒有時為 State.Head, Purpose}`。middleware 以 `Purpose` 不為空分辨它們：塑形 Agent context 的（注入記憶、RAG、cache key）應直接放行；遮罩、預算與觀察照常作用，PII 遮罩因此也涵蓋送給摘要模型的對話。輔助呼叫可能與 Agent 的呼叫或其他輔助呼叫同時進行（並行的工具、Run 進行中的 `Session.Context`），middleware 必須能被同時呼叫。
 
-取樣、結構化輸出與 cache key 也在這裡逐次設定：它們是每次請求的選項，沒有 Command 或 Step（4.2）；恢復時重新呼叫模型，middleware 同樣會再設定一次。不另設 `context` hook：`ai.ChatRequest` 已是 provider 中立的型別，`WrapModel` 涵蓋同樣的能力。
+取樣、結構化輸出與 cache key 也在這裡逐次設定：它們是每次請求的選項，沒有 Command 或 Step（4.2）；恢復時重新呼叫模型，middleware 同樣會再設定一次。不另設 `context` hook：`ai.ChatRequest` 已是 provider 中立的型別，`WrapModel` 涵蓋同樣的能力。middleware 收到的 `Messages` 與 State 共用：`ai.Normalize` 沒有要丟棄的內容時不複製，因為每次模型呼叫都要正規化整段歷史。要原地修改訊息先 `ChatRequest.Clone`；替換 slice 或 append 不必。
 
 ### 7.4 Skill 漸進揭露
 
