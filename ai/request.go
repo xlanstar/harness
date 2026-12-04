@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ChatRequest is a provider-neutral model request. The zero value of every
@@ -211,29 +212,57 @@ const (
 // letters, Cyrillic, punctuation, emoji). Counting every character as a
 // quarter token underestimates Chinese text about threefold.
 func EstimateTextTokens(s string) int {
-	var ascii, cjk, other int
+	var n scriptCounts
 	for _, r := range s {
-		switch {
-		case r < 0x80:
-			ascii++
-		case isCJK(r):
-			cjk++
-		default:
-			other++
-		}
+		n.add(r)
 	}
-	return cjk + (ascii+3)/4 + (other+1)/2
+	return n.tokens()
 }
 
+// estimateBytesTokens is EstimateTextTokens for text held in bytes (JSON,
+// text documents), so that non-ASCII text counts by script too. It decodes
+// b in place: a string conversion would copy it on every estimate.
+func estimateBytesTokens(b []byte) int {
+	var n scriptCounts
+	for len(b) > 0 {
+		r, size := utf8.DecodeRune(b)
+		n.add(r)
+		b = b[size:]
+	}
+	return n.tokens()
+}
+
+// scriptCounts counts the characters of a text by the scripts that
+// EstimateTextTokens tells apart.
+type scriptCounts struct{ ascii, cjk, other int }
+
+func (n *scriptCounts) add(r rune) {
+	switch {
+	case r < 0x80:
+		n.ascii++
+	case isCJK(r):
+		n.cjk++
+	default:
+		n.other++
+	}
+}
+
+func (n scriptCounts) tokens() int { return n.cjk + (n.ascii+3)/4 + (n.other+1)/2 }
+
+// isCJK checks the blocks most CJK text uses before the script tables,
+// whose lookups are several times slower. TestIsCJK keeps the shortcuts
+// within the tables.
 func isCJK(r rune) bool {
+	switch {
+	case r < 0x1100: // below Hangul Jamo, the first CJK character
+		return false
+	case r >= 0x4E00 && r <= 0x9FFF, // CJK Unified Ideographs
+		r >= 0x3041 && r <= 0x3096, // Hiragana letters
+		r >= 0x30A1 && r <= 0x30FA, // Katakana letters
+		r >= 0xAC00 && r <= 0xD7A3: // Hangul syllables
+		return true
+	}
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
-}
-
-// estimateJSONTokens estimates raw JSON like text, so that non-ASCII
-// arguments count by script too. Ranging over the conversion does not
-// copy b.
-func estimateJSONTokens(b []byte) int {
-	return EstimateTextTokens(string(b))
 }
 
 // EstimateMessageTokens estimates the tokens of one message.
@@ -249,7 +278,7 @@ func EstimateMessageTokens(m Message) int {
 			n += estimateDocumentTokens(p)
 		case PartToolCall:
 			if p.ToolCall != nil {
-				n += EstimateTextTokens(p.ToolCall.Name) + estimateJSONTokens(p.ToolCall.Args)
+				n += EstimateTextTokens(p.ToolCall.Name) + estimateBytesTokens(p.ToolCall.Args)
 			}
 		}
 	}
@@ -260,7 +289,7 @@ func EstimateMessageTokens(m Message) int {
 // documents (PDF) by page; a document behind a URL counts as one page.
 func estimateDocumentTokens(p Part) int {
 	if strings.HasPrefix(p.MediaType, "text/") && len(p.Data) > 0 {
-		return EstimateTextTokens(string(p.Data))
+		return estimateBytesTokens(p.Data)
 	}
 	return countPDFPages(p.Data) * documentPageTokens
 }
@@ -298,7 +327,7 @@ func EstimateTokens(r ChatRequest) int {
 		n += EstimateMessageTokens(m)
 	}
 	for _, t := range r.Tools {
-		n += EstimateTextTokens(t.Name) + EstimateTextTokens(t.Description) + estimateJSONTokens(t.Schema)
+		n += EstimateTextTokens(t.Name) + EstimateTextTokens(t.Description) + estimateBytesTokens(t.Schema)
 	}
 	return n
 }

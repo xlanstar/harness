@@ -3,7 +3,9 @@ package ai
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestChatRequest_Validate(t *testing.T) {
@@ -173,8 +175,25 @@ func TestEstimateTextTokens(t *testing.T) {
 			t.Errorf("EstimateTextTokens(%q) = %d, want %d", tc.text, got, tc.want)
 		}
 	}
-	if got := estimateJSONTokens([]byte(`{"q":"台北天氣"}`)); got != 4+(8+3)/4 {
-		t.Errorf("estimateJSONTokens = %d, want %d", got, 4+(8+3)/4)
+	args := []byte(`{"q":"台北天氣"}`)
+	if got := estimateBytesTokens(args); got != 4+(8+3)/4 {
+		t.Errorf("estimateBytesTokens = %d, want %d", got, 4+(8+3)/4)
+	}
+	if got := estimateBytesTokens([]byte("caf\xc3")); got != (3+3)/4+(1+1)/2 { // invalid UTF-8 counts as U+FFFD
+		t.Errorf("estimateBytesTokens of invalid utf-8 = %d, want %d", got, (3+3)/4+(1+1)/2)
+	}
+	long := []byte(strings.Repeat(`{"path":"internal/lexer.go"}`, 4))
+	if allocs := testing.AllocsPerRun(10, func() { estimateBytesTokens(long) }); allocs != 0 {
+		t.Errorf("estimateBytesTokens allocates %v times, want 0", allocs)
+	}
+}
+
+func TestIsCJK(t *testing.T) {
+	for r := range rune(unicode.MaxRune + 1) {
+		want := unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+		if got := isCJK(r); got != want {
+			t.Fatalf("isCJK(%U) = %v, want %v", r, got, want)
+		}
 	}
 }
 
