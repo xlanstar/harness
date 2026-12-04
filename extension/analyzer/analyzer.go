@@ -7,6 +7,9 @@
 // with the agent's calls and those extensions make through
 // session.AuxModel, such as the compactor's. A call is compared with the
 // previous call of its conversation (Analyzer.Scope) and kind (its label).
+// Since providers cache by content prefix across conversations, the
+// Recorder also looks among all kept calls for the prefix the provider may
+// still have cached, and compares it with the reported cache read.
 // Recorder.Handler serves a web page with the analysis. The recorded
 // requests hold the whole conversation: serve the page on a trusted
 // address only.

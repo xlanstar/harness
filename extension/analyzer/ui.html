@@ -99,6 +99,11 @@ const STATUS = {
   first: ["first", "#94a3b8"], append: ["append", "#16a34a"],
   tools_changed: ["tools changed", "#ea580c"], rewritten: ["rewritten", "#dc2626"],
 };
+// Verdicts of the predicted cache prefix (Analysis.Cache).
+const CACHE = {
+  hit: ["hit", "#16a34a"], missed: ["missed", "#dc2626"], no_prefix: ["no prefix", "#94a3b8"],
+  unpredicted: ["unpredicted", "#8b5cf6"], unknown: ["unknown", "#94a3b8"],
+};
 const MAX_CLIENT_RECORDS = 5000;
 
 // scopeFilter is null for all scopes: "" is the scope of calls without one.
@@ -137,6 +142,7 @@ const visible = () => records.filter(r =>
   (scopeFilter == null || (r.scope || "") === scopeFilter) && (!labelFilter || r.label === labelFilter));
 const roleCat = role => ({ system: "system", assistant: "assistant", tool: "tool_result" })[role] || "user";
 const badge = (text, color) => el("span", { class: "badge", style: `--c:${color}` }, text);
+const cacheBadge = c => c && CACHE[c.verdict] ? badge(...CACHE[c.verdict]) : null;
 
 function statusBadges(r) {
   const st = STATUS[r.analysis.prefix.status] || [r.analysis.prefix.status, "#94a3b8"];
@@ -251,7 +257,8 @@ function renderChart() {
     }
     const t = svg("title");
     t.textContent = `#${r.seq} ${r.label}\n${fmt(total)} input tokens${r.analysis.input ? "" : " (estimated)"}` +
-      `\ncache hit ${r.analysis.input ? hit(r.analysis.cacheHitRate || 0) : "–"}\n${st ? st[0] : ""}`;
+      `\ncache hit ${r.analysis.input ? hit(r.analysis.cacheHitRate || 0) : "–"}\n${st ? st[0] : ""}` +
+      (r.analysis.cache ? `\npredicted cache: ${CACHE[r.analysis.cache.verdict]?.[0] || r.analysis.cache.verdict}` : "");
     g.append(t);
     s.append(g);
   });
@@ -266,7 +273,9 @@ function renderList() {
       el("td", {}, r.label),
       el("td", {}, new Date(r.start).toLocaleTimeString()),
       el("td", { class: "num", title: r.analysis.input ? "reported" : "estimated" }, fmt(inputOf(r)) + (r.analysis.input ? "" : "~")),
-      el("td", { class: "num" }, r.analysis.input ? hit(r.analysis.cacheHitRate || 0) : "–"),
+      el("td", { class: "num" }, r.analysis.input ? hit(r.analysis.cacheHitRate || 0) : "–",
+        // Only the surprises: the detail explains every verdict.
+        ["missed", "unpredicted"].includes(r.analysis.cache?.verdict) && [" ", cacheBadge(r.analysis.cache)]),
       el("td", { class: "num" }, (p.added ? "+" + p.added : "") + (p.dropped ? " −" + p.dropped : "")),
       el("td", {}, statusBadges(r)),
       el("td", { class: "num" }, fmt(u.output)),
@@ -335,6 +344,10 @@ function detailView(d) {
   out.push(el("div", { class: "prefix", style: `--c:${st[1]}` }, prefixText(r, p),
     el("div", { class: "muted" }, p.status === "first" ? "" : `Started ${since(p.gapMs || 0)} after #${p.previous} ended. `,
       r.cacheKey ? `Cache key: ${r.cacheKey}` : "No cache key.")));
+  if (a.cache) {
+    const v = CACHE[a.cache.verdict] || [a.cache.verdict, "#94a3b8"];
+    out.push(el("div", { class: "prefix", style: `--c:${v[1]};margin-top:6px` }, cacheBadge(a.cache), " ", cacheText(r, a.cache)));
+  }
 
   out.push(el("h3", {}, `Messages (${d.messages.length})`,
     el("label", { class: "muted" }, el("input", { type: "checkbox", checked: sortBySize, onchange: e => { sortBySize = e.target.checked; renderDetail(true); } }), " largest first")));
@@ -385,11 +398,47 @@ function prefixText(r, p) {
     default:
       s = p.status;
   }
-  if (a.input && p.keptTokens > 1024 && (u.cacheRead || 0) < p.keptTokens * 0.5) {
+  // Older logs have no predicted cache prefix to tell why.
+  if (!a.cache && a.input && p.keptTokens > 1024 && (u.cacheRead || 0) < p.keptTokens * 0.5) {
     s += " The provider reported little cache reading for this unchanged prefix: the cache may have expired, " +
       "the prefix may be under the provider's minimum, or the provider may need explicit cache breakpoints.";
   }
   return s;
+}
+
+function cacheText(r, c) {
+  const u = r.usage || {};
+  const parts = [];
+  if (c.source) {
+    const src = records.find(x => x.seq === c.source);
+    const gap = src ? ` ${since(Math.max(0, Date.parse(r.start) - Date.parse(src.start) - src.durationMs))} before this call started` : "";
+    parts.push("Predicted from all kept calls of this model and cache key, whatever their scope: ",
+      el("a", { href: "#" + c.source, onclick: e => { e.preventDefault(); select(c.source); } }, "#" + c.source),
+      `${c.crossScope ? ` (another scope${src?.scope ? ": " + src.scope : ""})` : ""} ended${gap} ` +
+      `and shares ~${fmt(c.prefixTokens)} tokens of prefix with this call. `);
+  }
+  switch (c.verdict) {
+    case "hit":
+      parts.push(`The provider read ${fmt(u.cacheRead)} tokens from the cache, as predicted.`);
+      break;
+    case "missed":
+      parts.push("Yet the provider read nothing from the cache: the prefix may have expired sooner than assumed, " +
+        (c.prefixTokens < 1024 ? "be under the provider's minimum (often 1,024 tokens), " : "be under the provider's minimum, ") +
+        "lack a cache breakpoint, or the request reached another cache server.");
+      break;
+    case "no_prefix":
+      parts.push("No kept call of this model and cache key that ended within the cache lifetime shares a prefix with this one, " +
+        "and the provider read nothing from the cache." + (u.cacheWrite ? ` It wrote ${fmt(u.cacheWrite)} tokens for later calls.` : ""));
+      break;
+    case "unpredicted":
+      parts.push(`The provider read ${fmt(u.cacheRead)} tokens from the cache though no kept call shares a prefix within the cache lifetime: ` +
+        "the prefix came from an evicted call, a call this recorder did not see, or it was kept longer than assumed.");
+      break;
+    case "unknown":
+      parts.push("The provider reported no usage: whether the cache was read is unknown.");
+      break;
+  }
+  return parts;
 }
 
 function messagesView(d) {

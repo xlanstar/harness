@@ -129,6 +129,9 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 	if last.Seq != 3 || last.Analysis.Prefix.Status != analyzer.StatusAppend || last.Analysis.Prefix.Previous != 2 {
 		t.Fatalf("after reload = %+v", last)
 	}
+	if c := last.Analysis.Cache; c.Source != 2 || c.Verdict != analyzer.CacheUnknown {
+		t.Fatalf("cache after reload = %+v, want the loaded record as the source", c)
+	}
 }
 
 // TestModelRef checks that session calls take the ref and context window of
@@ -494,7 +497,7 @@ func TestCacheKeyAndGap(t *testing.T) {
 		second := call("session-1")
 
 		loaded := rec.Records()[0]
-		if loaded.CacheKey != "" || loaded.Analysis.Prefix.GapMS != 0 {
+		if loaded.CacheKey != "" || loaded.Analysis.Prefix.GapMS != 0 || loaded.Analysis.Cache != (analyzer.CachePrediction{}) {
 			t.Fatalf("loaded = %+v", loaded)
 		}
 		if first.CacheKey != "" || first.Analysis.Prefix.GapMS != (time.Hour-time.Second).Milliseconds() {
@@ -508,6 +511,162 @@ func TestCacheKeyAndGap(t *testing.T) {
 		drain(rec.Wrap("y", Script(Reply("ok"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
 		if p := rec.Records()[3].Analysis.Prefix; p.Status != analyzer.StatusFirst || p.GapMS != 0 {
 			t.Fatalf("first of another label = %+v", p)
+		}
+	})
+}
+
+// TestCachePrediction checks that a call is matched with the kept call
+// sharing its longest prefix, of any scope, with the same model and cache
+// key, ended within the cache lifetime, and that the verdict compares it
+// with the reported cache read.
+func TestCachePrediction(t *testing.T) {
+	sys, ok := ai.SystemText(strings.Repeat("rules ", 100)), ai.AssistantText("ok")
+	a1, a2, a3 := ai.UserText("a1"), ai.UserText("a2"), ai.UserText("a3")
+	tools := []ai.ToolDecl{decl("a", "A")}
+	type request struct {
+		scope, model, key string
+		tools             []ai.ToolDecl
+		msgs              []ai.Message
+	}
+	read := func(n int) *ai.Usage { return &ai.Usage{Input: 10, CacheRead: n} }
+	call := func(t *testing.T, rec *analyzer.Recorder, req request, usage *ai.Usage, err error) analyzer.CachePrediction {
+		t.Helper()
+		m := Script(func(ai.ChatRequest) (ai.Message, error) {
+			reply := ai.AssistantText("ok")
+			reply.Usage = usage
+			return reply, err
+		})
+		m.ByCall = true // answer requests that hold earlier replies
+		stream := analyzer.Analyzer{Recorder: rec, Scope: req.scope}.Middleware()(m.Stream)
+		drain(stream(t.Context(), ai.ChatRequest{Model: req.model, CacheKey: req.key, Tools: req.tools, Messages: req.msgs}))
+		r := rec.Records()
+		return r[len(r)-1].Analysis.Cache
+	}
+	prefixTokens := func(tools []ai.ToolDecl, msgs ...ai.Message) int {
+		n := 0
+		if len(tools) > 0 {
+			n = ai.EstimateTokens(ai.ChatRequest{Tools: tools})
+		}
+		for _, m := range msgs {
+			n += ai.EstimateMessageTokens(m)
+		}
+		return n
+	}
+
+	t.Run("sources", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rec := &analyzer.Recorder{}
+			steps := []struct {
+				name     string
+				wait     time.Duration // before the call
+				req      request
+				usage    *ai.Usage
+				err      error
+				expected analyzer.CachePrediction
+			}{
+				{
+					name:     "first call",
+					req:      request{scope: "a", model: "m1", key: "k", tools: tools, msgs: []ai.Message{sys, a1}},
+					usage:    read(0),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheNoPrefix},
+				},
+				{
+					name:  "hit across scopes",
+					req:   request{scope: "b", model: "m1", key: "k", tools: tools, msgs: []ai.Message{sys, ai.UserText("b1")}},
+					usage: read(500),
+					expected: analyzer.CachePrediction{
+						Source: 1, CrossScope: true, PrefixTokens: prefixTokens(tools, sys), Verdict: analyzer.CacheHit,
+					},
+				},
+				{
+					name:     "another cache key",
+					req:      request{scope: "a", model: "m1", key: "k2", tools: tools, msgs: []ai.Message{sys, a1}},
+					usage:    read(0),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheNoPrefix},
+				},
+				{
+					name:     "another model",
+					req:      request{scope: "a", model: "m2", key: "k", tools: tools, msgs: []ai.Message{sys, a1}},
+					usage:    read(0),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheNoPrefix},
+				},
+				{
+					name:     "other tool declarations",
+					req:      request{scope: "a", model: "m1", key: "k", tools: []ai.ToolDecl{decl("a", "A2")}, msgs: []ai.Message{sys, a1}},
+					usage:    read(0),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheNoPrefix},
+				},
+				{
+					name:  "longest prefix missed",
+					req:   request{scope: "a", model: "m1", key: "k", tools: tools, msgs: []ai.Message{sys, a1, ok, a2}},
+					usage: read(0),
+					expected: analyzer.CachePrediction{
+						Source: 1, PrefixTokens: prefixTokens(tools, sys, a1), Verdict: analyzer.CacheMissed,
+					},
+				},
+				{
+					name: "without usage",
+					req:  request{scope: "a", model: "m1", key: "k", tools: tools, msgs: []ai.Message{sys, a1, ok, a2, ok, a3}},
+					expected: analyzer.CachePrediction{
+						Source: 6, PrefixTokens: prefixTokens(tools, sys, a1, ok, a2), Verdict: analyzer.CacheUnknown,
+					},
+				},
+				{
+					name:     "expired",
+					wait:     analyzer.DefaultCacheTTL + time.Second,
+					req:      request{scope: "a", model: "m1", key: "k", tools: tools, msgs: []ai.Message{sys, a1, ok, a2, ok, a3}},
+					usage:    read(0),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheNoPrefix},
+				},
+				{
+					name:     "failed",
+					req:      request{scope: "c", model: "m1", key: "k", msgs: []ai.Message{ai.UserText("c1")}},
+					err:      errors.New("boom"),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheUnknown},
+				},
+				{
+					name:     "hit after a failed call",
+					req:      request{scope: "c", model: "m1", key: "k", msgs: []ai.Message{ai.UserText("c1")}},
+					usage:    read(100),
+					expected: analyzer.CachePrediction{Verdict: analyzer.CacheUnpredicted},
+				},
+				{
+					name:  "at the end of the cache lifetime",
+					wait:  analyzer.DefaultCacheTTL,
+					req:   request{scope: "c", model: "m1", key: "k", msgs: []ai.Message{ai.UserText("c1"), ok, ai.UserText("c2")}},
+					usage: read(100),
+					expected: analyzer.CachePrediction{
+						Source: 10, PrefixTokens: prefixTokens(nil, ai.UserText("c1")), Verdict: analyzer.CacheHit,
+					},
+				},
+			}
+			for i, step := range steps {
+				time.Sleep(step.wait)
+				if got := call(t, rec, step.req, step.usage, step.err); got != step.expected {
+					t.Errorf("call %d (%s) = %+v, want %+v", i+1, step.name, got, step.expected)
+				}
+			}
+		})
+	})
+
+	t.Run("cache ttl", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rec := &analyzer.Recorder{CacheTTL: time.Minute}
+			req := request{scope: "a", model: "m1", msgs: []ai.Message{a1}}
+			call(t, rec, req, read(0), nil)
+			time.Sleep(2 * time.Minute)
+			if got := call(t, rec, req, read(0), nil); got.Source != 0 || got.Verdict != analyzer.CacheNoPrefix {
+				t.Fatalf("after the cache ttl = %+v", got)
+			}
+		})
+	})
+
+	t.Run("evicted", func(t *testing.T) {
+		rec := &analyzer.Recorder{Max: 1}
+		call(t, rec, request{msgs: []ai.Message{a1}}, read(0), nil)
+		call(t, rec, request{msgs: []ai.Message{a2}}, read(0), nil)
+		if got := call(t, rec, request{msgs: []ai.Message{a1}}, read(0), nil); got.Source != 0 {
+			t.Fatalf("source = %d, an evicted record", got.Source)
 		}
 	})
 }

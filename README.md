@@ -64,7 +64,7 @@ go get github.com/xlanstar/harness/ai@latest
 
 | Extension | 功能 |
 |---|---|
-| [`analyzer`](extension/analyzer/) | **Context 分析**：記錄每次模型呼叫並提供網頁介面，顯示 context 裡有什麼：<br>・依類別估算 token（工具宣告、system、user、assistant、thinking、tool call、tool result、圖片）<br>・與上一次 request 比較前綴，指出 prompt cache 在哪裡失效、原因是什麼（工具宣告改變、壓縮、訊息被改寫）<br>・cache 命中率、context window 使用率、成本、首個 chunk 與總耗時<br>・request 的 cache key，以及距同一 label 上一次呼叫結束的間隔（provider 的 cache 數分鐘後就過期）<br>・每個系統提示 section 的 token 數、新增或變動，以及它在 request 中的位置<br>記錄可以存成 JSON Lines 再載回，重啟之後仍能和上一次比較 |
+| [`analyzer`](extension/analyzer/) | **Context 分析**：記錄每次模型呼叫並提供網頁介面，顯示 context 裡有什麼：<br>・依類別估算 token（工具宣告、system、user、assistant、thinking、tool call、tool result、圖片）<br>・與上一次 request 比較前綴，指出 prompt cache 在哪裡失效、原因是什麼（工具宣告改變、壓縮、訊息被改寫）<br>・cache 命中率、context window 使用率、成本、首個 chunk 與總耗時<br>・request 的 cache key，以及距同一 label 上一次呼叫結束的間隔（provider 的 cache 數分鐘後就過期）<br>・從所有保留的呼叫（含其他對話）預測可用的 cache 前綴，與回報的 cache 讀取比較：命中、有前綴卻未命中、沒有前綴，或來源不明的命中<br>・每個系統提示 section 的 token 數、新增或變動，以及它在 request 中的位置<br>記錄可以存成 JSON Lines 再載回，重啟之後仍能和上一次比較 |
 | [`otelsession`](extension/otelsession/) | OpenTelemetry trace：模型呼叫、工具執行、子 Agent 各有 span，依 GenAI semantic conventions |
 | [`live`](extension/live/) | 把事件轉送到 UI、SSE、websocket；先合併零碎的串流 delta 再送出。中途加入的 client 從進行中的回覆、thinking 與工具進度接續 |
 

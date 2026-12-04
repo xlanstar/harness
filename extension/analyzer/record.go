@@ -23,6 +23,10 @@ import (
 // DefaultMax is the number of records a Recorder keeps when Max is zero.
 const DefaultMax = 1000
 
+// DefaultCacheTTL is the cache lifetime a Recorder assumes when CacheTTL is
+// zero: the default of Anthropic's prompt cache, the shortest OpenAI keeps.
+const DefaultCacheTTL = 5 * time.Minute
+
 // Category is what a part of the context is.
 type Category string
 
@@ -99,7 +103,44 @@ type Analysis struct {
 	// Record.Sections; only calls recorded by an Analyzer have them.
 	Sections        []SectionStat `json:"sections,omitempty"`
 	SectionsRemoved []string      `json:"sectionsRemoved,omitempty"` // since the previous request
+	// Cache looks for the cached prefix among all kept calls, not only the
+	// previous one of the scope and label: providers cache by content
+	// prefix, across conversations. Zero in older logs.
+	Cache CachePrediction `json:"cache,omitzero"`
 }
+
+// CachePrediction is the longest prefix a request shares with a kept call
+// whose prefix the provider may still have cached: one with the same
+// requested model and CacheKey, which ended within Recorder.CacheTTL before
+// the request started. Tool declarations come first in the cache, so they
+// must be identical; then leading messages count while they are identical.
+// A failed call is not a source: it may not have reached the provider.
+type CachePrediction struct {
+	Source       int64        `json:"source,omitempty"`       // seq of that call; zero when there is none
+	CrossScope   bool         `json:"crossScope,omitempty"`   // Source is of another scope
+	PrefixTokens int          `json:"prefixTokens,omitempty"` // estimated size of the shared prefix
+	Verdict      CacheVerdict `json:"verdict"`
+}
+
+// CacheVerdict compares the predicted prefix with the cache read the
+// provider reported.
+type CacheVerdict string
+
+// Cache verdicts.
+const (
+	CacheHit CacheVerdict = "hit" // a prefix was available and the provider read from the cache
+	// CacheMissed: a prefix was available, yet the provider read nothing
+	// from the cache. The prefix may have expired sooner than CacheTTL, be
+	// under the provider's minimum or lack a cache breakpoint, or the
+	// request reached another cache server.
+	CacheMissed   CacheVerdict = "missed"
+	CacheNoPrefix CacheVerdict = "no_prefix" // no prefix was available and the provider read none
+	// CacheUnpredicted: the provider read from the cache though no kept call
+	// shares a prefix. It may come from an evicted call, a call this
+	// Recorder did not see, or one cached for longer than CacheTTL.
+	CacheUnpredicted CacheVerdict = "unpredicted"
+	CacheUnknown     CacheVerdict = "unknown" // the provider reported no usage
+)
 
 // SectionLocation is where the text of a section is in the request.
 type SectionLocation string
@@ -212,6 +253,10 @@ func (s Section) missing() bool { return s.Name == "" }
 // calls are compared with each other's.
 type Recorder struct {
 	Max int // records kept; default DefaultMax
+	// CacheTTL is how long a provider is assumed to keep a prefix after the
+	// call that sent it ended; default DefaultCacheTTL. It is an estimate:
+	// providers keep prefixes for minutes, longer when idle or asked to.
+	CacheTTL time.Duration
 	// Log, when set, receives every record as JSON Lines, written while the
 	// call ends: use a file, not something that can block. Messages, tools
 	// and sections are written once, before the first record that uses
@@ -423,7 +468,7 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 func (r *Recorder) keep(rec Record) {
 	r.last[groupOf(rec)] = lastRequest{
 		seq:      rec.Seq,
-		end:      rec.Start.Add(time.Duration(rec.DurationMS) * time.Millisecond),
+		end:      rec.end(),
 		messages: rec.Messages,
 		tools:    rec.Tools,
 		sections: rec.Sections,
@@ -433,6 +478,10 @@ func (r *Recorder) keep(rec Record) {
 }
 
 func groupOf(rec Record) callGroup { return callGroup{scope: rec.Scope, label: rec.Label} }
+
+func (rec *Record) end() time.Time {
+	return rec.Start.Add(time.Duration(rec.DurationMS) * time.Millisecond)
+}
 
 func (r *Recorder) evict() {
 	limit := r.Max
@@ -615,6 +664,11 @@ func (r *Recorder) analyze(rec Record, sections []SectionStat) Analysis {
 	maps.DeleteFunc(a.Composition, func(_ Category, n int) bool { return n == 0 })
 
 	a.setUsage(rec.Usage, rec.ContextWindow)
+	a.Cache = r.predictCache(&rec, msgTokens, toolTokens)
+	a.Cache.Verdict = CacheUnknown
+	if a.InputTokens > 0 {
+		a.Cache.Verdict = a.Cache.verdict(rec.Usage.CacheRead)
+	}
 
 	prev, ok := r.last[groupOf(rec)]
 	if !ok {
@@ -639,6 +693,63 @@ func (a *Analysis) setUsage(u *ai.Usage, contextWindow int) {
 	}
 	if contextWindow > 0 {
 		a.WindowUsage = float64(a.ContextTokens) / float64(contextWindow)
+	}
+}
+
+// predictCache finds the kept record sharing the longest prefix with rec,
+// without a verdict. msgTokens and toolTokens are as in comparePrefix.
+// Each call scans the kept records once, at most Max.
+func (r *Recorder) predictCache(rec *Record, msgTokens []int, toolTokens int) CachePrediction {
+	ttl := r.CacheTTL
+	if ttl <= 0 {
+		ttl = DefaultCacheTTL
+	}
+	var p CachePrediction
+	kept := 0
+	// Newest first: of equal prefixes, the latest is the likeliest cached.
+	for i := len(r.records) - 1; i >= 0; i-- {
+		src := &r.records[i]
+		if !maySupplyCache(src, rec, ttl) || !slices.Equal(src.Tools, rec.Tools) {
+			continue
+		}
+		n := commonPrefixLen(src.Messages, rec.Messages)
+		hasPrefix := n > 0 || len(rec.Tools) > 0
+		isLonger := p.Source == 0 || n > kept
+		if hasPrefix && isLonger {
+			p.Source, p.CrossScope, kept = src.Seq, src.Scope != rec.Scope, n
+		}
+	}
+	if p.Source == 0 {
+		return p
+	}
+	p.PrefixTokens = toolTokens
+	for _, n := range msgTokens[:kept] {
+		p.PrefixTokens += n
+	}
+	return p
+}
+
+// maySupplyCache reports whether src may have left in the provider's cache
+// a prefix rec can read. Calls that overlap rec are not counted: whether
+// they see each other's prefix depends on the provider's timing.
+func maySupplyCache(src, rec *Record, ttl time.Duration) bool {
+	gap := rec.Start.Sub(src.end())
+	isSamePartition := src.Model == rec.Model && src.CacheKey == rec.CacheKey
+	return gap >= 0 && gap <= ttl && isSamePartition && src.Error == ""
+}
+
+// verdict compares p with the reported cache read.
+func (p CachePrediction) verdict(cacheRead int) CacheVerdict {
+	hasPrefix := p.Source != 0
+	switch {
+	case cacheRead > 0 && hasPrefix:
+		return CacheHit
+	case cacheRead > 0:
+		return CacheUnpredicted
+	case hasPrefix:
+		return CacheMissed
+	default:
+		return CacheNoPrefix
 	}
 }
 
