@@ -179,9 +179,14 @@ func TestToolID(t *testing.T) {
 		"functions.bash:0":      "functions_bash_0",
 		"":                      "_",
 		strings.Repeat("a", 70): strings.Repeat("a", 64),
+		strings.Repeat("b", 64): strings.Repeat("b", 64),
 	} {
 		if got := ToolID(in); got != want {
 			t.Errorf("ToolID(%q) = %q, want %q", in, got, want)
 		}
+	}
+	valid := "toolu_01A09q90qw90lq917835lq9-0123456789"
+	if allocs := testing.AllocsPerRun(10, func() { ToolID(valid) }); allocs != 0 {
+		t.Errorf("ToolID of a valid id allocates %v times, want 0", allocs)
 	}
 }

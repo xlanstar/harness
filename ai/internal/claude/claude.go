@@ -261,9 +261,19 @@ func ToolID(id string) string {
 	if id == "" {
 		return "_"
 	}
-	b := []byte(id[:min(len(id), 64)])
-	for i, c := range b {
-		if !isToolIDByte(c) {
+	id = id[:min(len(id), 64)]
+	valid := 0
+	for valid < len(id) && isToolIDByte(id[valid]) {
+		valid++
+	}
+	// IDs already in the form, as Claude's and most providers' are, are
+	// kept: copying them would allocate for every call on every request.
+	if valid == len(id) {
+		return id
+	}
+	b := []byte(id)
+	for i := valid; i < len(b); i++ {
+		if !isToolIDByte(b[i]) {
 			b[i] = '_'
 		}
 	}
