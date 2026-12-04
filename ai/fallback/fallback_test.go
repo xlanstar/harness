@@ -228,8 +228,12 @@ func TestInfo_pricing(t *testing.T) {
 		},
 		{
 			name: "long context of both from the lower threshold",
-			a:    ai.Pricing{Input: 3, Output: 15, LongContext: &ai.Pricing{Input: 6, Output: 22.5}, LongContextThreshold: 200_000},
-			b:    ai.Pricing{Input: 2, Output: 10, LongContext: &ai.Pricing{Input: 4, Output: 30}, LongContextThreshold: 272_000},
+			a: ai.Pricing{
+				Input: 3, Output: 15, LongContext: &ai.Pricing{Input: 6, Output: 22.5}, LongContextThreshold: 200_000,
+			},
+			b: ai.Pricing{
+				Input: 2, Output: 10, LongContext: &ai.Pricing{Input: 4, Output: 30}, LongContextThreshold: 272_000,
+			},
 			expected: ai.Pricing{
 				Input: 3, Output: 15, LongContext: &ai.Pricing{Input: 6, Output: 30}, LongContextThreshold: 200_000,
 			},
@@ -241,7 +245,13 @@ func TestInfo_pricing(t *testing.T) {
 			b := &fake{info: ai.ModelInfo{ID: "b", Pricing: tt.b}}
 			got := fallback.New(a, b).Info().Pricing
 			if !reflect.DeepEqual(got, tt.expected) {
-				t.Errorf("Pricing = %+v (long context %+v), want %+v (long context %+v)", got, got.LongContext, tt.expected, tt.expected.LongContext)
+				t.Errorf(
+					"Pricing = %+v (long context %+v), want %+v (long context %+v)",
+					got,
+					got.LongContext,
+					tt.expected,
+					tt.expected.LongContext,
+				)
 			}
 		})
 	}
