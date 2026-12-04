@@ -3,7 +3,6 @@ package bash
 import (
 	"bytes"
 	"fmt"
-	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -80,16 +79,36 @@ func (t *tail) text(name string, w window) (body, shown string) {
 			}
 		}
 	}
-	lines := strings.Split(strings.TrimSuffix(string(kept), "\n"), "\n")
-	if len(lines) > w.lines {
-		lines = lines[len(lines)-w.lines:]
+	// Cut in place and copied once: splitting into lines and joining them
+	// copied the output four times for every progress snapshot.
+	visible := bytes.TrimSuffix(kept, []byte{'\n'})
+	lines := min(bytes.Count(visible, []byte{'\n'})+1, w.lines)
+	visible = lastLines(visible, lines)
+	if !utf8.Valid(visible) { // checked first: it is much faster than ToValidUTF8
+		visible = bytes.ToValidUTF8(visible, []byte("\uFFFD"))
 	}
-	body = strings.ToValidUTF8(strings.Join(lines, "\n"), "\uFFFD")
+	body = string(visible)
 	switch {
-	case len(kept) == t.total && len(lines) == totalLines:
+	case len(kept) == t.total && lines == totalLines:
 		return body, ""
 	case partial:
 		return body, fmt.Sprintf("the last %s of %sline %d", size.Format(len(kept)), name, totalLines)
 	}
-	return body, fmt.Sprintf("%slines %d-%d of %d", name, totalLines-len(lines)+1, totalLines, totalLines)
+	return body, fmt.Sprintf("%slines %d-%d of %d", name, totalLines-lines+1, totalLines, totalLines)
+}
+
+// lastLines returns the last n lines of text, which has at least n.
+func lastLines(text []byte, n int) []byte {
+	if n <= 0 {
+		return nil
+	}
+	start := len(text)
+	for range n {
+		i := bytes.LastIndexByte(text[:start], '\n')
+		if i < 0 {
+			return text
+		}
+		start = i
+	}
+	return text[start+1:]
 }

@@ -16,6 +16,7 @@ func TestTail(t *testing.T) {
 		{name: "blank lines", in: "\n\n", body: "\n"},
 		{name: "drops partial first line", in: "aaaa\nbb\ncc\n", body: "bb\ncc", shown: "lines 2-3 of 3"},
 		{name: "line limit", in: "a\nb\nc\n", lines: 2, body: "b\nc", shown: "lines 2-3 of 3"},
+		{name: "invalid utf-8", in: "a\xffb\n", body: "a\uFFFDb"},
 		{
 			name: "long last line", in: "x\n" + strings.Repeat("é", 10), body: strings.Repeat("é", 5),
 			shown: "the last 10B of line 2",
