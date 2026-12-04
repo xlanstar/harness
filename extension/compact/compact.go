@@ -40,13 +40,6 @@ type Summary struct {
 // Summary is ignored.
 type Func func(ctx context.Context, req Request) (Summary, error)
 
-// CompactFunc is the former name of Func.
-//
-// Deprecated: Use Func.
-//
-//nolint:revive // exported: the old name is kept so existing callers still compile
-type CompactFunc = Func
-
 // Policy controls automatic compaction.
 //
 // Each setting is a token count, a fraction of the model's ContextWindow,
