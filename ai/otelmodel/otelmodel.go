@@ -42,6 +42,7 @@ import (
 	"errors"
 	"iter"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -178,7 +179,7 @@ func (m *model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 		c := call{span: span, start: time.Now(), limit: m.config.maxContentBytes()}
 		if m.config.RecordContent && span.IsRecording() {
 			c.acc = &ai.Accumulator{}
-			span.SetAttributes(attribute.String(keyInputMessages, encodeMessages(inputMessages(req.Messages, c.limit), c.limit)))
+			span.SetAttributes(attribute.String(keyInputMessages, encodeMessages(req.Messages, inputMessage, c.limit)))
 		}
 		defer func() { c.end(ctx) }()
 		for chunk, err := range m.next.Stream(ctx, req) {
@@ -243,9 +244,8 @@ func (c *call) observe(chunk ai.Chunk, err error) {
 func (c *call) end(ctx context.Context) {
 	defer c.span.End()
 	if c.acc != nil && c.hasChunk {
-		msg := c.acc.Message()
-		out := outputMessage(msg, c.limit)
-		c.span.SetAttributes(attribute.String(keyOutputMessages, encodeMessages([]message{out}, c.limit)))
+		out := []ai.Message{c.acc.Message()}
+		c.span.SetAttributes(attribute.String(keyOutputMessages, encodeMessages(out, outputMessage, c.limit)))
 	}
 	switch {
 	case c.err == nil && c.isFinal:
@@ -484,18 +484,13 @@ type part struct {
 	URI       string `json:"uri,omitempty"`
 }
 
-func inputMessages(msgs []ai.Message, limit int) []message {
-	out := make([]message, 0, len(msgs))
-	for _, m := range msgs {
-		if m.Role == ai.RoleTool {
-			out = append(out, message{Role: string(m.Role), Parts: []part{{
-				Type: "tool_call_response", ID: m.ToolCallID, Response: truncate(m.Text(), limit),
-			}}})
-			continue
-		}
-		out = append(out, message{Role: string(m.Role), Parts: parts(m.Content, limit)})
+func inputMessage(m ai.Message, limit int) message {
+	if m.Role == ai.RoleTool {
+		return message{Role: string(m.Role), Parts: []part{{
+			Type: "tool_call_response", ID: m.ToolCallID, Response: truncate(m.Text(), limit),
+		}}}
 	}
-	return out
+	return message{Role: string(m.Role), Parts: parts(m.Content, limit)}
 }
 
 func outputMessage(m ai.Message, limit int) message {
@@ -533,13 +528,16 @@ func arguments(args json.RawMessage, limit int) any {
 	return truncate(string(args), limit)
 }
 
-// encodeMessages encodes the newest messages whose JSON fits in limit
-// bytes, and at least the last one.
-func encodeMessages(msgs []message, limit int) string {
-	encoded := make([][]byte, 0, len(msgs))
+// encodeMessages encodes, as converted by convert, the newest messages
+// whose JSON fits in limit bytes, and at least the last one. Messages are
+// converted newest first and only until the limit is reached: a long
+// history's older messages are dropped anyway, and converting them all
+// would make every recorded call cost the whole history.
+func encodeMessages(msgs []ai.Message, convert func(ai.Message, int) message, limit int) string {
+	var encoded [][]byte
 	size := len("[]")
 	for _, m := range slices.Backward(msgs) {
-		b, err := json.Marshal(m)
+		b, err := json.Marshal(convert(m, limit))
 		if err != nil {
 			continue
 		}
@@ -549,16 +547,17 @@ func encodeMessages(msgs []message, limit int) string {
 		encoded = append(encoded, b)
 		size += len(b) + 1
 	}
-	slices.Reverse(encoded)
-	out := make([]byte, 0, size)
-	out = append(out, '[')
-	for i, b := range encoded {
-		if i > 0 {
-			out = append(out, ',')
+	var out strings.Builder
+	out.Grow(size)
+	out.WriteByte('[')
+	for i, b := range slices.Backward(encoded) {
+		if i < len(encoded)-1 {
+			out.WriteByte(',')
 		}
-		out = append(out, b...)
+		out.Write(b)
 	}
-	return string(append(out, ']'))
+	out.WriteByte(']')
+	return out.String()
 }
 
 // truncate cuts s to at most limit bytes, at a rune boundary, marking the
