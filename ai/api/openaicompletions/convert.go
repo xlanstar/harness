@@ -102,6 +102,7 @@ func (m *Model) messages(msgs []ai.Message) []sdk.ChatCompletionMessageParamUnio
 		pendingImages []ai.Part // of the current run of tool messages
 		lastWasTool   bool
 	)
+	out = slices.Grow(out, len(msgs)) // stays nil without messages, which omits the field
 	push := func(msg sdk.ChatCompletionMessageParamUnion) {
 		if c.AssistantAfterToolResult && lastWasTool && msg.OfUser != nil {
 			out = append(out, bridgeMessage())
@@ -159,6 +160,11 @@ func (m *Model) messages(msgs []ai.Message) []sdk.ChatCompletionMessageParamUnio
 // userMessage converts the content of a user message, or reports false
 // when nothing is left to send. Text alone is sent as a plain string.
 func userMessage(parts []ai.Part) (sdk.ChatCompletionMessageParamUnion, bool) {
+	// Most messages are one text, resent with every request: they skip
+	// building content parts only to join them again.
+	if len(parts) == 1 && parts[0].Type == ai.PartText && parts[0].Text != "" {
+		return sdk.UserMessage(parts[0].Text), true
+	}
 	var (
 		content  []sdk.ChatCompletionContentPartUnionParam
 		hasFiles bool // images or documents
