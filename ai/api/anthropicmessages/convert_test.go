@@ -173,6 +173,32 @@ func TestToolSchema(t *testing.T) {
 	}
 }
 
+func TestObjectSchema(t *testing.T) {
+	tests := []struct {
+		name, schema, want string
+	}{
+		{"object", `{"type":"object","required":["a"]}`, `{"type":"object","required":["a"]}`},
+		{"spaced object", ` {"type":"object"} `, ` {"type":"object"} `},
+		{"escaped type", `{"type":"\u006fbject"}`, `{"type":"\u006fbject"}`},
+		{"exponent", `{"type":"object","maximum":1e300}`, `{"type":"object","maximum":1e300}`},
+		{"number beyond float64", `{"type":"object","maximum":1e400}`, `{"type":"object"}`},
+		{"integer beyond float64", `{"type":"object","maximum":` + strings.Repeat("9", 400) + `}`, `{"type":"object"}`},
+		{"later type", `{"type":"object","type":"string"}`, `{"type":"object"}`},
+		{"other case", `{"TYPE":"object"}`, `{"TYPE":"object","type":"object"}`},
+		{"untyped", `{"properties":{"a":{"type":"string"}}}`, `{"properties":{"a":{"type":"string"}},"type":"object"}`},
+		{"null", `null`, `{"type":"object"}`},
+		{"array", `[{"type":"object"}]`, `{"type":"object"}`},
+		{"truncated", `{"type":"object"`, `{"type":"object"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := objectSchema(json.RawMessage(tt.schema)); string(got) != tt.want {
+				t.Errorf("objectSchema(%s) = %s, want %s", tt.schema, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCacheBreakpoints(t *testing.T) {
 	call := ai.ToolCall{ID: "c1", Name: "t", Args: json.RawMessage(`{}`)}
 	w := requestWire(t, ai.ChatRequest{Messages: []ai.Message{

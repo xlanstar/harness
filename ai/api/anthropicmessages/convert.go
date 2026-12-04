@@ -331,6 +331,9 @@ func toolParams(decls []ai.ToolDecl) []sdk.ToolUnionParam {
 // top-level "type":"object", which schemas from other sources (MCP) may
 // omit; raw is passed through unchanged when it is already well formed.
 func objectSchema(raw json.RawMessage) json.RawMessage {
+	if isObjectSchema(raw) {
+		return raw
+	}
 	var schema map[string]any
 	if json.Unmarshal(raw, &schema) != nil || schema == nil {
 		return json.RawMessage(`{"type":"object"}`)
@@ -344,6 +347,37 @@ func objectSchema(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage(`{"type":"object"}`)
 	}
 	return b
+}
+
+// isObjectSchema reports whether raw is a JSON object whose "type" is
+// "object" and which decoding into a map[string]any accepts, without that
+// decoding, which every request would repeat for every tool.
+func isObjectSchema(raw []byte) bool {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil || string(top["type"]) != `"object"` {
+		return false
+	}
+	return !mayOverflowFloat64(raw)
+}
+
+// mayOverflowFloat64 reports whether raw may hold a number beyond float64,
+// which decoding into any rejects. Only an exponent or 309 integer digits
+// write one; digits in strings may report one that is not there.
+func mayOverflowFloat64(raw []byte) bool {
+	digits := 0
+	for _, c := range raw {
+		switch {
+		case c >= '0' && c <= '9':
+			if digits++; digits >= 309 {
+				return true
+			}
+			continue
+		case (c == 'e' || c == 'E') && digits > 0:
+			return true
+		}
+		digits = 0
+	}
+	return false
 }
 
 func toolChoice(choice ai.ToolChoice) sdk.ToolChoiceUnionParam {
