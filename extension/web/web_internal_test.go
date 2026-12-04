@@ -103,6 +103,9 @@ func TestIndexFold(t *testing.T) {
 		{name: "unicode", s: "Ünïcode ÜNÏ", sub: "ünï", from: 1, expected: 10},
 		{name: "absent", s: "abc", sub: "d", expected: -1},
 		{name: "empty", s: "abc", sub: "", expected: -1},
+		{name: "kelvin sign is not ascii k", s: "\u212Aelvin kelvin", sub: "KELVIN", expected: 9},
+		{name: "ascii after invalid utf-8", s: "\xe3\x80Ab\xffab", sub: "ab", expected: 2},
+		{name: "ascii at the end", s: "x\u00e9AB", sub: "ab", from: 1, expected: 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,4 +115,29 @@ func TestIndexFold(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FuzzIndexFoldASCII checks indexFoldASCII against the rune by rune search
+// indexFold does for other queries.
+func FuzzIndexFoldASCII(f *testing.F) {
+	f.Add("Go GOPHER", "gopher", 0)
+	f.Add("\u212Aelvin \u017Fome kelvin", "kelvin", 1)
+	f.Add("\xe3\x80Ab\xffab", "ab", 0)
+	f.Fuzz(func(t *testing.T, s, substr string, from int) {
+		if substr == "" || !isASCII(substr) || from < 0 {
+			t.Skip()
+		}
+		expected := -1
+		for i := from; i+len(substr) <= len(s); {
+			if strings.EqualFold(s[i:i+len(substr)], substr) {
+				expected = i
+				break
+			}
+			_, size := utf8.DecodeRuneInString(s[i:])
+			i += size
+		}
+		if got := indexFoldASCII(s, substr, from); got != expected {
+			t.Errorf("indexFoldASCII(%q, %q, %d) = %d, want %d", s, substr, from, got, expected)
+		}
+	})
 }
