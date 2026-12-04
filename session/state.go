@@ -197,7 +197,7 @@ func Project(path []Step, defaults Defaults) State {
 
 type projector struct {
 	head              string
-	entries           []entry
+	entries           []entry // shared with States: appended to or replaced, never changed in place
 	results           []agent.ToolResult
 	loadout           *Loadout
 	model             string
@@ -521,7 +521,12 @@ func (p *projector) insertResult(id string, result ai.Message) {
 		callOrder[p.entries[insertAt].msg.ToolCallID] < callOrder[result.ToolCallID] {
 		insertAt++
 	}
-	p.entries = slices.Insert(p.entries, insertAt, resultEntry)
+	if insertAt == len(p.entries) {
+		p.entries = append(p.entries, resultEntry)
+		return
+	}
+	// Clipped so that Insert copies instead of shifting entries a State shares.
+	p.entries = slices.Insert(slices.Clip(p.entries), insertAt, resultEntry)
 }
 
 func (p *projector) isBatchComplete() bool {
@@ -680,7 +685,7 @@ func (p *projector) state() State {
 		Usage:             p.usage,
 		Turn:              p.turn,
 		Settled:           p.settled,
-		entries:           append([]entry(nil), p.entries...),
+		entries:           slices.Clip(p.entries),
 		results:           slices.Clip(p.results), // append-only: the backing array can be shared
 		contextEdits:      make(map[string]ContextEditBody, len(p.contextEdits)),
 		customs:           append([]customRecord(nil), p.customs...),
@@ -707,13 +712,19 @@ func (p *projector) state() State {
 		loadout := p.loadout.clone()
 		st.loadout = &loadout
 	}
+	// Sized once: State is rebuilt after every append, and growing Messages
+	// by append made most of the bytes a long run allocated.
+	messages := make([]ai.Message, 0, len(p.entries))
 	for _, e := range p.entries {
 		if msg, isVisible := renderEntry(e, p.contextEdits); isVisible {
-			st.Messages = append(st.Messages, msg)
+			messages = append(messages, msg)
 		}
 		if e.kind != entryLoadout {
 			st.lastRole = e.msg.Role
 		}
+	}
+	if len(messages) > 0 {
+		st.Messages = messages
 	}
 	if p.batchAssistantID != "" {
 		st.Pending = p.pendingCalls()

@@ -138,6 +138,34 @@ func TestToolResultsInWriteOrder(t *testing.T) {
 	}
 }
 
+// TestStateConversationKeptWhenResultInserted takes a State before a
+// resumed call's result is placed ahead of a result written earlier: the
+// State keeps the conversation it had.
+func TestStateConversationKeptWhenResultInserted(t *testing.T) {
+	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
+	sess := open(t, memstore.New(), model(m), tools(ask, Echo("echo")))
+	// The custom message leaves the entries room to grow in place.
+	do(t, sess, session.AppendCustom{Type: "note", Content: agent.Text("note")}, send("u", "go"))
+	drain(t, sess)
+	conversation := func(st session.State) string {
+		var out []string
+		for _, e := range st.Conversation() {
+			out = append(out, string(e.Message.Role)+":"+e.Message.ToolCallID)
+		}
+		return strings.Join(out, " ")
+	}
+	suspended := sess.State()
+	want := "user: user: assistant: tool:c2"
+	if got := conversation(suspended); got != want {
+		t.Fatalf("while suspended = %q, want %q", got, want)
+	}
+	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)})
+	drain(t, sess)
+	if got, answered := conversation(suspended), conversation(sess.State()); got != want {
+		t.Fatalf("State taken while suspended = %q after the result was inserted (now %q), want %q", got, answered, want)
+	}
+}
+
 func TestStateToolCalls(t *testing.T) {
 	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
 	sess := open(t, memstore.New(), model(m), tools(ask, Echo("echo")))
