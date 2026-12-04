@@ -21,14 +21,19 @@ import (
 // and length bounds, pattern, anyOf, oneOf, allOf and not. Unknown keywords
 // are ignored.
 func ValidateArgs(schema, args json.RawMessage) error {
-	return decodeSchema(schema).validateArgs(args)
+	s := decodeSchema(schema)
+	return s.validateArgs(args)
 }
 
-// argsSchema is a decoded schema. Decoding the schema takes most of the time
-// of a validation, so the Executor keeps it for the calls that follow.
+// argsSchema is a decoded schema. Decoding the schema and compiling its
+// patterns take most of the time of a validation, so the Executor keeps it
+// for the calls that follow.
 type argsSchema struct {
 	root any   // nil accepts any JSON value
 	err  error // the schema is not valid JSON
+	// patterns holds compiled patterns by source, nil for an invalid one;
+	// a pattern missing from it is compiled each time it is used.
+	patterns map[string]*regexp.Regexp
 }
 
 func decodeSchema(schema json.RawMessage) argsSchema {
@@ -39,7 +44,30 @@ func decodeSchema(schema json.RawMessage) argsSchema {
 	return argsSchema{root: root, err: err}
 }
 
-func (s argsSchema) validateArgs(args json.RawMessage) error {
+// compilePatterns compiles every pattern up front, so that a schema kept for
+// many calls, which may validate concurrently, is never written again.
+func (a *argsSchema) compilePatterns() {
+	a.patterns = map[string]*regexp.Regexp{}
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if pattern, ok := x["pattern"].(string); ok {
+				a.patterns[pattern], _ = regexp.Compile(pattern)
+			}
+			for _, sub := range x {
+				walk(sub)
+			}
+		case []any:
+			for _, sub := range x {
+				walk(sub)
+			}
+		}
+	}
+	walk(a.root)
+}
+
+func (a *argsSchema) validateArgs(args json.RawMessage) error {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage("{}")
 	}
@@ -47,10 +75,10 @@ func (s argsSchema) validateArgs(args json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("arguments are not valid JSON: %w", err)
 	}
-	if s.err != nil {
-		return fmt.Errorf("invalid schema: %w", s.err)
+	if a.err != nil {
+		return fmt.Errorf("invalid schema: %w", a.err)
 	}
-	return validate(s.root, value, "$")
+	return a.validate(a.root, value, "$")
 }
 
 // decodeJSON keeps numbers as json.Number so integers are told apart from
@@ -69,7 +97,7 @@ func decodeJSON(b []byte) (any, error) {
 }
 
 // validate checks v against schema; path locates v in error messages.
-func validate(schema, v any, path string) error {
+func (a *argsSchema) validate(schema, v any, path string) error {
 	switch s := schema.(type) {
 	case bool:
 		if !s {
@@ -77,7 +105,7 @@ func validate(schema, v any, path string) error {
 		}
 		return nil
 	case map[string]any:
-		return validateKeywords(s, v, path)
+		return a.validateKeywords(s, v, path)
 	default:
 		return nil
 	}
@@ -151,7 +179,7 @@ func jsonEqual(a, b any) bool {
 	return bytes.Equal(ab, bb)
 }
 
-func validateKeywords(s map[string]any, v any, path string) error {
+func (a *argsSchema) validateKeywords(s map[string]any, v any, path string) error {
 	if err := validateType(s, v, path); err != nil {
 		return err
 	}
@@ -165,18 +193,18 @@ func validateKeywords(s map[string]any, v any, path string) error {
 	var err error
 	switch x := v.(type) {
 	case map[string]any:
-		err = validateProperties(s, x, path)
+		err = a.validateProperties(s, x, path)
 	case []any:
-		err = validateArray(s, x, path)
+		err = a.validateArray(s, x, path)
 	case string:
-		err = validateString(s, x, path)
+		err = a.validateString(s, x, path)
 	case json.Number:
 		err = validateNumber(s, x, path)
 	}
 	if err != nil {
 		return err
 	}
-	return validateCombinators(s, v, path)
+	return a.validateCombinators(s, v, path)
 }
 
 func validateType(s map[string]any, v any, path string) error {
@@ -201,7 +229,7 @@ func validateType(s map[string]any, v any, path string) error {
 	return nil
 }
 
-func validateArray(s map[string]any, arr []any, path string) error {
+func (a *argsSchema) validateArray(s map[string]any, arr []any, path string) error {
 	if n, ok := asNumber(s["minItems"]); ok && float64(len(arr)) < n {
 		return fmt.Errorf("%s: expected at least %v items", path, n)
 	}
@@ -213,14 +241,14 @@ func validateArray(s map[string]any, arr []any, path string) error {
 		return nil
 	}
 	for i, item := range arr {
-		if err := validate(items, item, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+		if err := a.validate(items, item, fmt.Sprintf("%s[%d]", path, i)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateString(s map[string]any, str, path string) error {
+func (a *argsSchema) validateString(s map[string]any, str, path string) error {
 	length := float64(utf8.RuneCountInString(str))
 	if n, ok := asNumber(s["minLength"]); ok && length < n {
 		return fmt.Errorf("%s: shorter than %v characters", path, n)
@@ -229,9 +257,12 @@ func validateString(s map[string]any, str, path string) error {
 		return fmt.Errorf("%s: longer than %v characters", path, n)
 	}
 	if pattern, ok := s["pattern"].(string); ok {
-		// An invalid pattern is ignored like an unknown keyword.
-		re, err := regexp.Compile(pattern)
-		if err == nil && !re.MatchString(str) {
+		re, isCompiled := a.patterns[pattern]
+		if !isCompiled {
+			re, _ = regexp.Compile(pattern)
+		}
+		// An invalid pattern (nil) is ignored like an unknown keyword.
+		if re != nil && !re.MatchString(str) {
 			return fmt.Errorf("%s: does not match pattern %q", path, pattern)
 		}
 	}
@@ -255,23 +286,23 @@ func validateNumber(s map[string]any, num json.Number, path string) error {
 	return nil
 }
 
-func validateCombinators(s map[string]any, v any, path string) error {
+func (a *argsSchema) validateCombinators(s map[string]any, v any, path string) error {
 	if allOf, ok := s["allOf"].([]any); ok {
 		for _, sub := range allOf {
-			if err := validate(sub, v, path); err != nil {
+			if err := a.validate(sub, v, path); err != nil {
 				return err
 			}
 		}
 	}
 	if anyOf, ok := s["anyOf"].([]any); ok {
-		if err := validateAnyOf(anyOf, v, path); err != nil {
+		if err := a.validateAnyOf(anyOf, v, path); err != nil {
 			return err
 		}
 	}
 	if oneOf, ok := s["oneOf"].([]any); ok {
 		matches := 0
 		for _, sub := range oneOf {
-			if validate(sub, v, path) == nil {
+			if a.validate(sub, v, path) == nil {
 				matches++
 			}
 		}
@@ -279,17 +310,17 @@ func validateCombinators(s map[string]any, v any, path string) error {
 			return fmt.Errorf("%s: must match exactly one schema, matched %d", path, matches)
 		}
 	}
-	if not, ok := s["not"]; ok && validate(not, v, path) == nil {
+	if not, ok := s["not"]; ok && a.validate(not, v, path) == nil {
 		return fmt.Errorf("%s: matches a disallowed schema", path)
 	}
 	return nil
 }
 
 // validateAnyOf reports the first mismatch when v matches none of schemas.
-func validateAnyOf(schemas []any, v any, path string) error {
+func (a *argsSchema) validateAnyOf(schemas []any, v any, path string) error {
 	var firstErr error
 	for _, sub := range schemas {
-		err := validate(sub, v, path)
+		err := a.validate(sub, v, path)
 		if err == nil {
 			return nil
 		}
@@ -302,7 +333,7 @@ func validateAnyOf(schemas []any, v any, path string) error {
 
 // validateProperties checks properties in sorted order so the reported
 // error does not depend on map iteration.
-func validateProperties(s map[string]any, obj map[string]any, path string) error {
+func (a *argsSchema) validateProperties(s map[string]any, obj map[string]any, path string) error {
 	if required, ok := s["required"].([]any); ok {
 		for _, r := range required {
 			name, _ := r.(string)
@@ -315,7 +346,7 @@ func validateProperties(s map[string]any, obj map[string]any, path string) error
 	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		subPath := path + "." + key
 		if propSchema, ok := props[key]; ok {
-			if err := validate(propSchema, obj[key], subPath); err != nil {
+			if err := a.validate(propSchema, obj[key], subPath); err != nil {
 				return err
 			}
 			continue
@@ -327,7 +358,7 @@ func validateProperties(s map[string]any, obj map[string]any, path string) error
 		if allowed, ok := additional.(bool); ok && !allowed {
 			return fmt.Errorf("%s: unexpected property %q", path, key)
 		}
-		if err := validate(additional, obj[key], subPath); err != nil {
+		if err := a.validate(additional, obj[key], subPath); err != nil {
 			return err
 		}
 	}

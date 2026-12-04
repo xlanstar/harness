@@ -29,7 +29,7 @@ type Executor struct {
 	// name. They are decoded on first use: most tools are never called
 	// before the Executor (built on every Open) is dropped.
 	schemasMu sync.Mutex
-	schemas   map[string]argsSchema
+	schemas   map[string]*argsSchema
 }
 
 // NewExecutor fails if a tool name is empty or repeated, or a gate name is
@@ -38,7 +38,7 @@ func NewExecutor(tools []Tool, gates []NamedGate, wraps []ToolMiddleware) (*Exec
 	e := &Executor{
 		tools:   map[string]Tool{},
 		specs:   map[string]ToolSpec{},
-		schemas: map[string]argsSchema{},
+		schemas: map[string]*argsSchema{},
 		gates:   append([]NamedGate(nil), gates...),
 		wraps:   append([]ToolMiddleware(nil), wraps...),
 	}
@@ -286,7 +286,8 @@ func (e *Executor) validateArgs(spec ToolSpec, args json.RawMessage) error {
 	e.schemasMu.Lock()
 	schema, ok := e.schemas[spec.Name]
 	if !ok {
-		schema = decodeSchema(spec.Schema)
+		schema = new(decodeSchema(spec.Schema))
+		schema.compilePatterns()
 		e.schemas[spec.Name] = schema
 	}
 	e.schemasMu.Unlock()

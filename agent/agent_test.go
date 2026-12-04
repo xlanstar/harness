@@ -87,7 +87,12 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 	noop := func(context.Context, json.RawMessage) Result { return TextResult("ok") }
 	named := funcTool{spec: ToolSpec{Name: "named", Schema: json.RawMessage(`{"required":["name"]}`)}, fn: noop}
 	broken := funcTool{spec: ToolSpec{Name: "broken", Schema: json.RawMessage(`{"type":`)}, fn: noop}
-	exec, err := NewExecutor([]Tool{named, broken}, nil, nil)
+	patterned := funcTool{spec: ToolSpec{Name: "patterned", Schema: json.RawMessage(`{"properties":{
+		"word":{"pattern":"^[a-z]+$"},
+		"any":{"pattern":"("},
+		"list":{"items":{"anyOf":[{"pattern":"^x"},{"pattern":"^y"}]}}
+	}}`)}, fn: noop}
+	exec, err := NewExecutor([]Tool{named, broken, patterned}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +107,10 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 		{"invalid schema", "broken", `{}`, "invalid arguments for broken: invalid schema: unexpected EOF"},
 		{"invalid schema again", "broken", `{}`, "invalid arguments for broken: invalid schema: unexpected EOF"},
 		{"invalid json before schema", "broken", `x`, "invalid arguments for broken: arguments are not valid JSON: invalid character 'x' looking for beginning of value"},
+		{"pattern", "patterned", `{"word":"abc","list":["x1","y2"]}`, "ok"},
+		{"pattern mismatch", "patterned", `{"word":"ABC"}`, `invalid arguments for patterned: $.word: does not match pattern "^[a-z]+$"`},
+		{"nested pattern mismatch", "patterned", `{"list":["x","z"]}`, `invalid arguments for patterned: $.list[1]: does not match any allowed schema ($.list[1]: does not match pattern "^x")`},
+		{"invalid pattern ignored", "patterned", `{"any":"("}`, "ok"},
 	}
 	env := BatchEnv{
 		Commit: func(context.Context, Fact) (string, error) { return "s", nil },
