@@ -66,7 +66,8 @@ func TestSteerAndFollowUp(t *testing.T) {
 		ToolSpec: agent.ToolSpec{Name: "work", Annotations: agent.Annotations{ReadOnly: true}},
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 			once.Do(func() {
-				_ = sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("after that, summarize"), Mode: session.FollowUp})
+				followUp := session.Send{ID: "f", Msg: ai.UserText("after that, summarize"), Mode: session.FollowUp}
+				_ = sess.Do(ctx, followUp)
 				_ = sess.Do(ctx, session.Send{ID: "s", Msg: ai.UserText("also check X"), Mode: session.Steer})
 			})
 			return agent.TextResult("worked")

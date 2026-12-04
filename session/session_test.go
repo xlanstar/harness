@@ -238,7 +238,11 @@ func TestGateSuspendResume(t *testing.T) {
 		sess := open(t, st, exts(m)...)
 		do(t, sess, send("u", "clean up"))
 		evs := drain(t, sess)
-		if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonSuspended || len(e.Pending) != 1 || e.Pending[0] != "c1" {
+		e := last(evs)
+		if e.Kind != agent.Done ||
+			e.Reason != session.ReasonSuspended ||
+			len(e.Pending) != 1 ||
+			e.Pending[0] != "c1" {
 			t.Fatalf("expected suspension, got %+v", e)
 		}
 		isDone := func(ev agent.Event) bool { return ev.Kind == agent.Done }
@@ -358,7 +362,10 @@ func TestSendWhileWaitingForResume(t *testing.T) {
 	CheckRecovery(t, Scenario{
 		Extensions: exts,
 		Seed:       suspended,
-		Inputs:     []session.Command{session.Resume{CallID: "c1", Payload: json.RawMessage(`"blue"`)}, send("u2", "and then?")},
+		Inputs: []session.Command{
+			session.Resume{CallID: "c1", Payload: json.RawMessage(`"blue"`)},
+			send("u2", "and then?"),
+		},
 	})
 }
 

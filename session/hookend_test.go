@@ -65,9 +65,18 @@ func TestHookEndIsDurable(t *testing.T) {
 		name  string
 		hooks []session.Extension
 	}{
-		{name: "custom from a later hook", hooks: []session.Extension{afterTools(end), afterTools(custom)}},
-		{name: "custom message from a later hook", hooks: []session.Extension{afterTools(end), afterTools(customMessage)}},
-		{name: "custom after End in one hook", hooks: []session.Extension{afterTools(end, custom, customMessage)}},
+		{
+			name:  "custom from a later hook",
+			hooks: []session.Extension{afterTools(end), afterTools(custom)},
+		},
+		{
+			name:  "custom message from a later hook",
+			hooks: []session.Extension{afterTools(end), afterTools(customMessage)},
+		},
+		{
+			name:  "custom after End in one hook",
+			hooks: []session.Extension{afterTools(end, custom, customMessage)},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := echoThenReply()
@@ -101,7 +110,12 @@ func TestHookEndIsDurable(t *testing.T) {
 				}
 				// Another model call would show as a second assistant message.
 				if !slices.Equal(stepIDs(stepsOf(t, store)), stepIDs(recovered)) {
-					t.Fatalf("crash after %d: path %s, want the first %d steps", crashAfter, kinds(t, store), len(recovered))
+					t.Fatalf(
+						"crash after %d: path %s, want the first %d steps",
+						crashAfter,
+						kinds(t, store),
+						len(recovered),
+					)
 				}
 			}
 		})
@@ -147,11 +161,31 @@ func TestHookEndPrecedence(t *testing.T) {
 		hooks      []session.Extension
 		wantReason string
 	}{
-		{name: "End, then Continue", hooks: []session.Extension{afterTools(endA), afterTools(session.Continue{})}, wantReason: "a"},
-		{name: "Continue, then End", hooks: []session.Extension{afterTools(session.Continue{}), afterTools(endA)}, wantReason: "a"},
-		{name: "Continue and End in one hook", hooks: []session.Extension{afterTools(session.Continue{}, endA)}, wantReason: "a"},
-		{name: "the first End wins", hooks: []session.Extension{afterTools(endA), afterTools(endB)}, wantReason: "a"},
-		{name: "empty reason", hooks: []session.Extension{afterTools(session.End{})}, wantReason: agent.ReasonEnd},
+		{
+			name:       "End, then Continue",
+			hooks:      []session.Extension{afterTools(endA), afterTools(session.Continue{})},
+			wantReason: "a",
+		},
+		{
+			name:       "Continue, then End",
+			hooks:      []session.Extension{afterTools(session.Continue{}), afterTools(endA)},
+			wantReason: "a",
+		},
+		{
+			name:       "Continue and End in one hook",
+			hooks:      []session.Extension{afterTools(session.Continue{}, endA)},
+			wantReason: "a",
+		},
+		{
+			name:       "the first End wins",
+			hooks:      []session.Extension{afterTools(endA), afterTools(endB)},
+			wantReason: "a",
+		},
+		{
+			name:       "empty reason",
+			hooks:      []session.Extension{afterTools(session.End{})},
+			wantReason: agent.ReasonEnd,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exts := func() []session.Extension {
@@ -160,7 +194,8 @@ func TestHookEndPrecedence(t *testing.T) {
 			st := memstore.New()
 			sess := open(t, st, exts()...)
 			do(t, sess, send("u", "go"))
-			if e := last(drain(t, sess)); e.Reason != tc.wantReason || countKind(stepsOf(t, st), session.KindSettled) != 1 {
+			e := last(drain(t, sess))
+			if e.Reason != tc.wantReason || countKind(stepsOf(t, st), session.KindSettled) != 1 {
 				t.Fatalf("Done %+v, path %s", e, kinds(t, st))
 			}
 			CheckRecovery(t, Scenario{Extensions: exts, Inputs: []session.Command{send("u", "go")}})
@@ -221,7 +256,15 @@ func TestHookEndWithLaterSend(t *testing.T) {
 	hookSend := session.Send{ID: "h", Msg: ai.UserText("from a hook")}
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("answered"))
 	st := memstore.New()
-	sess = open(t, st, model(m), tools(work), recordCause, afterTools(session.End{Reason: "enough"}), afterTools(hookSend))
+	sess = open(
+		t,
+		st,
+		model(m),
+		tools(work),
+		recordCause,
+		afterTools(session.End{Reason: "enough"}),
+		afterTools(hookSend),
+	)
 	do(t, sess, send("u", "go"))
 	if e := last(drain(t, sess)); e.Reason != "enough" || len(m.Requests()) != 1 {
 		t.Fatalf("Done %+v, %d model calls", e, len(m.Requests()))

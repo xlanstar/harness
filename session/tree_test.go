@@ -266,7 +266,12 @@ type messageNode struct {
 func messageNodes(nodes []session.MessageNode) []messageNode {
 	out := []messageNode{}
 	for _, n := range nodes {
-		out = append(out, messageNode{id: n.ID, parentID: n.ParentID, text: n.Msg.Text(), versions: strings.Join(n.Versions, ",")})
+		out = append(out, messageNode{
+			id:       n.ID,
+			parentID: n.ParentID,
+			text:     n.Msg.Text(),
+			versions: strings.Join(n.Versions, ","),
+		})
 	}
 	return out
 }
@@ -330,7 +335,11 @@ func TestMessageTree(t *testing.T) {
 			name: "tool results",
 			steps: []session.Step{
 				user("u1", "", "a"), reply("a1", "u1", ""),
-				messageStep(t, "t1", "a1", ai.Message{Role: ai.RoleTool, ToolCallID: "c1", Content: []ai.Part{ai.TextPart("x")}}),
+				messageStep(t, "t1", "a1", ai.Message{
+					Role:       ai.RoleTool,
+					ToolCallID: "c1",
+					Content:    []ai.Part{ai.TextPart("x")},
+				}),
 				reply("a2", "t1", "done"),
 			},
 			expected: []messageNode{
@@ -424,12 +433,14 @@ func TestMessageTreeEditRegenerateSwitch(t *testing.T) {
 		byText[n.Msg.Text()] = n
 	}
 	edited, original := byText["b2"], byText["b"]
-	if want := []string{original.ID, edited.ID}; !slices.Equal(edited.Versions, want) || edited.ParentID != byText["A"].ID {
-		t.Fatalf("edited = %+v; want versions %q after %q", edited, want, byText["A"].ID)
+	wantEdited := []string{original.ID, edited.ID}
+	if !slices.Equal(edited.Versions, wantEdited) || edited.ParentID != byText["A"].ID {
+		t.Fatalf("edited = %+v; want versions %q after %q", edited, wantEdited, byText["A"].ID)
 	}
 	regenerated := byText["B again"]
-	if want := []string{byText["B edited"].ID, regenerated.ID}; !slices.Equal(regenerated.Versions, want) || regenerated.ParentID != editedID {
-		t.Fatalf("regenerated = %+v; want versions %q after %q", regenerated, want, editedID)
+	wantRegenerated := []string{byText["B edited"].ID, regenerated.ID}
+	if !slices.Equal(regenerated.Versions, wantRegenerated) || regenerated.ParentID != editedID {
+		t.Fatalf("regenerated = %+v; want versions %q after %q", regenerated, wantRegenerated, editedID)
 	}
 
 	// Switch versions: each goes to the end of its branch written last.

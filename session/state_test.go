@@ -87,7 +87,10 @@ func TestToolResults(t *testing.T) {
 	if got := details(st, "note"); got != `c1={"text":"a"} c3={"text":"b"}` {
 		t.Fatalf("note results = %s", got)
 	}
-	if got := st.ToolResults(); len(got) != 3 || got[1].Name != "echo" || got[1].Text() != "hi" || string(got[1].Args) != `{"text":"hi"}` {
+	if got := st.ToolResults(); len(got) != 3 ||
+		got[1].Name != "echo" ||
+		got[1].Text() != "hi" ||
+		string(got[1].Args) != `{"text":"hi"}` {
 		t.Fatalf("all results = %+v", got)
 	}
 	if got := st.ToolResults("echo", "note"); len(got) != 3 {
@@ -133,7 +136,10 @@ func TestToolResultsInWriteOrder(t *testing.T) {
 	if st.Messages[3].ToolCallID != "c1" {
 		t.Fatalf("context order = %s", st.Messages[3].ToolCallID)
 	}
-	if got := st.ToolResults(); len(got) != 2 || got[0].CallID != "c2" || got[1].CallID != "c1" || got[1].Text() != `"answer"` {
+	if got := st.ToolResults(); len(got) != 2 ||
+		got[0].CallID != "c2" ||
+		got[1].CallID != "c1" ||
+		got[1].Text() != `"answer"` {
 		t.Fatalf("write order = %+v", got)
 	}
 }
@@ -162,7 +168,12 @@ func TestStateConversationKeptWhenResultInserted(t *testing.T) {
 	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)})
 	drain(t, sess)
 	if got, answered := conversation(suspended), conversation(sess.State()); got != want {
-		t.Fatalf("State taken while suspended = %q after the result was inserted (now %q), want %q", got, answered, want)
+		t.Fatalf(
+			"State taken while suspended = %q after the result was inserted (now %q), want %q",
+			got,
+			answered,
+			want,
+		)
 	}
 }
 
@@ -172,7 +183,12 @@ func TestStateConversationKeptWhenResultInserted(t *testing.T) {
 // compactions and loadout changes.
 func TestStateMatchesReopenedAfterEveryAppend(t *testing.T) {
 	ctx := context.Background()
-	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"), Reply("end2"), Reply("end3"))
+	m := Script(
+		Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)),
+		Reply("end"),
+		Reply("end2"),
+		Reply("end3"),
+	)
 	exts := []session.Extension{model(m), tools(ask, Echo("echo"))}
 	st := memstore.New()
 	var sess *session.Session
@@ -294,7 +310,8 @@ func TestStateToolCallsCopied(t *testing.T) {
 }
 
 func TestConfigAndLoadoutDiff(t *testing.T) {
-	small, big := Script(Reply("small 1"), Reply("small 2"), Reply("small 3")), Script(Reply("big 1"), Reply("big 2"), Reply("big 3"))
+	small := Script(Reply("small 1"), Reply("small 2"), Reply("small 3"))
+	big := Script(Reply("big 1"), Reply("big 2"), Reply("big 3"))
 	big.ModelInfo.Provider, big.ModelInfo.ID = "other", "big-1"
 	deferred := Echo("search")
 	deferred.ToolSpec.Exposure = agent.Deferred
@@ -482,7 +499,8 @@ func TestRecoveryEquivalenceWithCustomUsage(t *testing.T) {
 					if !it.Called("echo") {
 						return nil
 					}
-					return []session.Command{session.AppendCustom{Type: "bill", Usage: ai.Usage{Output: 3, CostUSD: 0.01}}}
+					billed := ai.Usage{Output: 3, CostUSD: 0.01}
+					return []session.Command{session.AppendCustom{Type: "bill", Usage: billed}}
 				})
 				return nil
 			})
@@ -681,8 +699,18 @@ func TestStateOutcome(t *testing.T) {
 	}{
 		{name: "empty path"},
 		{name: "turn in progress", path: []session.Step{user("u", ""), answer("a", "u")}},
-		{name: "settled", path: []session.Step{user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped)}, expected: stopped, expectedOK: true},
-		{name: "model error settled", path: []session.Step{user("u", ""), cutShort, settledStep(t, "s", "a", failed)}, expected: failed, expectedOK: true},
+		{
+			name:       "settled",
+			path:       []session.Step{user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped)},
+			expected:   stopped,
+			expectedOK: true,
+		},
+		{
+			name:       "model error settled",
+			path:       []session.Step{user("u", ""), cutShort, settledStep(t, "s", "a", failed)},
+			expected:   failed,
+			expectedOK: true,
+		},
 		{name: "model error not settled yet", path: []session.Step{user("u", ""), cutShort}},
 		{
 			name: "written after settled",
@@ -693,7 +721,12 @@ func TestStateOutcome(t *testing.T) {
 			expected:   stopped,
 			expectedOK: true,
 		},
-		{name: "new input since", path: []session.Step{user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped), user("u2", "s")}},
+		{
+			name: "new input since",
+			path: []session.Step{
+				user("u", ""), answer("a", "u"), settledStep(t, "s", "a", stopped), user("u2", "s"),
+			},
+		},
 		{
 			name: "last settled wins",
 			path: []session.Step{

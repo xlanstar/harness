@@ -30,8 +30,9 @@ func (m *loopModel) Stream(ctx context.Context, _ ai.ChatRequest) iter.Seq2[ai.C
 	usage := ai.Usage{Input: 1000, Output: 10}
 	msg := ai.AssistantText("done")
 	if m.requests <= m.calls {
+		call := new(Call(fmt.Sprint("c", m.requests), "echo", map[string]string{"text": m.payload}))
 		msg = ai.Message{Role: ai.RoleAssistant, StopReason: ai.StopToolUse, Content: []ai.Part{
-			{Type: ai.PartToolCall, ToolCall: new(Call(fmt.Sprint("c", m.requests), "echo", map[string]string{"text": m.payload}))},
+			{Type: ai.PartToolCall, ToolCall: call},
 		}}
 	}
 	msg.Usage = &usage
@@ -47,8 +48,14 @@ func toolLoopPath(b *testing.B, steps int) []session.Step {
 	b.Helper()
 	ctx := context.Background()
 	seed := memstore.New()
-	sess, err := session.Open(ctx, seed, "", model(&loopModel{calls: steps / 3, payload: benchPayload}), tools(Echo("echo")),
-		ext(func(b *session.Builder) error { b.SetMaxIterations(steps); return nil }))
+	sess, err := session.Open(
+		ctx,
+		seed,
+		"",
+		model(&loopModel{calls: steps / 3, payload: benchPayload}),
+		tools(Echo("echo")),
+		ext(func(b *session.Builder) error { b.SetMaxIterations(steps); return nil }),
+	)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -81,7 +88,8 @@ func BenchmarkRun(b *testing.B) {
 						b.Fatal(err)
 					}
 				}
-				sess, err := session.Open(ctx, st, "", model(&loopModel{calls: iterations, payload: payload}), tools(Echo("echo")))
+				m := &loopModel{calls: iterations, payload: payload}
+				sess, err := session.Open(ctx, st, "", model(m), tools(Echo("echo")))
 				if err != nil {
 					b.Fatal(err)
 				}

@@ -262,7 +262,12 @@ func (r *runner) exitIfNothingToDo(st State) bool {
 	case startNoInput:
 		r.emit(agent.Event{Kind: agent.Done, Reason: ReasonIdle})
 	case startSuspended:
-		r.emit(agent.Event{Kind: agent.Done, Text: st.LastAnswer(), Reason: ReasonSuspended, Pending: pendingCallIDs(st)})
+		r.emit(agent.Event{
+			Kind:    agent.Done,
+			Text:    st.LastAnswer(),
+			Reason:  ReasonSuspended,
+			Pending: pendingCallIDs(st),
+		})
 	default:
 		return false
 	}

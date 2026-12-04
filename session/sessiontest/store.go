@@ -118,7 +118,12 @@ func checkBody(t *testing.T, read string, steps []session.Step) {
 		t.Fatalf("%s: %d steps, want 1", read, len(steps))
 	}
 	if got := string(steps[0].Body); got != exactBody {
-		t.Fatalf("%s: body = %s\nwant %s (the step ID is a hash over the body: store it byte for byte)", read, got, exactBody)
+		t.Fatalf(
+			"%s: body = %s\nwant %s (the step ID is a hash over the body: store it byte for byte)",
+			read,
+			got,
+			exactBody,
+		)
 	}
 }
 

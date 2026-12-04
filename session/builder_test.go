@@ -21,7 +21,8 @@ func TestOnInputAndBeforeRun(t *testing.T) {
 	hooks := ext(func(b *session.Builder) error {
 		b.OnInput(func(ctx context.Context, in session.Input) session.InputAction {
 			if strings.HasPrefix(in.Msg.Text(), "/model ") {
-				return session.InputAction{Handled: true, Commands: []session.Command{session.SetModel{Thinking: ai.ThinkingLow}}}
+				setThinking := session.SetModel{Thinking: ai.ThinkingLow}
+				return session.InputAction{Handled: true, Commands: []session.Command{setThinking}}
 			}
 			msg := ai.UserText(strings.ToUpper(in.Msg.Text()))
 			return session.InputAction{Msg: &msg}
@@ -47,7 +48,9 @@ func TestOnInputAndBeforeRun(t *testing.T) {
 	do(t, sess, send("u1", "hello"))
 	drain(t, sess)
 	req := m.Requests()[0]
-	if roles(req.Messages) != "system,user,user" || req.Messages[1].Text() != "HELLO" || req.Messages[2].Text() != "time: noon" {
+	if roles(req.Messages) != "system,user,user" ||
+		req.Messages[1].Text() != "HELLO" ||
+		req.Messages[2].Text() != "time: noon" {
 		t.Fatalf("request = %s %q", roles(req.Messages), req.Messages[1].Text())
 	}
 	if !slices.Equal(causes, []session.Cause{session.CauseInput}) {
@@ -113,7 +116,10 @@ func TestModelInfoFrom(t *testing.T) {
 		return agent.TextResult("ok")
 	}
 	hooks := ext(func(b *session.Builder) error {
-		b.BeforeRun(func(ctx context.Context, _ session.RunInfo) []session.Command { record(ctx, "before run"); return nil })
+		b.BeforeRun(func(ctx context.Context, _ session.RunInfo) []session.Command {
+			record(ctx, "before run")
+			return nil
+		})
 		b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
 			return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
 				record(ctx, "model")
@@ -125,7 +131,10 @@ func TestModelInfoFrom(t *testing.T) {
 			record(ctx, "after iteration")
 			return nil
 		})
-		b.BeforeSettle(func(ctx context.Context, _ session.State) []session.Command { record(ctx, "before settle"); return nil })
+		b.BeforeSettle(func(ctx context.Context, _ session.State) []session.Command {
+			record(ctx, "before settle")
+			return nil
+		})
 		b.BeforeModel(func(ctx context.Context, _ session.ModelPoint) []session.Command {
 			record(ctx, "before model")
 			return nil
@@ -136,7 +145,9 @@ func TestModelInfoFrom(t *testing.T) {
 	sess := open(t, memstore.New(), model(m), tools(probe), hooks)
 	do(t, sess, send("u", "go"))
 	drain(t, sess)
-	for _, where := range []string{"before run", "before model", "model", "gate", "tool", "after iteration", "before settle"} {
+	for _, where := range []string{
+		"before run", "before model", "model", "gate", "tool", "after iteration", "before settle",
+	} {
 		if !slices.Contains(seen, where) {
 			t.Errorf("no model info in %s (seen in %v)", where, seen)
 		}

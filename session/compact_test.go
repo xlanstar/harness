@@ -59,11 +59,20 @@ func TestCompact(t *testing.T) {
 
 	do(t, sess, compactKeepLast(sess.State(), "S1"))
 	s := sess.State()
-	if roles(s.Messages) != "system,user,assistant" || !strings.Contains(s.Messages[1].Text(), "S1") || s.Messages[2].Text() != "a1" {
+	if roles(s.Messages) != "system,user,assistant" ||
+		!strings.Contains(s.Messages[1].Text(), "S1") ||
+		s.Messages[2].Text() != "a1" {
 		t.Fatalf("after compact: %s %+v", roles(s.Messages), s.Messages)
 	}
 	if s.Summary() != "S1" || s.CompactionID() != s.Head || s.Usage.Output != 3 || !s.Settled {
-		t.Fatalf("summary=%q id=%q head=%q usage=%+v settled=%v", s.Summary(), s.CompactionID(), s.Head, s.Usage, s.Settled)
+		t.Fatalf(
+			"summary=%q id=%q head=%q usage=%+v settled=%v",
+			s.Summary(),
+			s.CompactionID(),
+			s.Head,
+			s.Usage,
+			s.Settled,
+		)
 	}
 	if conv := s.Conversation(); len(conv) != 1 || conv[0].Message.Text() != "a1" {
 		t.Fatalf("conversation after compact = %+v", conv)
@@ -73,7 +82,8 @@ func TestCompact(t *testing.T) {
 	}
 
 	// A compaction built on an older one is stale.
-	if err := sess.Do(context.Background(), session.Compact{Summary: "late"}); !errors.Is(err, session.ErrStaleCompaction) {
+	err := sess.Do(context.Background(), session.Compact{Summary: "late"})
+	if !errors.Is(err, session.ErrStaleCompaction) {
 		t.Fatalf("stale compact: %v", err)
 	}
 	// Iterative: the next one builds on the last.
@@ -143,7 +153,8 @@ func TestBeforeModel(t *testing.T) {
 			t.Error("StateFrom differs from ModelPoint.State")
 		}
 		points = append(points, p)
-		return []session.Command{session.AppendCustom{Type: "note", Content: agent.Text("note " + strconv.Itoa(len(points)))}}
+		note := agent.Text("note " + strconv.Itoa(len(points)))
+		return []session.Command{session.AppendCustom{Type: "note", Content: note}}
 	})
 	sess := open(t, memstore.New(), model(m), tools(Echo("echo")), hook)
 	do(t, sess, send("u", "go"))
@@ -227,7 +238,8 @@ func TestOverflowRecovery(t *testing.T) {
 	} {
 		sess := open(t, memstore.New(), exts...)
 		do(t, sess, send("u1", "one"))
-		if done := last(drain(t, sess)); done.Reason != session.ReasonError || !errors.Is(done.Err, ai.ErrContextOverflow) {
+		done := last(drain(t, sess))
+		if done.Reason != session.ReasonError || !errors.Is(done.Err, ai.ErrContextOverflow) {
 			t.Fatalf("%s: done = %+v", name, done)
 		}
 	}

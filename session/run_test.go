@@ -170,7 +170,10 @@ func lastSettled(t *testing.T, st *memstore.Store) session.SettledBody {
 }
 
 func TestAbortCauseIsAbort(t *testing.T) {
-	abortDuringStream := func(t *testing.T, stop func(*session.Session, context.CancelCauseFunc)) (session.SettledBody, string) {
+	abortDuringStream := func(
+		t *testing.T,
+		stop func(*session.Session, context.CancelCauseFunc),
+	) (session.SettledBody, string) {
 		t.Helper()
 		m := blockingModel{streaming: make(chan struct{})}
 		st := memstore.New()
@@ -226,7 +229,8 @@ func TestAbortCauseBeforeRun(t *testing.T) {
 	if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonAborted {
 		t.Fatalf("done = %+v", e)
 	}
-	if got, want := lastSettled(t, st), (session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}); got != want {
+	want := session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}
+	if got := lastSettled(t, st); got != want {
 		t.Fatalf("Settled = %+v, want %+v", got, want)
 	}
 	if n := len(m.Requests()); n != 0 {
@@ -283,7 +287,10 @@ func TestToolsAndOrder(t *testing.T) {
 func TestParallelReadOnly(t *testing.T) {
 	slow := func(name string, isReadOnly bool, p *peak) agent.Tool {
 		return Tool{
-			ToolSpec: agent.ToolSpec{Name: name, Annotations: agent.Annotations{ReadOnly: isReadOnly, Destructive: !isReadOnly}},
+			ToolSpec: agent.ToolSpec{
+				Name:        name,
+				Annotations: agent.Annotations{ReadOnly: isReadOnly, Destructive: !isReadOnly},
+			},
 			Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 				p.enter()
 				defer p.exit()
@@ -448,7 +455,8 @@ func TestModelErrorKeepsPartialText(t *testing.T) {
 	sess := open(t, memstore.New(), model(m), tools(echo))
 	do(t, sess, send("u1", "hi"))
 	evs := drain(t, sess)
-	if done := last(evs); done.Reason != session.ReasonError || !errors.Is(done.Err, boom) || done.Text != "Hello, wor" {
+	done := last(evs)
+	if done.Reason != session.ReasonError || !errors.Is(done.Err, boom) || done.Text != "Hello, wor" {
 		t.Fatalf("done = %+v", done)
 	}
 	st := sess.State()
@@ -463,7 +471,8 @@ func TestModelErrorKeepsPartialText(t *testing.T) {
 	// The next turn sends the partial reply as history.
 	do(t, sess, send("u2", "go on"))
 	drain(t, sess)
-	if req := m.Requests()[1]; roles(req.Messages) != "system,user,assistant,user" || req.Messages[2].Text() != "Hello, wor" {
+	req := m.Requests()[1]
+	if roles(req.Messages) != "system,user,assistant,user" || req.Messages[2].Text() != "Hello, wor" {
 		t.Fatalf("next request = %s", roles(req.Messages))
 	}
 }
@@ -570,7 +579,8 @@ func TestNestedParallelLimit(t *testing.T) {
 		for i := range fans {
 			calls = append(calls, Call("c"+strconv.Itoa(i), "fan", `{}`))
 		}
-		sess := open(t, memstore.New(), model(Script(Calls("", calls...), Reply("done"))), tools(leaf, fan), maxParallel(limit))
+		m := Script(Calls("", calls...), Reply("done"))
+		sess := open(t, memstore.New(), model(m), tools(leaf, fan), maxParallel(limit))
 		do(t, sess, send("u", "go"))
 		drain(t, sess)
 		return p.highest.Load(), sess.State().Messages[3].Text()
@@ -588,7 +598,10 @@ func TestRecoveryEquivalenceWithParallelLimit(t *testing.T) {
 	CheckRecovery(t, Scenario{
 		Extensions: func() []session.Extension {
 			var p peak
-			m := Script(Calls("", Call("c1", "put", `{}`), Call("c2", "put", `{}`), Call("c3", "put", `{}`)), Reply("done"))
+			m := Script(
+				Calls("", Call("c1", "put", `{}`), Call("c2", "put", `{}`), Call("c3", "put", `{}`)),
+				Reply("done"),
+			)
 			return []session.Extension{model(m), tools(slowTool("put", &p, true)), maxParallel(2)}
 		},
 		Inputs: []session.Command{send("u", "go")},

@@ -20,7 +20,13 @@ func BenchmarkPath(b *testing.B) {
 		var parent string
 		for i := range steps {
 			id := fmt.Sprint("s", i)
-			step := session.Step{ID: id, ParentID: parent, Kind: session.KindCustom, Body: json.RawMessage(`{}`), Time: time.Unix(0, 0).UTC()}
+			step := session.Step{
+				ID:       id,
+				ParentID: parent,
+				Kind:     session.KindCustom,
+				Body:     json.RawMessage(`{}`),
+				Time:     time.Unix(0, 0).UTC(),
+			}
 			if err := s.Append(ctx, step); err != nil {
 				b.Fatal(err)
 			}
