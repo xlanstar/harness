@@ -154,7 +154,7 @@ func (w *markdownWriter) element(n *html.Node) {
 
 func (w *markdownWriter) link(n *html.Node) {
 	target := w.resolve(attr(n, "href"))
-	isLabeled := strings.TrimSpace(textContent(n)) != ""
+	isLabeled := hasText(n)
 	if target == "" || !isLabeled || w.isInsideLink {
 		w.children(n)
 		return
@@ -245,17 +245,27 @@ func (w *markdownWriter) oweNewlines(n int) {
 	w.isSpaceOwed = false
 }
 
-// text writes s with its whitespace collapsed to single spaces.
+// text writes s with its whitespace collapsed to single spaces. The words
+// go straight to the builder: joining them first allocated twice per text
+// node, most of what converting a page allocated.
 func (w *markdownWriter) text(s string) {
 	first, _ := utf8.DecodeRuneInString(s)
 	last, _ := utf8.DecodeLastRuneInString(s)
-	words := strings.Join(strings.Fields(s), " ")
-	if words == "" {
+	hasWords := false
+	for word := range strings.FieldsSeq(s) {
+		if hasWords {
+			w.b.WriteByte(' ')
+			w.b.WriteString(word)
+			continue
+		}
+		hasWords = true
+		w.isSpaceOwed = w.isSpaceOwed || unicode.IsSpace(first)
+		w.write(word)
+	}
+	if !hasWords {
 		w.isSpaceOwed = w.isSpaceOwed || s != ""
 		return
 	}
-	w.isSpaceOwed = w.isSpaceOwed || unicode.IsSpace(first)
-	w.write(words)
 	w.isSpaceOwed = unicode.IsSpace(last)
 }
 
@@ -316,6 +326,22 @@ func firstElement(n *html.Node, a atom.Atom) *html.Node {
 		}
 	}
 	return nil
+}
+
+// hasText reports whether the text of n and its descendants is more than
+// whitespace, without joining it as textContent does. A rune split across
+// text nodes by invalid UTF-8 can only be read in the joined text.
+func hasText(n *html.Node) bool {
+	for d := range n.Descendants() {
+		switch {
+		case d.Type != html.TextNode:
+		case !utf8.ValidString(d.Data):
+			return strings.TrimSpace(textContent(n)) != ""
+		case strings.TrimSpace(d.Data) != "":
+			return true
+		}
+	}
+	return false
 }
 
 // textContent returns the text of n and its descendants, as is.

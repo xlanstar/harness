@@ -67,6 +67,11 @@ func TestPageMarkdown(t *testing.T) {
 				`<p><a href="javascript:void(0)">js</a> <a href="#top">top</a> <a href="/x"><img src="i.png"></a></p></body>`,
 			expected: "js top",
 		},
+		{
+			name:     "whitespace-only link label",
+			page:     `<body><p>a <a href="/x"> <b>` + "\n\t" + `</b> </a> b</p></body>`,
+			expected: "a b",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -81,6 +86,40 @@ func TestPageMarkdown(t *testing.T) {
 			}
 			if text != tt.expected {
 				t.Errorf("text =\n%s\nwant\n%s", text, tt.expected)
+			}
+		})
+	}
+}
+
+func TestHasText(t *testing.T) {
+	// U+3000 IDEOGRAPHIC SPACE split across two text nodes: neither node is
+	// valid UTF-8, and only the joined text shows that it is whitespace.
+	splitSpace := []string{"\xe3", "\x80\x80"}
+	tests := []struct {
+		name     string
+		texts    []string
+		expected bool
+	}{
+		{name: "no text", expected: false},
+		{name: "whitespace", texts: []string{" \n", "\u3000\t"}, expected: false},
+		{name: "text in a later node", texts: []string{" ", "  label "}, expected: true},
+		{name: "rune split across nodes", texts: splitSpace, expected: false},
+		{name: "invalid byte", texts: []string{" \xff "}, expected: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			link := &html.Node{Type: html.ElementNode, Data: "a"}
+			for _, text := range tt.texts {
+				wrapper := &html.Node{Type: html.ElementNode, Data: "b"}
+				wrapper.AppendChild(&html.Node{Type: html.TextNode, Data: text})
+				link.AppendChild(wrapper)
+			}
+			if got := hasText(link); got != tt.expected {
+				t.Errorf("hasText = %v, want %v", got, tt.expected)
+			}
+			if got := strings.TrimSpace(textContent(link)) != ""; got != tt.expected {
+				t.Errorf("joined text has text = %v, want %v", got, tt.expected)
 			}
 		})
 	}
