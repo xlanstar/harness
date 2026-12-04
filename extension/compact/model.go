@@ -84,8 +84,8 @@ func Transcript(msgs []ai.Message, maxToolChars int) string {
 			}
 		case ai.RoleTool:
 			t := m.Text()
-			if r := []rune(t); maxToolChars > 0 && len(r) > maxToolChars {
-				t = string(r[:maxToolChars]) + " …(truncated)"
+			if head, isCut := firstRunes(t, maxToolChars); isCut {
+				t = head + " …(truncated)"
 			}
 			status := "result"
 			if m.IsError {
@@ -95,4 +95,21 @@ func Transcript(msgs []ai.Message, maxToolChars int) string {
 		}
 	}
 	return b.String()
+}
+
+// firstRunes returns the first n runes of s, invalid bytes replaced as
+// []rune does, and whether s has more; n <= 0 keeps s whole. It converts
+// only the part it keeps: a tool result may be megabytes.
+func firstRunes(s string, n int) (string, bool) {
+	if n <= 0 {
+		return s, false
+	}
+	count := 0
+	for i := range s {
+		if count == n {
+			return string([]rune(s[:i])), true
+		}
+		count++
+	}
+	return s, false
 }
