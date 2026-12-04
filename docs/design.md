@@ -191,6 +191,7 @@ Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O
 - Gate 以註冊它的 Extension 名稱命名，這個名稱就是 `Suspend` 記錄的層。
 - Hook、middleware、Gate 與 Tool 從 `ctx` 取得當下的 State（唯讀）與生效模型的 `ModelInfo`。Builder 不提供查詢，所以 Install 之間沒有順序依賴。應用程式在閒置時代 Session 執行的程式（例如手動壓縮）以 `Session.Context` 取得同樣的 ctx（State 是當下的快照）。
 - `AuxModel(ctx, purpose, m)` 讓 Extension 代 Session 發出的模型呼叫經過 `WrapModel`（7.3）；ctx 不屬於任何 Session 時原樣回傳 `m`。`purpose` 為空是呼叫者的錯誤，以呼叫失敗回報，不 panic。
+- 輔助呼叫可能彼此、或與 Agent 的呼叫同時進行（並行的工具；Run 進行中以 `Session.Context` 執行的程式，例如手動壓縮），所以 `WrapModel` 的 middleware 必須能被同時呼叫。
 
 ### 4.8 `session`：Session
 
@@ -346,7 +347,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 最後一關，例如動態注入記憶或遮罩 PII。它的轉換**是暫時的**，不寫入 Path，下一次請求就看不到；需要之後的請求也看得到時，改用 `AppendCustom`（帶 Content）。
 
-**輔助呼叫**：Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）以 `session.AuxModel` 包住，經過同一條 chain、順序與 Agent 的呼叫相同。ctx 帶著呼叫者當下的 State、實際呼叫的模型的 `ModelInfo`，以及 `StepInfo{StepID: 呼叫者的 StepID，沒有時為 State.Head, Purpose}`。middleware 以 `Purpose` 不為空分辨它們：塑形 Agent context 的（注入記憶、RAG、cache key）應直接放行；遮罩、預算與觀察照常作用，PII 遮罩因此也涵蓋送給摘要模型的對話。
+**輔助呼叫**：Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）以 `session.AuxModel` 包住，經過同一條 chain、順序與 Agent 的呼叫相同。ctx 帶著呼叫者當下的 State、實際呼叫的模型的 `ModelInfo`，以及 `StepInfo{StepID: 呼叫者的 StepID，沒有時為 State.Head, Purpose}`。middleware 以 `Purpose` 不為空分辨它們：塑形 Agent context 的（注入記憶、RAG、cache key）應直接放行；遮罩、預算與觀察照常作用，PII 遮罩因此也涵蓋送給摘要模型的對話。輔助呼叫可能與 Agent 的呼叫或其他輔助呼叫同時進行（並行的工具、Run 進行中的 `Session.Context`），middleware 必須能被同時呼叫。
 
 取樣、結構化輸出與 cache key 也在這裡逐次設定：它們是每次請求的選項，沒有 Command 或 Step（4.2）；恢復時重新呼叫模型，middleware 同樣會再設定一次。不另設 `context` hook：`ai.ChatRequest` 已是 provider 中立的型別，`WrapModel` 涵蓋同樣的能力。
 

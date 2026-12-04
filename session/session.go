@@ -135,6 +135,8 @@ func (s *Session) ModelInfo() (ai.ModelInfo, bool) {
 // StateFrom, ModelInfoFrom and AuxModel work in code the application runs
 // on the session's behalf while idle (for example a manual compaction).
 // The State is a snapshot: a later Do or Run does not update it.
+// Used during a Run, its AuxModel calls run alongside the agent's, so the
+// model middleware must be safe for concurrent calls.
 func (s *Session) Context(ctx context.Context) context.Context {
 	return s.withState(ctx, s.State())
 }
@@ -151,6 +153,9 @@ var errEmptyPurpose = errors.New("session: AuxModel: empty purpose")
 // (ModelInfoFrom) and agent.StepInfo{StepID, Purpose: purpose}, where
 // StepID is agent.StepFrom(ctx).StepID, or State.Head when that is empty.
 // Middleware tells these calls from the agent's by a non-empty Purpose.
+// The calls can run at the same time as each other and the agent's (from
+// parallel tools, or from Session.Context during a Run), so the middleware
+// must be safe for concurrent calls.
 //
 // Outside a session AuxModel returns m. An empty purpose is a caller bug:
 // every call of the returned model fails, inside a session or not.

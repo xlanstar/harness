@@ -171,7 +171,9 @@ func (b *Builder) BeforeModel(fn BeforeModelFunc) {
 // AuxModel, told apart by a non-empty agent.StepFrom(ctx).Purpose.
 // Middleware that shapes the agent's context should pass auxiliary calls
 // through; masking, budgets and observers apply to both. Its
-// transformations are transient.
+// transformations are transient. Auxiliary calls can run at the same time
+// as each other and the agent's, so middleware must be safe for concurrent
+// calls.
 func (b *Builder) WrapModel(mw agent.ModelMiddleware) {
 	b.modelMiddleware = append(b.modelMiddleware, mw)
 }
