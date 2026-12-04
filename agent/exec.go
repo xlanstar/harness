@@ -348,7 +348,8 @@ func (e *Executor) RunBatch(ctx context.Context, b Batch, env BatchEnv) (it Iter
 			it.Pending = append(it.Pending, s.bc.Call.ID)
 			continue
 		}
-		if !isParallel && s.isReady && ctx.Err() == nil { // isReady implies no decided result
+		isSequentialCall := !isParallel && s.isReady // isReady implies no decided result
+		if isSequentialCall && ctx.Err() == nil {
 			if err := e.recordStarted(ctx, s, env); err != nil {
 				return Iteration{}, false, err
 			}

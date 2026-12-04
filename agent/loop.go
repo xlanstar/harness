@@ -193,6 +193,7 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 			if ctx.Err() != nil {
 				return aborted, nil
 			}
+			hasResultsForModel := len(it.Results) > 0 && !it.Terminated()
 			switch {
 			case ctrl.Batch != nil:
 				batch, next = ctrl.Batch, phaseTools
@@ -200,7 +201,7 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 				return Outcome{Status: StatusSuspended, Pending: it.Pending}, nil
 			case ctrl.End:
 				return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
-			case ctrl.Continue || (len(it.Results) > 0 && !it.Terminated()):
+			case ctrl.Continue || hasResultsForModel:
 				next = phaseModel
 			default:
 				next = phaseSettle
