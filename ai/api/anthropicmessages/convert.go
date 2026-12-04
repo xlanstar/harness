@@ -79,7 +79,7 @@ func (m *Model) maxTokens(req ai.ChatRequest) int {
 // text: the API takes mid-conversation system messages only from some
 // models, and only right after a user turn.
 func convertMessages(msgs []ai.Message) (system []sdk.TextBlockParam, out []sdk.MessageParam) {
-	i := 0
+	var i int
 	for ; i < len(msgs) && msgs[i].Role == ai.RoleSystem; i++ {
 		if t := msgs[i].Text(); strings.TrimSpace(t) != "" {
 			system = append(system, sdk.TextBlockParam{Text: t})
@@ -125,7 +125,7 @@ func appendMessage(msgs []sdk.MessageParam, msg sdk.MessageParam) []sdk.MessageP
 		*prev = append(*prev, blocks...)
 		return msgs
 	}
-	nResults := 0
+	var nResults int
 	for nResults < len(*prev) && (*prev)[nResults].OfToolResult != nil {
 		nResults++
 	}
@@ -296,7 +296,7 @@ func markCache(out *sdk.MessageNewParams, cc sdk.CacheControlEphemeralParam) {
 	if n := len(out.System); n > 0 {
 		out.System[n-1].CacheControl = cc
 	}
-	marked := 0
+	var marked int
 	for _, msg := range slices.Backward(out.Messages) {
 		if msg.OfUser == nil {
 			continue
@@ -366,7 +366,7 @@ func isObjectSchema(raw []byte) bool {
 // which decoding into any rejects. Only an exponent or 309 integer digits
 // write one; digits in strings may report one that is not there.
 func mayOverflowFloat64(raw []byte) bool {
-	digits := 0
+	var digits int
 	for _, c := range raw {
 		switch {
 		case c >= '0' && c <= '9':

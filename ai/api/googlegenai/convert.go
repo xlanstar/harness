@@ -103,7 +103,7 @@ func isObjectSchema(raw []byte) bool {
 // which decoding into any rejects. Only an exponent or 309 integer digits
 // write one; digits in strings may report one that is not there.
 func mayOverflowFloat64(raw []byte) bool {
-	digits := 0
+	var digits int
 	for _, c := range raw {
 		switch {
 		case c >= '0' && c <= '9':
@@ -149,7 +149,7 @@ type converter struct {
 // system instruction; later ones (Loadout differences) become user text, as
 // the API has no system role in contents.
 func (c *converter) messages(msgs []ai.Message) (system *genai.Content, out []*genai.Content) {
-	i := 0
+	var i int
 	for ; i < len(msgs) && msgs[i].Role == ai.RoleSystem; i++ {
 		if t := msgs[i].Text(); strings.TrimSpace(t) != "" {
 			if system == nil {

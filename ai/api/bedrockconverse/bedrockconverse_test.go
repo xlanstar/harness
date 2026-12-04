@@ -442,7 +442,7 @@ func noDelay(int, error) (time.Duration, error) { return 0, nil }
 func TestBreak(t *testing.T) {
 	m, _ := serve(t, claudeStream...)
 	m.ID = "x"
-	n := 0
+	var n int
 	for _, err := range m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}) {
 		if err != nil {
 			t.Fatal(err)

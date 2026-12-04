@@ -144,7 +144,7 @@ type converter struct {
 // messages converts a prepared history. Leading system messages become the
 // system prompt; later ones become user text.
 func (c converter) messages(msgs []ai.Message) (system []types.SystemContentBlock, out []types.Message) {
-	i := 0
+	var i int
 	for ; i < len(msgs) && msgs[i].Role == ai.RoleSystem; i++ {
 		if t := msgs[i].Text(); strings.TrimSpace(t) != "" {
 			system = append(system, &types.SystemContentBlockMemberText{Value: t})
@@ -193,7 +193,7 @@ func appendBlocks(
 		prev.Content = append(prev.Content, blocks...)
 		return msgs
 	}
-	nResults := 0
+	var nResults int
 	for nResults < len(prev.Content) && isToolResult(prev.Content[nResults]) {
 		nResults++
 	}
@@ -423,7 +423,7 @@ func markCache(in *bedrockruntime.ConverseStreamInput, point types.CachePointBlo
 	if len(in.System) > 0 {
 		in.System = append(in.System, &types.SystemContentBlockMemberCachePoint{Value: point})
 	}
-	marked := 0
+	var marked int
 	for i, msg := range slices.Backward(in.Messages) {
 		if msg.Role != types.ConversationRoleUser {
 			continue
