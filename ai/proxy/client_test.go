@@ -241,7 +241,8 @@ func TestModel_Stream(t *testing.T) {
 		t.Fatalf("%d calls, want 1", len(calls))
 	}
 	call := calls[0]
-	if call.path != "/llm"+proxy.StreamPath || call.authorization != "Bearer "+token || call.contentType != "application/json" {
+	if call.path != "/llm"+proxy.StreamPath || call.authorization != "Bearer "+token ||
+		call.contentType != "application/json" {
 		t.Errorf("request = %+v", call)
 	}
 	if call.chatReq.Model != chatInfo.ID {
@@ -446,7 +447,10 @@ var (
 		Model: "ignored",
 		State: json.RawMessage(`{"reply":"done"}`),
 		Questions: map[string]ai.ClassifierQuestion{
-			"tone":    ai.ChoiceQuestion{Instructions: "the tone", Criteria: map[string]string{"calm": "no alarm", "tense": "alarm"}},
+			"tone": ai.ChoiceQuestion{
+				Instructions: "the tone",
+				Criteria:     map[string]string{"calm": "no alarm", "tense": "alarm"},
+			},
 			"quality": ai.ScoreQuestion{Instructions: "how good", Levels: []string{"bad", "fair", "good"}},
 			"done":    ai.BoolQuestion{Instructions: "is it done", True: "finished", False: "not finished"},
 		},
@@ -454,7 +458,11 @@ var (
 	}
 	classifierResult = ai.ClassifierResult{
 		Answers: map[string]ai.ClassifierAnswer{
-			"tone":    ai.ChoiceAnswer{Label: "calm", Probabilities: map[string]float64{"calm": 0.75, "tense": 0.25}, Confidence: 0.5},
+			"tone": ai.ChoiceAnswer{
+				Label:         "calm",
+				Probabilities: map[string]float64{"calm": 0.75, "tense": 0.25},
+				Confidence:    0.5,
+			},
 			"quality": ai.ScoreAnswer{Score: 1.5, Probabilities: []float64{0, 0.5, 0.5}, Confidence: 0.25},
 			"done":    ai.BoolAnswer{Probability: 0.875},
 		},
@@ -465,7 +473,10 @@ var (
 
 	imageReq = ai.ImageRequest{
 		Model: "ignored",
-		Input: []ai.Part{ai.TextPart("make it blue"), {Type: ai.PartImage, MediaType: "image/png", Data: []byte("\x89PNG in")}},
+		Input: []ai.Part{
+			ai.TextPart("make it blue"),
+			{Type: ai.PartImage, MediaType: "image/png", Data: []byte("\x89PNG in")},
+		},
 		Count: 2,
 		Size:  "1024x1024",
 	}
@@ -488,7 +499,9 @@ var (
 	}
 )
 
-func replyWith[Req any, Res ai.ClassifierResult | ai.ImageResult | ai.EmbeddingResult](result Res) func(http.ResponseWriter, Req) {
+func replyWith[Req any, Res ai.ClassifierResult | ai.ImageResult | ai.EmbeddingResult](
+	result Res,
+) func(http.ResponseWriter, Req) {
 	return func(w http.ResponseWriter, _ Req) { _ = proxy.WriteResult(w, result) }
 }
 
@@ -517,7 +530,8 @@ func TestClassifierModel_Classify(t *testing.T) {
 		t.Fatalf("%d calls, want 1", len(calls))
 	}
 	call := calls[0]
-	if call.path != "/llm"+proxy.ClassifyPath || call.authorization != "Bearer "+token || call.contentType != "application/json" {
+	if call.path != "/llm"+proxy.ClassifyPath || call.authorization != "Bearer "+token ||
+		call.contentType != "application/json" {
 		t.Errorf("request = %+v", call)
 	}
 	sent := classifierReq
@@ -552,7 +566,8 @@ func TestImageModel_Generate(t *testing.T) {
 		t.Fatalf("%d calls, want 1", len(calls))
 	}
 	call := calls[0]
-	if call.path != "/llm"+proxy.ImagesPath || call.authorization != "Bearer "+token || call.contentType != "application/json" {
+	if call.path != "/llm"+proxy.ImagesPath || call.authorization != "Bearer "+token ||
+		call.contentType != "application/json" {
 		t.Errorf("request = %+v", call)
 	}
 	sent := imageReq
@@ -587,7 +602,8 @@ func TestEmbeddingModel_Embed(t *testing.T) {
 		t.Fatalf("%d calls, want 1", len(calls))
 	}
 	call := calls[0]
-	if call.path != "/llm"+proxy.EmbeddingsPath || call.authorization != "Bearer "+token || call.contentType != "application/json" {
+	if call.path != "/llm"+proxy.EmbeddingsPath || call.authorization != "Bearer "+token ||
+		call.contentType != "application/json" {
 		t.Errorf("request = %+v", call)
 	}
 	sent := embeddingReq
@@ -1051,7 +1067,8 @@ func TestModel_Stream_frameTooLong(t *testing.T) {
 func TestModel_Stream_defaultFrameLimitFitsAnImage(t *testing.T) {
 	t.Parallel()
 	img := ai.Chunk{Index: 0, Type: ai.PartImage, MediaType: "image/png", Data: make([]byte, 8<<20)}
-	chunks, err := drain(start(t, &fakeProxy{stream: streamWith(img, finalChunk)}).Model(chatInfo).Stream(t.Context(), ai.ChatRequest{}))
+	m := start(t, &fakeProxy{stream: streamWith(img, finalChunk)}).Model(chatInfo)
+	chunks, err := drain(m.Stream(t.Context(), ai.ChatRequest{}))
 	if err != nil || len(chunks) != 2 || len(chunks[0].Data) != len(img.Data) {
 		t.Errorf("got %d chunks, err %v; want the image and the final chunk", len(chunks), err)
 	}
@@ -1076,7 +1093,8 @@ func TestUnaryCalls_malformedResult(t *testing.T) {
 // or the Retry-After header of a gateway's reply without a frame.
 func TestModel_Stream_retryAfter(t *testing.T) {
 	t.Parallel()
-	upstream := fmt.Errorf("%w: %w", ai.ErrTransient, &ai.APIError{Provider: "openai", Status: 429, RetryAfter: 1500 * time.Millisecond})
+	rateLimited := &ai.APIError{Provider: "openai", Status: 429, RetryAfter: 1500 * time.Millisecond}
+	upstream := fmt.Errorf("%w: %w", ai.ErrTransient, rateLimited)
 	tests := []struct {
 		name     string
 		stream   func(http.ResponseWriter, ai.ChatRequest)
@@ -1129,14 +1147,16 @@ func TestModel_Stream_retryAfter(t *testing.T) {
 func TestUnaryCalls_retryAfter(t *testing.T) {
 	t.Parallel()
 	p := unaryProxy(func(w http.ResponseWriter) {
-		proxy.WriteFailure(w, http.StatusServiceUnavailable, &proxy.Error{Code: proxy.CodeTransient, Message: "busy", RetryAfter: 2 * time.Second})
+		failure := &proxy.Error{Code: proxy.CodeTransient, Message: "busy", RetryAfter: 2 * time.Second}
+		proxy.WriteFailure(w, http.StatusServiceUnavailable, failure)
 	})
 	c := start(t, p)
 
 	_, err := c.ClassifierModel(classifierInfo).Classify(t.Context(), classifierReq)
 
 	apiErr, ok := errors.AsType[*ai.APIError](err)
-	if !ok || apiErr.RetryAfter != 2*time.Second || apiErr.Code != proxy.CodeTransient || apiErr.Status != http.StatusServiceUnavailable {
+	if !ok || apiErr.RetryAfter != 2*time.Second || apiErr.Code != proxy.CodeTransient ||
+		apiErr.Status != http.StatusServiceUnavailable {
 		t.Fatalf("err = %v, want an ai.APIError asking to wait 2s", err)
 	}
 	if perr, ok := errors.AsType[*proxy.Error](err); !ok || perr.Message != "busy" {

@@ -309,7 +309,12 @@ func (m *EmbeddingModel) Embed(ctx context.Context, req ai.EmbeddingRequest) (ai
 	return result, err
 }
 
-func (c *Client) post(ctx context.Context, path string, body any, key func(context.Context) string) (*http.Response, error) {
+func (c *Client) post(
+	ctx context.Context,
+	path string,
+	body any,
+	key func(context.Context) string,
+) (*http.Response, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err

@@ -48,7 +48,11 @@ func (t replayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // BenchmarkModel_Stream reads a reply of 400 frames, decoding included.
 func BenchmarkModel_Stream(b *testing.B) {
-	c := &proxy.Client{URL: "http://proxy.invalid", Token: token, HTTPClient: &http.Client{Transport: replayTransport{body: benchReply}}}
+	c := &proxy.Client{
+		URL:        "http://proxy.invalid",
+		Token:      token,
+		HTTPClient: &http.Client{Transport: replayTransport{body: benchReply}},
+	}
 	m := c.Model(chatInfo)
 	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
 	b.ReportAllocs()

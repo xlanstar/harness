@@ -64,7 +64,8 @@ func TestWriteFailure(t *testing.T) {
 func TestWriteFailure_retryAfter(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	proxy.WriteFailure(rec, http.StatusServiceUnavailable, &proxy.Error{Code: proxy.CodeTransient, RetryAfter: 1500 * time.Millisecond})
+	failure := &proxy.Error{Code: proxy.CodeTransient, RetryAfter: 1500 * time.Millisecond}
+	proxy.WriteFailure(rec, http.StatusServiceUnavailable, failure)
 
 	if got := rec.Header().Get("Retry-After"); got != "2" {
 		t.Errorf("Retry-After = %q, want 2 (rounded up)", got)
@@ -81,7 +82,10 @@ func TestWriteFailure_retryAfter(t *testing.T) {
 func TestWriteResult(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	result := ai.ImageResult{Output: []ai.Part{{Type: ai.PartImage, MediaType: "image/png", Data: []byte("png")}}, Model: "m"}
+	result := ai.ImageResult{
+		Output: []ai.Part{{Type: ai.PartImage, MediaType: "image/png", Data: []byte("png")}},
+		Model:  "m",
+	}
 	if err := proxy.WriteResult(rec, result); err != nil {
 		t.Fatal(err)
 	}

@@ -28,7 +28,8 @@ func TestError_Unwrap(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			t.Parallel()
-			if got := (&proxy.Error{Code: tt.code}).Unwrap(); !errors.Is(got, tt.expected) || (tt.expected == nil) != (got == nil) {
+			if got := (&proxy.Error{Code: tt.code}).Unwrap(); !errors.Is(got, tt.expected) ||
+				(tt.expected == nil) != (got == nil) {
 				t.Errorf("Unwrap() = %v, want %v", got, tt.expected)
 			}
 		})
@@ -144,7 +145,8 @@ func TestError_JSON(t *testing.T) {
 
 func TestErrorOf(t *testing.T) {
 	t.Parallel()
-	upstream := fmt.Errorf("%w: %w", ai.ErrTransient, &ai.APIError{Provider: "openai", Status: 429, Message: "slow down", RetryAfter: time.Second})
+	apiErr := &ai.APIError{Provider: "openai", Status: 429, Message: "slow down", RetryAfter: time.Second}
+	upstream := fmt.Errorf("%w: %w", ai.ErrTransient, apiErr)
 	got := proxy.ErrorOf(upstream)
 	if want := (proxy.Error{Code: proxy.CodeTransient, Message: upstream.Error(), RetryAfter: time.Second}); *got != want {
 		t.Errorf("ErrorOf() = %+v, want %+v", *got, want)
