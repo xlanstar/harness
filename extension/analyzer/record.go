@@ -800,9 +800,10 @@ func (r *Recorder) comparePrefix(prev lastRequest, rec Record, msgTokens []int, 
 	}
 	p.Dropped = len(prev.messages) - p.Kept
 	p.Added = len(rec.Messages) - p.Kept
-	p.ToolsAdded, p.ToolsRemoved, p.ToolsModified, p.ToolsMoved = r.diffTools(prev.tools, rec.Tools)
 	toolsChanged := !slices.Equal(prev.tools, rec.Tools)
-	if !toolsChanged {
+	if toolsChanged {
+		p.ToolsAdded, p.ToolsRemoved, p.ToolsModified, p.ToolsMoved = r.diffTools(prev.tools, rec.Tools)
+	} else {
 		p.KeptTokens = toolTokens
 		for _, n := range msgTokens[:p.Kept] {
 			p.KeptTokens += n
