@@ -155,41 +155,6 @@ func (t Tracing) Install(b *session.Builder) error {
 	return nil
 }
 
-// Model returns m with its calls traced like the session's, without the
-// conversation and purpose. A call that went through the model middleware
-// of a Tracing, such as compact.Model's, gets that middleware's span only.
-//
-// Deprecated: Call models on the session's behalf through
-// session.AuxModel, whose calls the model middleware traces with their
-// conversation and purpose; wrap models called outside a session with
-// otelmodel.Wrap.
-func (t Tracing) Model(m ai.ChatModel) ai.ChatModel {
-	return tracedOnceModel{model: m, traced: otelmodel.Wrap(m, t.modelConfig())}
-}
-
-// tracedKey marks the context of a model call that the model middleware
-// of a Tracing traces. Any Tracing's counts, not only one with the same
-// config: a call needs one chat span, the middleware's has the
-// conversation and purpose besides, and Tracing values have no identity
-// (comparing their TracerProviders could panic).
-type tracedKey struct{}
-
-// tracedOnceModel traces the calls that no Tracing's model middleware
-// traces, so that each call has one chat span.
-type tracedOnceModel struct {
-	model  ai.ChatModel
-	traced ai.ChatModel
-}
-
-func (m tracedOnceModel) Info() ai.ModelInfo { return m.model.Info() }
-
-func (m tracedOnceModel) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
-	if ctx.Value(tracedKey{}) != nil {
-		return m.model.Stream(ctx, req)
-	}
-	return m.traced.Stream(ctx, req)
-}
-
 func (t Tracing) modelConfig() otelmodel.Config {
 	return otelmodel.Config{
 		TracerProvider:  t.TracerProvider,
@@ -217,7 +182,6 @@ func (t Tracing) modelMiddleware(next agent.ModelFunc) agent.ModelFunc {
 	return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
 		info, _ := session.ModelInfoFrom(ctx)
 		rest := funcModel{info: info, stream: next, attrs: t.modelAttributes(ctx)}
-		ctx = context.WithValue(ctx, tracedKey{}, true)
 		return otelmodel.Wrap(rest, t.modelConfig()).Stream(ctx, req)
 	}
 }

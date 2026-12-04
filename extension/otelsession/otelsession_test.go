@@ -418,48 +418,6 @@ func TestAuxModelPurpose(t *testing.T) {
 	}
 }
 
-func TestModel(t *testing.T) {
-	p := &provider{}
-	tracing := otelsession.Tracing{TracerProvider: p, RecordContent: true}
-	ctx, parent := p.Tracer("app").Start(t.Context(), "compact")
-	text, _, err := ai.Complete(ctx, tracing.Model(Script(Reply("summary"))), ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}})
-	if err != nil || text != "summary" {
-		t.Fatalf("Complete = %q, %v", text, err)
-	}
-	c := p.one(t, "chat fake-1")
-	if c.parent != parent || !strings.Contains(c.str("gen_ai.output.messages"), "summary") {
-		t.Fatalf("chat span = %+v", c)
-	}
-}
-
-func TestModelUnderMiddleware(t *testing.T) {
-	// A summary model wrapped by the deprecated Model and called through the
-	// middleware has the middleware's span only.
-	p := &provider{}
-	tracing := otelsession.Tracing{TracerProvider: p, Conversation: "conv-1"}
-	aux := Script(Reply("summary"))
-	aux.ModelInfo.ID = "summary-1"
-	summarizeOnce := ext(func(b *session.Builder) error {
-		b.BeforeModel(func(ctx context.Context, _ session.ModelPoint) []session.Command {
-			if len(aux.Requests()) > 0 {
-				return nil
-			}
-			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
-			if _, _, err := ai.Complete(ctx, session.AuxModel(ctx, "summary", tracing.Model(aux)), req); err != nil {
-				t.Errorf("aux call: %v", err)
-			}
-			return nil
-		})
-		return nil
-	})
-	if _, err := run(t, tracing, setup(Script(Reply("done"))), summarizeOnce); err != nil {
-		t.Fatal(err)
-	}
-	if summary := p.one(t, "chat summary-1"); summary.str("agent.call.purpose") != "summary" {
-		t.Fatalf("summary span = %+v", summary)
-	}
-}
-
 func TestNoSpanInContext(t *testing.T) {
 	// Without Run or a span of the application, model and tool spans are
 	// roots and run events are dropped.
