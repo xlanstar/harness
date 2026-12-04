@@ -402,7 +402,20 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 能力（模型、工具、section）以 Builder 註冊；介入流程只用 4.7 的 9 個 hook 點；Extension 狀態放在 Path 上（`Custom`、工具結果的 `Detail`）。
 
-**順序**：middleware 先註冊的在最外層；Gate 與其他 hook 依註冊順序執行。安全類 Extension 應最先註冊，這由組合根負責；回傳 `End` 的 Extension 也要比在 `AfterIteration` 寫入 Step 的先註冊，crash 才不會遺失 `End`（6.1）。
+**順序**：middleware 先註冊的在最外層；Gate 與其他 hook 依註冊順序執行。一個 Extension 只有一個位置，它所有的 hook 都依這個位置排序，所以「最先」「最後」這種絕對的要求會互相衝突（`otelsession` 要包住 `uncertain.Stop` 略過 call 的 WrapTool，`Stop` 其實只需要比寫入 Step 的 `AfterIteration` 早）。Extension 只說明相對的限制與原因，由組合根排出滿足全部限制的順序：
+
+| 限制 | 原因 |
+|---|---|
+| 在 `AfterIteration` 回傳 `End` 的（`uncertain.Stop`、`limit.Limit`、`validate.Reply`）在那裡寫入 Step 的其他 Extension（`validate.Reply`、`codemode.Tool`、`steer.Queue`）之前 | 兩者之間 crash 會遺失 `End`（6.1） |
+| `limit.Limit` 在 `AfterIteration` 記錄用量的 Extension 之前 | 用量算進下一次呼叫，Turn 不會在一次沒被告知是最後一次的呼叫之後結束（9.3） |
+| 阻擋的 Gate（`policy.Gate`、`limit.Limit`）在要問人的 Gate（`approval.Gate`）之前 | 被擋的呼叫不必問 |
+| `approval.Gate` 在只該看到已核准呼叫的 Gate 之前 | 暫停的呼叫到 `Resume` 才往後面的 Gate 走 |
+| `otelsession.Tracing` 在它的 span 要涵蓋的 middleware 之前（通常是全部） | span 涵蓋預算讓模型呼叫失敗、逾時讓結果不明、`Stop` 略過的 call（9.6） |
+| `analyzer.Analyzer` 在所有 `WrapModel` 之後 | 只有最內層看得到真正送出的 request（9.6） |
+| `inject.Inject` 在 `OnInput` 改寫或處理訊息的 Extension 之後 | 注入依改寫後的訊息；排在後面處理掉訊息的 hook 擋不住注入（9.4） |
+| 其他壓縮策略（`BeforeModel`）在 `compact.Compactor` 之前 | 後者看到前者寫入後的 State（9.5） |
+
+滿足全部官方 Extension 的一種順序：`otelsession.Tracing`、`uncertain.Stop`、`limit.Limit`、`policy.Gate`、`approval.Gate`、`validate.Reply`、`codemode.Tool`、`steer.Queue`、其餘（模型、工具、section、`inject`、`compact`、`toolresult`、`todo`），最後 `analyzer.Analyzer`。應用程式自己的 Extension 依同樣的限制插入，例如改寫訊息的 `OnInput` 在 `inject` 之前。
 
 ### 9.1 模型：路由、重試、備援、代理
 
@@ -447,8 +460,8 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4）。
 
 - **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到 Store 還沒有的部分當快照：上一個 `StepAppended` 之後的文字與 thinking（依 part 合併，之前的已在 Store），以及執行中各工具最新的 `ToolUpdate`（`ToolDone` 或 `Done` 清除，所以 `Bridge.Filter` 保留 `ToolUpdate` 時也要保留 `ToolDone`）；快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達，`Final`、`Done` 也把它交給不訂閱的程式（例如等這個 Run 結束再開下一個），應用程式自己的結果放在它的 `Err`、`Reason`，不必另外保存。thinking 的 `TextDelta` 帶 `Redacted`（provider 的不透明資料，不是可以顯示的推理）與 `Part`（同一個回覆裡不同的 part），合併 delta 時不跨 part。
-- **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。呼叫只與同一 `Scope`、同一 label 的上一次呼叫比較：輔助呼叫以 `Purpose` 為 label，不與 Agent 的呼叫比較；`Scope` 由應用程式給（例如對話 ID），因為 Step ID 以內容定址，開頭相同的兩個對話從 Path 分不出來，一個 Recorder 服務多個 Session 時各給自己的 `Scope`。provider 的 cache 依內容前綴、跨對話共用，所以另外在保留的紀錄中（最多 `Max` 筆）預測可用的 cache 前綴：同一 Model 與 `CacheKey`、在 cache 存活時間（`CacheTTL`，預設 5 分鐘，只是估計）內結束的呼叫中，工具宣告相同、開頭訊息相同最多的一個，不分 Scope；再與回報的 cache 讀取比較，說明命中、該中未中或無從命中。頁面與 JSON API 回傳整段對話，只聽 loopback 不夠：DNS rebinding 讓瀏覽器裡的網頁以自己的 host 名稱連到 127.0.0.1，所以檢查放在 `Handler` 裡，掛在哪裡都成立：Host 不是 loopback 名稱（`localhost`、`*.localhost`、`127.0.0.0/8`、`::1`）也不在 `AllowedHosts` 的請求一律 403。`Serve` 另外檢查 listener 實際綁定的位址，不是 loopback 就拒絕（`:9000` 綁在所有介面）；`Recorder.OpenLog` 先載入舊紀錄再接著寫入同一個檔案，重啟後仍與上一次比較，寫入錯誤在關閉時回報。
-- **`extension/otelsession`**（OpenTelemetry）要**最先註冊**，span 才涵蓋其他 middleware 的作為。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。`Conversation`（應用程式給的對話 ID）記為 Run span 與模型 span 的 `gen_ai.conversation.id`；輔助呼叫的模型 span 帶 `agent.call.purpose`，壓縮摘要才不會被當成 Agent 的呼叫。這些屬性加在 `otelmodel` 交給內層的 ctx 裡的 span 上，`ai` module 不必知道 Session。
+- **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）註冊在所有 `WrapModel` 之後：只有最內層看得到真正送出的 request；它沒有其他 hook，所以這不限制別的。呼叫只與同一 `Scope`、同一 label 的上一次呼叫比較：輔助呼叫以 `Purpose` 為 label，不與 Agent 的呼叫比較；`Scope` 由應用程式給（例如對話 ID），因為 Step ID 以內容定址，開頭相同的兩個對話從 Path 分不出來，一個 Recorder 服務多個 Session 時各給自己的 `Scope`。provider 的 cache 依內容前綴、跨對話共用，所以另外在保留的紀錄中（最多 `Max` 筆）預測可用的 cache 前綴：同一 Model 與 `CacheKey`、在 cache 存活時間（`CacheTTL`，預設 5 分鐘，只是估計）內結束的呼叫中，工具宣告相同、開頭訊息相同最多的一個，不分 Scope；再與回報的 cache 讀取比較，說明命中、該中未中或無從命中。頁面與 JSON API 回傳整段對話，只聽 loopback 不夠：DNS rebinding 讓瀏覽器裡的網頁以自己的 host 名稱連到 127.0.0.1，所以檢查放在 `Handler` 裡，掛在哪裡都成立：Host 不是 loopback 名稱（`localhost`、`*.localhost`、`127.0.0.0/8`、`::1`）也不在 `AllowedHosts` 的請求一律 403。`Serve` 另外檢查 listener 實際綁定的位址，不是 loopback 就拒絕（`:9000` 綁在所有介面）；`Recorder.OpenLog` 先載入舊紀錄再接著寫入同一個檔案，重啟後仍與上一次比較，寫入錯誤在關閉時回報。
+- **`extension/otelsession`**（OpenTelemetry）註冊在它的 span 要涵蓋的 middleware 之前（通常是全部），span 才涵蓋其他 middleware 的作為（例如 `uncertain.Stop` 略過的 call）。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。`Conversation`（應用程式給的對話 ID）記為 Run span 與模型 span 的 `gen_ai.conversation.id`；輔助呼叫的模型 span 帶 `agent.call.purpose`，壓縮摘要才不會被當成 Agent 的呼叫。這些屬性加在 `otelmodel` 交給內層的 ctx 裡的 span 上，`ai` module 不必知道 Session。
 - Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）經 `session.AuxModel` 同樣經過 `WrapModel`（7.3），觀察的 middleware 不必另外包住那個模型，以 `StepFrom(ctx).Purpose` 分辨它們。
 
 ### 9.7 暫停與恢復
@@ -457,7 +470,7 @@ Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4�
 
 ### 9.8 子 Agent
 
-工具內以 `session.Sub` 開啟子 Session：子 Store 是父 Store 的 `Child(CallID)`，有自己的 Path，crash 後能從中斷處接續，所以工具可以是 `ReplaySafe`。父 Session 的 Gate 與 WrapTool 自動套用在最外層，權限不會被子 Agent 繞過。巢狀暫停目前不支援。
+工具內以 `session.Sub` 開啟子 Session：子 Store 是父 Store 的 `Child(CallID)`，有自己的 Path，crash 後能從中斷處接續，所以工具可以是 `ReplaySafe`。父 Session 的 Gate 與 WrapTool 自動套用在最外層，權限不會被子 Agent 繞過。只有這兩種：父 Session 的 `WrapModel` 與 `Observe`（模型呼叫的預算、遮罩、`otelsession` 的模型 span 與 Run 事件、analyzer）不作用在子 Agent 上，需要時由工具放進傳給 `Sub` 的 Extension。巢狀暫停目前不支援。
 
 ### 9.9 執行環境
 

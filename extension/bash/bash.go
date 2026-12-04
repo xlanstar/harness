@@ -12,7 +12,8 @@
 //
 // The tool does not confine commands: they can do anything the user running
 // the agent can. It is annotated Destructive and OpenWorld, so a ToolGate
-// registered before it can ask for approval.
+// can ask for approval (approval.Gate does by default); gates see every
+// call, whatever the order the tool and the gate are registered in.
 package bash
 
 import (

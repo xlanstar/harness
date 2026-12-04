@@ -60,7 +60,9 @@ const (
 // and the last empty reply is kept: with only End, no crash point changes
 // the outcome, while an EditContext before it could lose the End and one
 // after it could be lost (design doc 6.1). For the same reason, register
-// Reply before extensions whose AfterIteration hooks write steps.
+// Reply before the other extensions whose AfterIteration hooks write steps
+// (such as codemode.Tool and steer.Queue), and, since Reply writes steps
+// too, after those that end the turn there (uncertain.Stop, limit.Limit).
 //
 // The counts come from the conversation itself (the prompts are Custom
 // messages), so they survive restarts and start again after any other

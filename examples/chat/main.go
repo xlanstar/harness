@@ -115,8 +115,8 @@ func run(ctx context.Context, opts options) (err error) {
 		}
 		defer func() { err = errors.Join(err, stopAnalyzer()) }()
 		fmt.Printf("Analyzing model calls at %s\n", url)
-		// Last, so it sees the requests as they are sent, the compactor's
-		// summaries included.
+		// After every model middleware, so it sees the requests as they
+		// are sent, the compactor's summaries included.
 		exts = append(exts, analyzer.Analyzer{Recorder: rec})
 	}
 	sess, err := session.Open(ctx, store, session.Latest, exts...)

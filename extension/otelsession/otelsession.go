@@ -13,7 +13,7 @@
 //
 //	tracing := otelsession.Tracing{Agent: "coder", Conversation: id} // the global TracerProvider
 //	sess, err := session.Open(ctx, store, head,
-//		tracing, // first: outermost
+//		tracing, // before the middleware its spans cover
 //		compact.Compactor{Compact: compact.Model(m)},
 //		assistant,
 //	)
@@ -91,12 +91,13 @@ const (
 // Tracing is the extension that traces the session. The zero value traces
 // to the global TracerProvider without content.
 //
-// Register it first. Middleware registered first is outermost, so its
-// spans cover what the other middleware does: a budget that fails a model
-// call, a timeout that makes a tool's outcome unknown, a call another
-// extension skips. Model spans then show the request before the transient
-// changes of inner middleware; extension/analyzer, registered last, shows
-// the request as sent.
+// Register it before the extensions whose middleware its spans should
+// cover, usually all of them. Middleware registered first is outermost, so
+// its spans then cover what that middleware does: a budget that fails a
+// model call, a timeout that makes a tool's outcome unknown, a call
+// extension/uncertain skips. Model spans show the request before the
+// transient changes of inner middleware; extension/analyzer, registered
+// after every model middleware, shows the request as sent.
 //
 // Model spans cover one model call of the kernel or of session.AuxModel:
 // retries and fallbacks inside the model (ai/retry, ai/fallback) are part

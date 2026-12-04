@@ -219,7 +219,13 @@ func run(ctx context.Context, o options) (err error) {
 	}
 
 	exts := []session.Extension{
-		uncertain.Stop{}, // first: once an outcome is unknown, no other call runs
+		// Stop and Limit end turns from AfterIteration, so they come before
+		// validate.Reply and codemode, which write steps there: a crash in
+		// between would lose the End.
+		uncertain.Stop{},
+		// Before approval too: calls over the limit are blocked, not asked about.
+		limit.Limit{MaxModelCalls: o.maxSteps, ToolTimeout: o.toolTimeout},
+		validate.Reply{MaxContinues: 2},
 		assistant{model: model, root: root, project: project, maxSteps: o.maxSteps},
 		// The model cannot know the date: every message is followed by the
 		// local time, which stays in the conversation.
@@ -236,9 +242,6 @@ func run(ctx context.Context, o options) (err error) {
 		todo.Tool{},
 		todo.Guard{},
 		askuser.Tool{},
-		validate.Reply{MaxContinues: 2},
-		// Before approval: calls over the limit are blocked, not asked about.
-		limit.Limit{MaxModelCalls: o.maxSteps, ToolTimeout: o.toolTimeout},
 		// Reading and searching are free; writes, edits and commands wait for the user.
 		approval.Gate{Needs: needsApproval},
 	}
@@ -438,8 +441,8 @@ func openConversation(ctx context.Context, sessionsDir, id string, cfg conversat
 		if c.closeRecorderLog, err = recorder.OpenLog(filepath.Join(c.dir, "analyzer.jsonl")); err != nil {
 			return nil, errors.Join(err, store.Close())
 		}
-		// Last, so it sees the requests as they are sent, the compactor's
-		// summaries included.
+		// After every model middleware, so it sees the requests as they
+		// are sent, the compactor's summaries included.
 		exts = append(exts, analyzer.Analyzer{Recorder: recorder})
 	}
 	if c.sess, err = session.Open(ctx, store, session.Latest, exts...); err != nil {

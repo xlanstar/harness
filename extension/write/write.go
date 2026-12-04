@@ -4,8 +4,9 @@
 //	session.Open(ctx, store, "", write.Tool{Dir: root}, ...)
 //
 // The tool does not confine paths; it writes anywhere the user running the
-// agent can. It is annotated Destructive, so a ToolGate registered before
-// it can ask for approval.
+// agent can. It is annotated Destructive, so a ToolGate can ask for
+// approval (approval.Gate does by default); gates see every call, whatever
+// the order the tool and the gate are registered in.
 package write
 
 import (

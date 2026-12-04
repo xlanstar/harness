@@ -10,7 +10,9 @@ import (
 // Sub opens a sub-agent session from inside a tool call. Its Store is
 // Child(CallID) of the parent's Store, so it has its own Path and resumes
 // where it stopped after a crash. The parent's gates and tool middleware
-// are applied outermost.
+// are applied outermost, and nothing else of the parent: its model
+// middleware and observers (budgets on model calls, masking, tracing,
+// extension/analyzer) apply to the sub-agent only when exts installs them.
 func Sub(ctx context.Context, exts ...Extension) (*Session, error) {
 	scope, _ := ctx.Value(parentScopeKey{}).(*parentScope)
 	callID := agent.StepFrom(ctx).CallID

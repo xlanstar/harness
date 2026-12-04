@@ -50,11 +50,15 @@ const skippedResult = "not run: another call of this batch has an unknown outcom
 //
 // Ending the turn depends only on the Path: AfterIteration looks at the
 // recorded results, so a turn recovered after a crash ends too. Register
-// Stop first: a crash after an earlier AfterIteration hook wrote a step
-// would lose its End (design doc 6.1). Skipping
-// also needs the results of the running batch. Stop learns of them from
-// ToolDone events and keeps that in memory, per session (each Open
-// installs its own) and reset when a Run starts and after each batch;
+// Stop before the extensions whose AfterIteration hooks write steps (such
+// as validate.Reply, codemode.Tool and steer.Queue): a crash after one of
+// them wrote a step would lose Stop's End (design doc 6.1). That is its
+// only constraint: skipping works wherever its tool middleware is, and
+// extension/otelsession registered before it traces the skipped calls too.
+//
+// Skipping needs the results of the running batch too. Stop learns of
+// them from ToolDone events and keeps that in memory, per session (each
+// Open installs its own) and reset when a Run starts and after each batch;
 // results recorded before the batch started (before a crash or a pause)
 // are read from the Path. Two limits: after a crash, a call recovery finds
 // uncertain in a parallel batch is recorded after the other calls ran, so

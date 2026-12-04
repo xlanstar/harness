@@ -49,9 +49,11 @@ import (
 const DefaultLabel = "agent"
 
 // Analyzer is a WrapModel extension that records every model call of the
-// session in Recorder. Install it last: middleware registered first is
-// outermost, so only the last one sees the request as it is sent, after the
-// transient changes of other middleware.
+// session in Recorder. Register it after every extension with model
+// middleware (such as extension/limit and extension/otelsession):
+// middleware registered first is outermost, so only the innermost sees the
+// request as it is sent, after the transient changes of the others. It has
+// no other hook, so its position constrains nothing else.
 type Analyzer struct {
 	Recorder *Recorder
 	// Scope identifies the conversation, as llmproxy.Models.Scope does: a
