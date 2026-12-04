@@ -83,6 +83,16 @@ func (h *hooks) BeforeSettle(context.Context) (Control, error) {
 	return Control{}, nil
 }
 
+func TestStepFrom(t *testing.T) {
+	if got := StepFrom(t.Context()); got != (StepInfo{}) {
+		t.Errorf("StepFrom outside a call = %+v, want zero", got)
+	}
+	info := StepInfo{StepID: "s1", CallID: "c1", Purpose: "compact"}
+	if got := StepFrom(WithStep(t.Context(), info)); got != info {
+		t.Errorf("StepFrom(WithStep(%+v)) = %+v", info, got)
+	}
+}
+
 func TestLoopStandalone(t *testing.T) {
 	m := aitest.Script(aitest.Calls("", aitest.Call("c1", "add", `{"a":1}`)), aitest.Reply("two"))
 	m.ByCall = true // the hooks send an empty request every time
