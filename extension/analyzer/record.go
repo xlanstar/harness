@@ -262,6 +262,11 @@ type Recorder struct {
 	// and sections are written once, before the first record that uses
 	// them. Reload the log with Load before appending to it.
 	Log io.Writer
+	// AllowedHosts are host names, besides loopback ones, that Handler
+	// serves, for an app that puts it behind its own authentication on
+	// another host. They match the request's Host without its port, ignoring
+	// case. Handler reads them when it is called.
+	AllowedHosts []string
 
 	mu       sync.Mutex
 	records  []Record // ascending Seq

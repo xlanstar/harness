@@ -97,7 +97,7 @@ func TestHandler_RecordsAfter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/records?after="+tt.after, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/api/records?after="+tt.after, nil)
 			res := httptest.NewRecorder()
 
 			handler.ServeHTTP(res, req)
@@ -150,7 +150,7 @@ func TestHandler_RecordsScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/records"+tt.query, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/api/records"+tt.query, nil)
 			res := httptest.NewRecorder()
 
 			handler.ServeHTTP(res, req)
@@ -170,5 +170,61 @@ func TestHandler_RecordsScope(t *testing.T) {
 				t.Errorf("seqs %v, want %v", seqs, tt.expectedSeqs)
 			}
 		})
+	}
+}
+
+func TestHandler_Host(t *testing.T) {
+	rec := &analyzer.Recorder{AllowedHosts: []string{"Analyzer.Example.com", "[2001:db8::1]:8080"}}
+	handler := http.StripPrefix("/analyzer", rec.Handler())
+
+	tests := []struct {
+		name         string
+		host         string
+		expectedCode int
+	}{
+		{name: "localhost", host: "localhost", expectedCode: http.StatusOK},
+		{name: "localhost with port", host: "localhost:9000", expectedCode: http.StatusOK},
+		{name: "localhost upper case with dot", host: "LOCALHOST.:9000", expectedCode: http.StatusOK},
+		{name: "subdomain of localhost", host: "app.localhost:9000", expectedCode: http.StatusOK},
+		{name: "ipv4 loopback", host: "127.0.0.1:9000", expectedCode: http.StatusOK},
+		{name: "other ipv4 loopback", host: "127.1.2.3", expectedCode: http.StatusOK},
+		{name: "ipv6 loopback", host: "[::1]:9000", expectedCode: http.StatusOK},
+		{name: "ipv6 loopback without port", host: "[::1]", expectedCode: http.StatusOK},
+		{name: "allowed host", host: "analyzer.example.com:443", expectedCode: http.StatusOK},
+		{name: "allowed ipv6 host on another port", host: "[2001:db8::1]", expectedCode: http.StatusOK},
+		{name: "rebinding host", host: "attacker.example:9000", expectedCode: http.StatusForbidden},
+		{name: "loopback address as subdomain", host: "127.0.0.1.attacker.example", expectedCode: http.StatusForbidden},
+		{name: "localhost as subdomain", host: "localhost.attacker.example", expectedCode: http.StatusForbidden},
+		{name: "unspecified address", host: "0.0.0.0:9000", expectedCode: http.StatusForbidden},
+		{name: "lan address", host: "192.168.1.2:9000", expectedCode: http.StatusForbidden},
+		{name: "no host", host: "", expectedCode: http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for _, path := range []string{"/analyzer/", "/analyzer/api/records"} {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+				req.Host = tt.host
+				res := httptest.NewRecorder()
+
+				handler.ServeHTTP(res, req)
+
+				if res.Code != tt.expectedCode {
+					t.Errorf("GET %s for %q: status %d, want %d", path, tt.host, res.Code, tt.expectedCode)
+				}
+			}
+		})
+	}
+}
+
+func TestHandler_HostDefault(t *testing.T) {
+	handler := (&analyzer.Recorder{}).Handler()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://analyzer.example.com/api/records", nil)
+	res := httptest.NewRecorder()
+
+	handler.ServeHTTP(res, req)
+
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want %d: other hosts need AllowedHosts", res.Code, http.StatusForbidden)
 	}
 }

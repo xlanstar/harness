@@ -3,8 +3,11 @@ package analyzer
 import (
 	_ "embed"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 )
 
 //go:embed ui.html
@@ -62,7 +65,49 @@ func resolve[T poolValue](p pool[T], hashes []string) []*T {
 // The page uses relative URLs, so it can be mounted under a prefix with
 // http.StripPrefix (the prefix ending in "/"). It shows whole
 // conversations: serve it on a trusted address only.
+//
+// Listening on loopback is not enough: through DNS rebinding, a web page
+// in the user's browser reaches it under the page's own host name. So the
+// Handler answers 403 Forbidden to requests whose Host is neither a
+// loopback name (localhost, *.localhost, 127.0.0.0/8 or ::1, with any
+// port) nor one of r.AllowedHosts.
 func (r *Recorder) Handler() http.Handler {
+	allowed := make(map[string]bool, len(r.AllowedHosts))
+	for _, h := range r.AllowedHosts {
+		allowed[hostName(h)] = true
+	}
+	mux := r.routes()
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		host := hostName(req.Host)
+		if !isLoopbackHost(host) && !allowed[host] {
+			http.Error(w, "analyzer: host not allowed", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, req)
+	})
+}
+
+// hostName returns the host of a Host header or an AllowedHosts entry,
+// without port, brackets, trailing dot or case.
+func hostName(hostport string) string {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
+}
+
+func (r *Recorder) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

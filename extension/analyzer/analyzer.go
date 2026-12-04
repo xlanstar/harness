@@ -12,7 +12,9 @@
 // still have cached, and compares it with the reported cache read.
 // Recorder.Handler serves a web page with the analysis. The recorded
 // requests hold the whole conversation: serve the page on a trusted
-// address only.
+// address only. Against DNS rebinding, the Handler answers only requests
+// for a loopback host name, unless Recorder.AllowedHosts names others (for
+// an app that serves it behind its own authentication).
 //
 //	rec := &analyzer.Recorder{}
 //	sess, err := session.Open(ctx, store, "",
