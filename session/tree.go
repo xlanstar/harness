@@ -30,7 +30,7 @@ func (s *Session) Checkout(ctx context.Context, id string) error {
 	if id != Root {
 		var err error
 		if path, err = s.store.Path(ctx, id); err != nil {
-			return &StoreError{err}
+			return &StoreError{Err: err}
 		}
 	}
 	projector := projectPath(path, s.config.defaults)
@@ -51,7 +51,7 @@ func (s *Session) Path(ctx context.Context) ([]Step, error) {
 	}
 	path, err := s.store.Path(ctx, head)
 	if err != nil {
-		return nil, &StoreError{err}
+		return nil, &StoreError{Err: err}
 	}
 	return path, nil
 }

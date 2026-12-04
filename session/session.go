@@ -65,7 +65,7 @@ func Open(ctx context.Context, store Store, head string, exts ...Extension) (*Se
 	}
 	path, err := store.Path(ctx, head)
 	if err != nil {
-		return nil, &StoreError{err}
+		return nil, &StoreError{Err: err}
 	}
 	return &Session{
 		store:     store,
@@ -480,7 +480,7 @@ func (s *Session) appendStep(ctx context.Context, r *runner, kind StepKind, body
 		Time:     time.Now().UTC(),
 	}
 	if err := s.store.Append(context.WithoutCancel(ctx), step); err != nil {
-		return Step{}, &StoreError{err}
+		return Step{}, &StoreError{Err: err}
 	}
 	s.mu.Lock()
 	s.projector.apply(step)

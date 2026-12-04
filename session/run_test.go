@@ -111,15 +111,15 @@ func TestTextDeltaPartAndRedacted(t *testing.T) {
 	var got []delta
 	for _, ev := range drain(t, sess) {
 		if ev.Kind == agent.TextDelta {
-			got = append(got, delta{ev.Text, ev.Thinking, ev.Redacted, ev.Part})
+			got = append(got, delta{text: ev.Text, isThinking: ev.Thinking, isRedacted: ev.Redacted, part: ev.Part})
 		}
 	}
 	expected := []delta{
-		{"opaque", true, true, 0},
-		{"-data", true, true, 0},
-		{"let me", true, false, 1},
-		{" think", true, false, 1},
-		{"answer", false, false, 2},
+		{text: "opaque", isThinking: true, isRedacted: true, part: 0},
+		{text: "-data", isThinking: true, isRedacted: true, part: 0},
+		{text: "let me", isThinking: true, part: 1},
+		{text: " think", isThinking: true, part: 1},
+		{text: "answer", part: 2},
 	}
 	if !slices.Equal(got, expected) {
 		t.Fatalf("deltas = %+v\nwant %+v", got, expected)

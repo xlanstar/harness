@@ -119,7 +119,7 @@ func (s *Session) endRun(ctx context.Context, r *runner) {
 	r.cancel(nil)
 }
 
-func (r *runner) abort(reason string) { r.cancel(AbortError{reason}) }
+func (r *runner) abort(reason string) { r.cancel(AbortError{Reason: reason}) }
 
 // emit delivers an event to observers and the consumer. It serializes
 // delivery, so it may be called from parallel tool goroutines.
