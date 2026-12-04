@@ -22,11 +22,14 @@ const testProvider = "google"
 // sampleStream is a reply with a thought, text and a signed function call,
 // split across responses as Gemini streams them.
 var sampleStream = sse(
-	`{"candidates":[{"content":{"role":"model","parts":[{"text":"let me ","thought":true}]}}],"modelVersion":"gemini-x-001"}`,
+	`{"candidates":[{"content":{"role":"model","parts":[{"text":"let me ","thought":true}]}}],`+
+		`"modelVersion":"gemini-x-001"}`,
 	`{"candidates":[{"content":{"role":"model","parts":[{"text":"see","thought":true}]}}]}`,
 	`{"candidates":[{"content":{"role":"model","parts":[{"text":"Hi"},{"text":" there"}]}}]}`,
-	`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"fc1","name":"echo","args":{"text":"x"}},"thoughtSignature":"U0lH"}]},"finishReason":"STOP"}],`+
-		`"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":20,"thoughtsTokenCount":5}}`,
+	`{"candidates":[{"content":{"role":"model","parts":[`+
+		`{"functionCall":{"id":"fc1","name":"echo","args":{"text":"x"}},"thoughtSignature":"U0lH"}]},`+
+		`"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,`+
+		`"candidatesTokenCount":20,"thoughtsTokenCount":5}}`,
 )
 
 // sse returns the server-sent events of responses.
@@ -188,7 +191,8 @@ func TestModel_Stream(t *testing.T) {
 		t.Errorf("contents = %+v", got.Contents)
 	}
 	decls := got.Tools[0].FunctionDeclarations
-	if len(decls) != 1 || decls[0].Name != "echo" || string(decls[0].ParametersJSONSchema) != `{"properties":{},"type":"object"}` {
+	if len(decls) != 1 || decls[0].Name != "echo" ||
+		string(decls[0].ParametersJSONSchema) != `{"properties":{},"type":"object"}` {
 		t.Errorf("tools = %+v", got.Tools)
 	}
 	if got.ToolConfig != nil {
@@ -260,7 +264,8 @@ func TestModel_Stream_signatureEndsPart(t *testing.T) {
 		`{"candidates":[{"content":{"parts":[{"text":"","thoughtSignature":"U0lH"}]}}]}`,
 		`{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":"STOP"}]}`,
 	))
-	msg, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}))
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
+	msg, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), req))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +278,11 @@ func TestModel_Stream_signatureEndsPart(t *testing.T) {
 func TestModel_Stream_callIDs(t *testing.T) {
 	// Gemini before 3 sends calls without IDs.
 	srv, _ := server(t, sse(
-		`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"echo"}},{"functionCall":{"name":"echo"}}]},"finishReason":"STOP"}]}`,
+		`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"echo"}},{"functionCall":{"name":"echo"}}]},`+
+			`"finishReason":"STOP"}]}`,
 	))
-	msg, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}))
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
+	msg, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), req))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +346,8 @@ func TestModel_Stream_stopReasons(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := server(t, sse(tc.response))
-			msg, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}))
+			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
+			msg, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), req))
 			if tc.want != "" {
 				if err != nil || msg.StopReason != tc.want {
 					t.Fatalf("stop = %q, %v; want %q", msg.StopReason, err, tc.want)
@@ -378,17 +386,22 @@ func TestModel_Stream_errors(t *testing.T) {
 	}{
 		{
 			name: "rate limit", status: 429, header: http.Header{"Retry-After": {"3"}},
-			body:       `{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`,
+			body: `{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).",` +
+				`"status":"RESOURCE_EXHAUSTED"}}`,
 			wantStatus: 429, wantCode: "RESOURCE_EXHAUSTED", wantRetry: 3 * time.Second, isTransient: true,
 		},
 		{
 			name: "quota", status: 429,
-			body:       `{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED"}}`,
+			body: `{"error":{"code":429,` +
+				`"message":"You exceeded your current quota, please check your plan and billing details.",` +
+				`"status":"RESOURCE_EXHAUSTED"}}`,
 			wantStatus: 429, wantCode: "RESOURCE_EXHAUSTED",
 		},
 		{
 			name: "overflow", status: 400,
-			body:       `{"error":{"code":400,"message":"The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).","status":"INVALID_ARGUMENT"}}`,
+			body: `{"error":{"code":400,` +
+				`"message":"The input token count (1196265) exceeds the maximum number of tokens allowed (1048575).",` +
+				`"status":"INVALID_ARGUMENT"}}`,
 			wantStatus: 400, wantCode: "INVALID_ARGUMENT", isOverflow: true,
 		},
 		{
@@ -397,7 +410,8 @@ func TestModel_Stream_errors(t *testing.T) {
 		},
 		{
 			name: "stream error event", status: 200, isStreamBody: true,
-			body:        sse(`{"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}`),
+			body: sse(`{"error":{"code":503,"message":"The model is overloaded. Please try again later.",` +
+				`"status":"UNAVAILABLE"}}`),
 			wantCode:    "UNAVAILABLE",
 			isTransient: true,
 		},
@@ -412,7 +426,8 @@ func TestModel_Stream_errors(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			_, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}))
+			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
+			_, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), req))
 			apiErr, ok := errors.AsType[*ai.APIError](err)
 			if !ok {
 				t.Fatalf("err = %v, want an APIError", err)
@@ -458,7 +473,8 @@ func TestModel_Stream_maxRetries(t *testing.T) {
 			defer srv.Close()
 			m := newModel(srv.URL)
 			m.MaxRetries = tc.maxRetries
-			if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}})); err == nil {
+			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
+			if _, err := ai.Collect(m.Stream(t.Context(), req)); err == nil {
 				t.Fatal("no error")
 			}
 			if got := requests.Load(); got != tc.want {
@@ -489,7 +505,10 @@ func TestModel_Stream_invalidRequest(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	defer srv.Close()
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceRequired}}
+	req := ai.ChatRequest{
+		Messages:   []ai.Message{ai.UserText("hi")},
+		ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceRequired},
+	}
 	if _, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), req)); err == nil {
 		t.Fatal("no error for a required tool choice without tools")
 	}

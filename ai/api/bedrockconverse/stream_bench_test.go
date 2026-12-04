@@ -44,7 +44,9 @@ var benchEvents = func() []types.ConverseStreamOutput {
 		}},
 	}})
 	for range 100 {
-		events = append(events, delta(2, &types.ContentBlockDeltaMemberToolUse{Value: types.ToolUseBlockDelta{Input: aws.String("ab")}}))
+		events = append(events, delta(2, &types.ContentBlockDeltaMemberToolUse{
+			Value: types.ToolUseBlockDelta{Input: aws.String("ab")},
+		}))
 	}
 	return append(events,
 		&types.ConverseStreamOutputMemberMessageStop{Value: types.MessageStopEvent{StopReason: types.StopReasonToolUse}},

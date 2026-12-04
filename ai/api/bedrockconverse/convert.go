@@ -270,7 +270,9 @@ func (c converter) reasoningBlock(p ai.Part) types.ContentBlock {
 		if err != nil || len(data) == 0 {
 			return nil
 		}
-		return &types.ContentBlockMemberReasoningContent{Value: &types.ReasoningContentBlockMemberRedactedContent{Value: data}}
+		return &types.ContentBlockMemberReasoningContent{
+			Value: &types.ReasoningContentBlockMemberRedactedContent{Value: data},
+		}
 	case isOtherAPI, isBlank:
 		return nil
 	case !c.isClaude:
@@ -553,5 +555,6 @@ func (c converter) toolResultDocument(msg ai.Message, p ai.Part) types.ToolResul
 
 // documentNote stands in for a document Converse cannot take.
 func documentNote(p ai.Part) string {
-	return transcript.DocumentNote(p, "the API takes inline PDF, Word, Excel, CSV, HTML, text and Markdown documents only").Text
+	const reason = "the API takes inline PDF, Word, Excel, CSV, HTML, text and Markdown documents only"
+	return transcript.DocumentNote(p, reason).Text
 }

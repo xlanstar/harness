@@ -36,7 +36,10 @@ func BenchmarkConvert(b *testing.B) {
 				Role: ai.RoleAssistant, Provider: testProvider, StopReason: ai.StopToolUse,
 				Content: []ai.Part{ai.TextPart("Let me read it."), {Type: ai.PartToolCall, ToolCall: &call}},
 			},
-			ai.Message{Role: ai.RoleTool, ToolCallID: call.ID, ToolName: call.Name, Content: []ai.Part{ai.TextPart("package main")}},
+			ai.Message{
+				Role: ai.RoleTool, ToolCallID: call.ID, ToolName: call.Name,
+				Content: []ai.Part{ai.TextPart("package main")},
+			},
 		)
 	}
 	m := &Model{Provider: testProvider, ID: claudeID}

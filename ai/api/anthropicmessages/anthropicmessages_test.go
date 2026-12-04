@@ -112,7 +112,13 @@ func TestStream(t *testing.T) {
 		_, _ = io.WriteString(w, sampleStream)
 	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "claude-x", Pricing: ai.Pricing{Input: 1, Output: 2}}
+	m := &Model{
+		Provider: testProvider,
+		APIKey:   "k",
+		BaseURL:  srv.URL,
+		ID:       "claude-x",
+		Pricing:  ai.Pricing{Input: 1, Output: 2},
+	}
 	call := ai.ToolCall{ID: "toolu_0", Name: "echo", Args: json.RawMessage(`{"text":"a"}`)}
 	req := ai.ChatRequest{
 		Messages: []ai.Message{
@@ -183,7 +189,10 @@ func TestStream_usageBreakdown(t *testing.T) {
 			name:      "long retention without a split",
 			stream:    strings.Replace(sampleStream, `"cache_read_input_tokens":5`, `"cache_creation_input_tokens":300`, 1),
 			retention: cache.Long,
-			expected:  ai.Usage{Input: 10, CacheWrite: 300, CacheWriteLong: 300, Output: 20, CostUSD: (10*1 + 300*2 + 20*2) / 1e6},
+			expected: ai.Usage{
+				Input: 10, CacheWrite: 300, CacheWriteLong: 300, Output: 20,
+				CostUSD: (10*1 + 300*2 + 20*2) / 1e6,
+			},
 		},
 		{
 			name:     "short retention without a split",
@@ -253,7 +262,8 @@ func collect(t *testing.T, baseURL string) (ai.Message, error) {
 func TestOverflow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 300000 tokens > 200000 maximum"}}`)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error",`+
+			`"message":"prompt is too long: 300000 tokens > 200000 maximum"}}`)
 	}))
 	defer srv.Close()
 	_, err := collect(t, srv.URL)
@@ -268,7 +278,8 @@ func TestStreamErrors(t *testing.T) {
 		want error
 	}{
 		"overflow event": {
-			body: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long\"}}\n\n",
+			body: "event: error\ndata: {\"type\":\"error\"," +
+				"\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long\"}}\n\n",
 			want: ai.ErrContextOverflow,
 		},
 		"truncated": {body: strings.SplitAfter(sampleStream, "\n\n")[0], want: ai.ErrIncomplete},
@@ -353,12 +364,14 @@ func TestTransient(t *testing.T) {
 		},
 		"stream event": {
 			status: 200,
-			body:   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
-			want:   true,
+			body: "event: error\ndata: {\"type\":\"error\"," +
+				"\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+			want: true,
 		},
 		"overflow": {
 			status: 200,
-			body:   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"prompt is too long\"}}\n\n",
+			body: "event: error\ndata: {\"type\":\"error\"," +
+				"\"error\":{\"type\":\"api_error\",\"message\":\"prompt is too long\"}}\n\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -393,7 +406,13 @@ func TestAPIError(t *testing.T) {
 	if !ok || !errors.Is(err, ai.ErrTransient) {
 		t.Fatalf("err = %v, want a transient ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: 429, Code: "rate_limit_error", Message: "slow down", RetryAfter: 7 * time.Second}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     429,
+		Code:       "rate_limit_error",
+		Message:    "slow down",
+		RetryAfter: 7 * time.Second,
+	}
 	got := *apiErr
 	got.Err = nil
 	if apiErr.Err == nil || got != want {
@@ -425,11 +444,22 @@ func TestOtherProvider(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth, key, beta = r.Header.Get("Authorization"), r.Header.Get("x-api-key"), r.Header.Get("anthropic-beta")
 		w.Header().Set("content-type", "text/event-stream")
-		_, _ = io.WriteString(w, strings.Replace(sampleStream, `"usage":{"output_tokens":20}`, `"usage":{"output_tokens":20,"cost":0.5,"is_byok":false}`, 1))
+		costed := `"usage":{"output_tokens":20,"cost":0.5,"is_byok":false}`
+		_, _ = io.WriteString(w, strings.Replace(sampleStream, `"usage":{"output_tokens":20}`, costed, 1))
 	}))
 	defer srv.Close()
-	m := &Model{APIKey: "k", BaseURL: srv.URL, ID: "anthropic/claude-sonnet-4.5", Provider: "openrouter", Compat: Compat{ReportsCost: true}}
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}, Tools: []ai.ToolDecl{{Name: "echo"}}, Thinking: ai.ThinkingLow}
+	m := &Model{
+		APIKey:   "k",
+		BaseURL:  srv.URL,
+		ID:       "anthropic/claude-sonnet-4.5",
+		Provider: "openrouter",
+		Compat:   Compat{ReportsCost: true},
+	}
+	req := ai.ChatRequest{
+		Messages: []ai.Message{ai.UserText("x")},
+		Tools:    []ai.ToolDecl{{Name: "echo"}},
+		Thinking: ai.ThinkingLow,
+	}
 	msg, err := ai.Collect(m.Stream(t.Context(), req))
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +503,10 @@ func TestStream_invalidRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()
 	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x"}
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"}}
+	req := ai.ChatRequest{
+		Messages:   []ai.Message{ai.UserText("x")},
+		ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"},
+	}
 
 	_, err := ai.Collect(m.Stream(t.Context(), req))
 

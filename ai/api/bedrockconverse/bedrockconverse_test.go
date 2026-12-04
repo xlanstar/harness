@@ -96,17 +96,27 @@ func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 var claudeStream = []streamEvent{
 	{eventType: "messageStart", payload: `{"role":"assistant"}`},
-	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"let me see"}}}`},
+	{
+		eventType: "contentBlockDelta",
+		payload:   `{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"let me see"}}}`,
+	},
 	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"reasoningContent":{"signature":"SIG"}}}`},
 	{eventType: "contentBlockStop", payload: `{"contentBlockIndex":0}`},
 	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":1,"delta":{"text":"Hi"}}`},
 	{eventType: "contentBlockStop", payload: `{"contentBlockIndex":1}`},
-	{eventType: "contentBlockStart", payload: `{"contentBlockIndex":2,"start":{"toolUse":{"toolUseId":"t1","name":"echo"}}}`},
+	{
+		eventType: "contentBlockStart",
+		payload:   `{"contentBlockIndex":2,"start":{"toolUse":{"toolUseId":"t1","name":"echo"}}}`,
+	},
 	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":2,"delta":{"toolUse":{"input":"{\"text\":"}}}`},
 	{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":2,"delta":{"toolUse":{"input":"\"x\"}"}}}`},
 	{eventType: "contentBlockStop", payload: `{"contentBlockIndex":2}`},
 	{eventType: "messageStop", payload: `{"stopReason":"tool_use"}`},
-	{eventType: "metadata", payload: `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":45,"cacheReadInputTokens":5,"cacheWriteInputTokens":10},"metrics":{"latencyMs":1}}`},
+	{
+		eventType: "metadata",
+		payload: `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":45,` +
+			`"cacheReadInputTokens":5,"cacheWriteInputTokens":10},"metrics":{"latencyMs":1}}`,
+	},
 }
 
 func TestStreamClaude(t *testing.T) {
@@ -124,7 +134,9 @@ func TestStreamClaude(t *testing.T) {
 			{Role: ai.RoleTool, ToolCallID: "t0", ToolName: "echo", IsError: true, Content: []ai.Part{ai.TextPart("boom")}},
 			ai.UserText("steer"),
 		},
-		Tools:     []ai.ToolDecl{{Name: "echo", Description: "Echo.", Schema: json.RawMessage(`{"properties":{"text":{"type":"string"}}}`)}},
+		Tools: []ai.ToolDecl{{
+			Name: "echo", Description: "Echo.", Schema: json.RawMessage(`{"properties":{"text":{"type":"string"}}}`),
+		}},
 		Thinking:  ai.ThinkingLow,
 		MaxTokens: 1000,
 	}
@@ -155,7 +167,8 @@ func TestStreamClaude(t *testing.T) {
 	if n := len(valueAt(b, "messages").([]any)); n != 3 {
 		t.Fatalf("messages = %s", jsonString(valueAt(b, "messages")))
 	}
-	if jsonString(valueAt(b, "messages", 1, "content", 0)) != `{"reasoningContent":{"reasoningText":{"signature":"S0","text":"plan"}}}` {
+	wantReasoning := `{"reasoningContent":{"reasoningText":{"signature":"S0","text":"plan"}}}`
+	if jsonString(valueAt(b, "messages", 1, "content", 0)) != wantReasoning {
 		t.Errorf("reasoning = %s", jsonString(valueAt(b, "messages", 1, "content", 0)))
 	}
 	if !strings.Contains(got.raw, `"input":{"n":12345678901234567890}`) {
@@ -163,27 +176,35 @@ func TestStreamClaude(t *testing.T) {
 	}
 	// Tool result first, then the steer text, then a cache point.
 	last := jsonString(valueAt(b, "messages", 2, "content"))
-	want := `[{"toolResult":{"content":[{"text":"boom"}],"status":"error","toolUseId":"t0"}},{"text":"steer"},{"cachePoint":{"type":"default"}}]`
+	want := `[{"toolResult":{"content":[{"text":"boom"}],"status":"error","toolUseId":"t0"}},` +
+		`{"text":"steer"},{"cachePoint":{"type":"default"}}]`
 	if last != want {
 		t.Errorf("last message = %s\nwant %s", last, want)
 	}
 	if jsonString(valueAt(b, "messages", 0, "content", 1)) != `{"cachePoint":{"type":"default"}}` {
 		t.Errorf("first user message = %s", jsonString(valueAt(b, "messages", 0)))
 	}
-	if jsonString(valueAt(b, "toolConfig", "tools", 0, "toolSpec", "inputSchema", "json")) != `{"properties":{"text":{"type":"string"}},"type":"object"}` {
+	schema := jsonString(valueAt(b, "toolConfig", "tools", 0, "toolSpec", "inputSchema", "json"))
+	if schema != `{"properties":{"text":{"type":"string"}},"type":"object"}` {
 		t.Errorf("tools = %s", jsonString(valueAt(b, "toolConfig")))
 	}
 	// Claude 4.5 takes a budget; maxTokens stays above it.
 	// Claude 4 with tools thinks between tool calls with the beta.
-	if jsonString(valueAt(b, "additionalModelRequestFields")) != `{"anthropic_beta":["interleaved-thinking-2025-05-14"],"thinking":{"budget_tokens":2048,"display":"summarized","type":"enabled"}}` ||
-		jsonString(valueAt(b, "inferenceConfig")) != `{"maxTokens":6144}` {
-		t.Errorf("fields = %s, inference = %s", jsonString(valueAt(b, "additionalModelRequestFields")), jsonString(valueAt(b, "inferenceConfig")))
+	fields, inference := jsonString(valueAt(b, "additionalModelRequestFields")), jsonString(valueAt(b, "inferenceConfig"))
+	wantFields := `{"anthropic_beta":["interleaved-thinking-2025-05-14"],` +
+		`"thinking":{"budget_tokens":2048,"display":"summarized","type":"enabled"}}`
+	if fields != wantFields || inference != `{"maxTokens":6144}` {
+		t.Errorf("fields = %s, inference = %s", fields, inference)
 	}
 }
 
 func TestStream_cacheWriteRetention(t *testing.T) {
 	metadata := func(details string) streamEvent {
-		return streamEvent{eventType: "metadata", payload: `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":40,"cacheWriteInputTokens":10` + details + `}}`}
+		return streamEvent{
+			eventType: "metadata",
+			payload: `{"usage":{"inputTokens":10,"outputTokens":20,"totalTokens":40,` +
+				`"cacheWriteInputTokens":10` + details + `}}`,
+		}
 	}
 	tests := []struct {
 		name      string
@@ -244,14 +265,16 @@ func TestNova(t *testing.T) {
 	}
 	b := got.body
 	// No tools: no toolConfig, so earlier calls and results become text.
-	if valueAt(b, "toolConfig") != nil || !strings.Contains(jsonString(valueAt(b, "messages", 1)), "[called tool echo with {}]") ||
+	if valueAt(b, "toolConfig") != nil ||
+		!strings.Contains(jsonString(valueAt(b, "messages", 1)), "[called tool echo with {}]") ||
 		!strings.Contains(jsonString(valueAt(b, "messages", 2)), "[result of tool echo]\\nr") {
 		t.Errorf("messages = %s", jsonString(valueAt(b, "messages")))
 	}
 	if strings.Contains(jsonString(b), "reasoningContent") || strings.Contains(jsonString(b), "status") {
 		t.Errorf("body = %s", jsonString(b))
 	}
-	if jsonString(valueAt(b, "additionalModelRequestFields")) != `{"inferenceConfig":{"topK":20},"reasoningConfig":{"maxReasoningEffort":"high","type":"enabled"}}` {
+	wantFields := `{"inferenceConfig":{"topK":20},"reasoningConfig":{"maxReasoningEffort":"high","type":"enabled"}}`
+	if jsonString(valueAt(b, "additionalModelRequestFields")) != wantFields {
 		t.Errorf("fields = %s", jsonString(valueAt(b, "additionalModelRequestFields")))
 	}
 	if valueAt(b, "inferenceConfig") != nil {
@@ -362,9 +385,13 @@ func TestRequestError(t *testing.T) {
 		_, _ = io.WriteString(w, `{"message":"prompt is too long: 250000 tokens > 200000 maximum"}`)
 	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, ID: "x", APIKey: "k", BaseURL: srv.URL, HTTPClient: srv.Client(), Config: &aws.Config{Region: "us-east-1"}}
+	m := &Model{
+		Provider: testProvider, ID: "x", APIKey: "k", BaseURL: srv.URL, HTTPClient: srv.Client(),
+		Config: &aws.Config{Region: "us-east-1"},
+	}
 	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
-	if !errors.Is(err, ai.ErrContextOverflow) || !strings.HasPrefix(err.Error(), "ai: context overflow: "+testProvider+": ") {
+	wantPrefix := "ai: context overflow: " + testProvider + ": "
+	if !errors.Is(err, ai.ErrContextOverflow) || !strings.HasPrefix(err.Error(), wantPrefix) {
 		t.Fatalf("err = %v", err)
 	}
 	m = &Model{ID: "x", APIKey: "k", BaseURL: srv.URL, HTTPClient: srv.Client(), Config: &aws.Config{Region: "us-east-1"}}
@@ -489,19 +516,24 @@ func TestClaudeReplayAndCache(t *testing.T) {
 				{Type: ai.PartThinking, Text: "other api", Signature: `{"type":"reasoning","id":"rs"}`},
 				{Type: ai.PartToolCall, ToolCall: &call},
 			}},
-			{Role: ai.RoleTool, ToolCallID: "t0", ToolName: "shot", IsError: true, Content: []ai.Part{ai.TextPart("failed"), img}},
+			{
+				Role: ai.RoleTool, ToolCallID: "t0", ToolName: "shot", IsError: true,
+				Content: []ai.Part{ai.TextPart("failed"), img},
+			},
 		},
 		Tools: []ai.ToolDecl{{Name: "shot"}},
 	})); err != nil {
 		t.Fatal(err)
 	}
 	b := got.body
-	if jsonString(valueAt(b, "messages", 1, "content", 0)) != `{"text":"cut short"}` || strings.Contains(got.raw, "other api") {
+	first := jsonString(valueAt(b, "messages", 1, "content", 0))
+	if first != `{"text":"cut short"}` || strings.Contains(got.raw, "other api") {
 		t.Errorf("assistant = %s", jsonString(valueAt(b, "messages", 1)))
 	}
 	last := jsonString(valueAt(b, "messages", 2, "content"))
-	if !strings.HasPrefix(last, `[{"toolResult":{"content":[{"text":"failed"},{"text":"(image attached after the tool results)"}]`) ||
-		!strings.Contains(last, `{"image":{"format":"png","source":{"bytes":"eA=="}}},{"cachePoint":{"ttl":"1h","type":"default"}}]`) {
+	wantStart := `[{"toolResult":{"content":[{"text":"failed"},{"text":"(image attached after the tool results)"}]`
+	wantEnd := `{"image":{"format":"png","source":{"bytes":"eA=="}}},{"cachePoint":{"ttl":"1h","type":"default"}}]`
+	if !strings.HasPrefix(last, wantStart) || !strings.Contains(last, wantEnd) {
 		t.Errorf("tool results = %s", last)
 	}
 	if jsonString(valueAt(b, "system", 1)) != `{"cachePoint":{"ttl":"1h","type":"default"}}` {
@@ -521,7 +553,9 @@ func TestGPTAndOtherModels(t *testing.T) {
 			Messages: []ai.Message{
 				{Role: ai.RoleUser, Content: []ai.Part{img, ai.TextPart("hi")}},
 				// Reasoning of other models is replayed without a signature.
-				{Role: ai.RoleAssistant, Provider: testProvider, Content: []ai.Part{{Type: ai.PartThinking, Text: "plan"}, ai.TextPart("a")}},
+				{Role: ai.RoleAssistant, Provider: testProvider, Content: []ai.Part{
+					{Type: ai.PartThinking, Text: "plan"}, ai.TextPart("a"),
+				}},
 				ai.UserText("more"),
 			},
 			Thinking: ai.ThinkingOff,
@@ -531,8 +565,8 @@ func TestGPTAndOtherModels(t *testing.T) {
 		if f := jsonString(valueAt(got.body, "additionalModelRequestFields")); f != want {
 			t.Errorf("%s: fields = %s, want %s", id, f, want)
 		}
-		if jsonString(valueAt(got.body, "messages", 1, "content", 0)) != `{"reasoningContent":{"reasoningText":{"text":"plan"}}}` ||
-			strings.Contains(got.raw, `"image"`) {
+		reasoning := jsonString(valueAt(got.body, "messages", 1, "content", 0))
+		if reasoning != `{"reasoningContent":{"reasoningText":{"text":"plan"}}}` || strings.Contains(got.raw, `"image"`) {
 			t.Errorf("%s: messages = %s", id, jsonString(valueAt(got.body, "messages")))
 		}
 	}
@@ -557,8 +591,15 @@ func TestMaxImages(t *testing.T) {
 func TestStopErrorsAndRegion(t *testing.T) {
 	// Guardrails and content filters refuse; other unknown stops are plain
 	// errors.
-	for reason, isRefusal := range map[string]bool{"guardrail_intervened": true, "content_filtered": true, "some_new_reason": false} {
-		m, _ := serve(t, streamEvent{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"text":"x"}}`}, streamEvent{eventType: "messageStop", payload: `{"stopReason":"` + reason + `"}`})
+	for reason, isRefusal := range map[string]bool{
+		"guardrail_intervened": true,
+		"content_filtered":     true,
+		"some_new_reason":      false,
+	} {
+		m, _ := serve(t,
+			streamEvent{eventType: "contentBlockDelta", payload: `{"contentBlockIndex":0,"delta":{"text":"x"}}`},
+			streamEvent{eventType: "messageStop", payload: `{"stopReason":"` + reason + `"}`},
+		)
 		m.ID = "x"
 		msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 		if err == nil || !strings.Contains(err.Error(), reason) {
@@ -591,7 +632,10 @@ func TestStopErrorsAndRegion(t *testing.T) {
 func TestStream_invalidRequest(t *testing.T) {
 	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID = "x"
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"}}
+	req := ai.ChatRequest{
+		Messages:   []ai.Message{ai.UserText("x")},
+		ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"},
+	}
 
 	_, err := ai.Collect(m.Stream(t.Context(), req))
 

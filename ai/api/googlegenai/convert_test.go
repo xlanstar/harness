@@ -50,7 +50,10 @@ func TestModel_convert_settings(t *testing.T) {
 	// Without tools, nothing about them is sent; without limits, the
 	// model's default output limit applies.
 	m.MaxOutput = 0
-	_, config = m.convert(ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNone}})
+	_, config = m.convert(ai.ChatRequest{
+		Messages:   []ai.Message{ai.UserText("hi")},
+		ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNone},
+	})
 	if config.Tools != nil || config.ToolConfig != nil || config.MaxOutputTokens != 0 || config.Temperature != nil {
 		t.Errorf("config = %+v", config)
 	}

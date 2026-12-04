@@ -17,21 +17,27 @@ import (
 var benchStream = func() string {
 	var b strings.Builder
 	event := func(name, data string) { b.WriteString("event: " + name + "\ndata: " + data + "\n\n") }
-	event("message_start", `{"type":"message_start","message":{"model":"claude-x-20250101","usage":{"input_tokens":10,"output_tokens":1}}}`)
-	event("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`)
+	event("message_start", `{"type":"message_start","message":{"model":"claude-x-20250101",`+
+		`"usage":{"input_tokens":10,"output_tokens":1}}}`)
+	event("content_block_start",
+		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`)
 	for range 200 {
-		event("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"think "}}`)
+		event("content_block_delta",
+			`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"think "}}`)
 	}
-	event("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"`+strings.Repeat("A", 512)+`"}}`)
+	event("content_block_delta", `{"type":"content_block_delta","index":0,`+
+		`"delta":{"type":"signature_delta","signature":"`+strings.Repeat("A", 512)+`"}}`)
 	event("content_block_stop", `{"type":"content_block_stop","index":0}`)
 	event("content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`)
 	for range 200 {
 		event("content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"word "}}`)
 	}
 	event("content_block_stop", `{"type":"content_block_stop","index":1}`)
-	event("content_block_start", `{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"echo","input":{}}}`)
+	event("content_block_start", `{"type":"content_block_start","index":2,`+
+		`"content_block":{"type":"tool_use","id":"toolu_1","name":"echo","input":{}}}`)
 	for range 100 {
-		event("content_block_delta", `{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"ab"}}`)
+		event("content_block_delta",
+			`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"ab"}}`)
 	}
 	event("content_block_stop", `{"type":"content_block_stop","index":2}`)
 	event("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":500}}`)

@@ -16,13 +16,17 @@ func benchResponses(b *testing.B) []*genai.GenerateContentResponse {
 	b.Helper()
 	var bodies []string
 	for range 200 {
-		bodies = append(bodies, `{"candidates":[{"content":{"role":"model","parts":[{"text":"think ","thought":true}]}}],"modelVersion":"gemini-x-001"}`)
+		bodies = append(bodies, `{"candidates":[{"content":{"role":"model","parts":[{"text":"think ","thought":true}]}}],`+
+			`"modelVersion":"gemini-x-001"}`)
 	}
 	for range 200 {
-		bodies = append(bodies, `{"candidates":[{"content":{"role":"model","parts":[{"text":"word "}]}}],"modelVersion":"gemini-x-001"}`)
+		bodies = append(bodies,
+			`{"candidates":[{"content":{"role":"model","parts":[{"text":"word "}]}}],"modelVersion":"gemini-x-001"}`)
 	}
-	bodies = append(bodies, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"fc1","name":"echo","args":{"text":"x"}},"thoughtSignature":"U0lH"}]},"finishReason":"STOP"}],`+
-		`"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":400},"modelVersion":"gemini-x-001"}`)
+	bodies = append(bodies, `{"candidates":[{"content":{"role":"model","parts":[`+
+		`{"functionCall":{"id":"fc1","name":"echo","args":{"text":"x"}},"thoughtSignature":"U0lH"}]},`+
+		`"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":400},`+
+		`"modelVersion":"gemini-x-001"}`)
 	out := make([]*genai.GenerateContentResponse, len(bodies))
 	for i, body := range bodies {
 		out[i] = &genai.GenerateContentResponse{}

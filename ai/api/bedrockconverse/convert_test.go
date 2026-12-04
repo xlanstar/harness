@@ -66,7 +66,12 @@ func blockString(t *testing.T, b types.ContentBlock) string {
 	case *types.ContentBlockMemberCachePoint:
 		return cachePointString(b.Value)
 	case *types.ContentBlockMemberToolUse:
-		return fmt.Sprintf("tool_use %s %s %s", aws.ToString(b.Value.ToolUseId), aws.ToString(b.Value.Name), documentString(t, b.Value.Input))
+		return fmt.Sprintf(
+			"tool_use %s %s %s",
+			aws.ToString(b.Value.ToolUseId),
+			aws.ToString(b.Value.Name),
+			documentString(t, b.Value.Input),
+		)
 	case *types.ContentBlockMemberToolResult:
 		var content []string
 		for _, c := range b.Value.Content {
@@ -181,7 +186,9 @@ func TestConvert_images(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.m.Cache = cache.None
-			req := ai.ChatRequest{Messages: []ai.Message{{Role: ai.RoleUser, Content: []ai.Part{tt.part, ai.TextPart("what is it?")}}}}
+			req := ai.ChatRequest{Messages: []ai.Message{
+				{Role: ai.RoleUser, Content: []ai.Part{tt.part, ai.TextPart("what is it?")}},
+			}}
 
 			_, got := convertMessages(t, tt.m, req)
 
@@ -209,7 +216,10 @@ func TestConvert_errorResultImages(t *testing.T) {
 		Messages: []ai.Message{
 			ai.UserText("shoot"),
 			{Role: ai.RoleAssistant, Content: calls},
-			{Role: ai.RoleTool, ToolCallID: "t1", ToolName: "shot", IsError: true, Content: []ai.Part{ai.TextPart("failed"), pngPart}},
+			{
+				Role: ai.RoleTool, ToolCallID: "t1", ToolName: "shot", IsError: true,
+				Content: []ai.Part{ai.TextPart("failed"), pngPart},
+			},
 			{Role: ai.RoleTool, ToolCallID: "t2", ToolName: "shot", Content: []ai.Part{pngPart}},
 		},
 		Tools: []ai.ToolDecl{{Name: "shot"}},
@@ -271,9 +281,10 @@ func TestConvert_documents(t *testing.T) {
 
 	// Names keep only the characters Converse takes and stay unique; URLs
 	// get a note.
-	wantUser := `user: document pdf "Q3 report-v2" pdf | document pdf "q3-report-" pdf | document pdf "q3-report- (2)" pdf` +
-		` | document pdf "document" pdf | document md "document (2)" # a` +
-		` | text (document "https://x/a.pdf" omitted: the API takes inline PDF, Word, Excel, CSV, HTML, text and Markdown documents only)` +
+	wantUser := `user: document pdf "Q3 report-v2" pdf | document pdf "q3-report-" pdf` +
+		` | document pdf "q3-report- (2)" pdf | document pdf "document" pdf | document md "document (2)" # a` +
+		` | text (document "https://x/a.pdf" omitted:` +
+		` the API takes inline PDF, Word, Excel, CSV, HTML, text and Markdown documents only)` +
 		` | text compare`
 	wantResults := `user: tool_result t1 success [document pdf "a" pdf]` +
 		` | tool_result t2 error [text (document "b.pdf" omitted: error results take text only)]`
@@ -440,8 +451,18 @@ func TestModel_additionalFields(t *testing.T) {
 		level    ai.Thinking
 		expected string
 	}{
-		{name: "nova 2 minimal", id: nova2ID, level: ai.ThinkingMinimal, expected: `{"reasoningConfig":{"maxReasoningEffort":"low","type":"enabled"}}`},
-		{name: "nova 2 max", id: nova2ID, level: ai.ThinkingMax, expected: `{"reasoningConfig":{"maxReasoningEffort":"high","type":"enabled"}}`},
+		{
+			name:     "nova 2 minimal",
+			id:       nova2ID,
+			level:    ai.ThinkingMinimal,
+			expected: `{"reasoningConfig":{"maxReasoningEffort":"low","type":"enabled"}}`,
+		},
+		{
+			name:     "nova 2 max",
+			id:       nova2ID,
+			level:    ai.ThinkingMax,
+			expected: `{"reasoningConfig":{"maxReasoningEffort":"high","type":"enabled"}}`,
+		},
 		{name: "nova 2 off", id: nova2ID, level: ai.ThinkingOff, expected: `{"reasoningConfig":{"type":"disabled"}}`},
 		{name: "nova 2 default", id: nova2ID, expected: `{}`},
 		{name: "gpt-oss max", id: "openai.gpt-oss-120b-1:0", level: ai.ThinkingMax, expected: `{"reasoning_effort":"high"}`},
@@ -456,7 +477,8 @@ func TestModel_additionalFields(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &Model{ID: tt.id}
-			fields, _ := m.additionalFields(ai.ChatRequest{Thinking: tt.level}, converter{isClaude: strings.Contains(tt.id, "claude")}, 0)
+			conv := converter{isClaude: strings.Contains(tt.id, "claude")}
+			fields, _ := m.additionalFields(ai.ChatRequest{Thinking: tt.level}, conv, 0)
 			b, err := json.Marshal(fields)
 			if err != nil {
 				t.Fatal(err)

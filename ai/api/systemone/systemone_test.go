@@ -93,7 +93,12 @@ func asJSON(t *testing.T, s string) any {
 
 func TestModel_Info(t *testing.T) {
 	m := newModel("http://localhost")
-	want := ai.ModelInfo{Provider: testProvider, ID: "jev-latest", Type: ai.ModelTypeClassifier, Pricing: ai.Pricing{Input: 0.042}}
+	want := ai.ModelInfo{
+		Provider: testProvider,
+		ID:       "jev-latest",
+		Type:     ai.ModelTypeClassifier,
+		Pricing:  ai.Pricing{Input: 0.042},
+	}
 	if info := m.Info(); info != want {
 		t.Errorf("Info() = %+v, want %+v", info, want)
 	}
@@ -492,7 +497,12 @@ func TestModel_Classify_apiError(t *testing.T) {
 	if !ok || !errors.Is(err, ai.ErrTransient) {
 		t.Fatalf("err = %v, want a transient ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: http.StatusTooManyRequests, Message: "slow down", RetryAfter: 4 * time.Second}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     http.StatusTooManyRequests,
+		Message:    "slow down",
+		RetryAfter: 4 * time.Second,
+	}
 	got := *apiErr
 	got.Err = nil
 	if apiErr.Err == nil || got != want {

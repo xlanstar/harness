@@ -36,9 +36,15 @@ func BenchmarkConvert(b *testing.B) {
 			ai.UserText("Look at the code."),
 			ai.Message{
 				Role: ai.RoleAssistant, Provider: testProvider, StopReason: ai.StopToolUse,
-				Content: []ai.Part{ai.TextPart("Let me read it."), {Type: ai.PartToolCall, ToolCall: &call, Signature: sig}},
+				Content: []ai.Part{
+					ai.TextPart("Let me read it."),
+					{Type: ai.PartToolCall, ToolCall: &call, Signature: sig},
+				},
 			},
-			ai.Message{Role: ai.RoleTool, ToolCallID: call.ID, ToolName: call.Name, Content: []ai.Part{ai.TextPart("package main")}},
+			ai.Message{
+				Role: ai.RoleTool, ToolCallID: call.ID, ToolName: call.Name,
+				Content: []ai.Part{ai.TextPart("package main")},
+			},
 		)
 	}
 	m := &Model{Provider: testProvider, ID: "gemini-3-pro-preview"}

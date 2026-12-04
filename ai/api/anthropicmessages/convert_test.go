@@ -165,8 +165,9 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 			req: ai.ChatRequest{Thinking: ai.ThinkingLow, OutputSchema: &ai.OutputSchema{
 				Name: "answer", Schema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`),
 			}},
-			want: []string{`"output_config":{"effort":"low","format":{"schema":{"properties":{"a":{"type":"string"}},"type":"object"},"type":"json_schema"}}`},
-			not:  []string{"answer"},
+			want: []string{`"output_config":{"effort":"low",` +
+				`"format":{"schema":{"properties":{"a":{"type":"string"}},"type":"object"},"type":"json_schema"}}`},
+			not: []string{"answer"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -322,8 +323,14 @@ func TestErrorResultImages(t *testing.T) {
 	c2 := ai.ToolCall{ID: "c2", Name: "shot", Args: json.RawMessage(`{}`)}
 	w := requestWire(t, ai.ChatRequest{Messages: []ai.Message{
 		ai.UserText("look"),
-		{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &c1}, {Type: ai.PartToolCall, ToolCall: &c2}}},
-		{Role: ai.RoleTool, ToolCallID: "c1", ToolName: "shot", IsError: true, Content: []ai.Part{ai.TextPart("failed"), img}},
+		{Role: ai.RoleAssistant, Content: []ai.Part{
+			{Type: ai.PartToolCall, ToolCall: &c1},
+			{Type: ai.PartToolCall, ToolCall: &c2},
+		}},
+		{
+			Role: ai.RoleTool, ToolCallID: "c1", ToolName: "shot", IsError: true,
+			Content: []ai.Part{ai.TextPart("failed"), img},
+		},
 		{Role: ai.RoleTool, ToolCallID: "c2", ToolName: "shot", Content: []ai.Part{img}},
 	}})
 	var types []string
@@ -357,7 +364,8 @@ func TestDocuments(t *testing.T) {
 		`{"source":{"url":"https://x/a.pdf","type":"url"},"type":"document"}`,
 		`{"source":{"data":"notes","media_type":"text/plain","type":"text"},"type":"document"}`,
 		`(document \"a.doc\" omitted: the API takes PDF and plain text documents only)`,
-		`"content":[{"source":{"data":"JVBERg==","media_type":"application/pdf","type":"base64"},"title":"q3.pdf","type":"document"}]`,
+		`"content":[{"source":{"data":"JVBERg==","media_type":"application/pdf","type":"base64"},` +
+			`"title":"q3.pdf","type":"document"}]`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in %s", want, got)
@@ -368,7 +376,8 @@ func TestDocuments(t *testing.T) {
 		t.Error("info reports documents wrongly")
 	}
 	b, _ = json.Marshal(requestParams(&Model{ID: "claude-3-haiku-20240307"}, req))
-	if got := string(b); strings.Contains(got, `"type":"document"`) || !strings.Contains(got, "model does not support documents") {
+	got = string(b)
+	if strings.Contains(got, `"type":"document"`) || !strings.Contains(got, "model does not support documents") {
 		t.Errorf("claude 3 got documents: %s", got)
 	}
 }
@@ -400,7 +409,8 @@ func TestReplayedSignatures(t *testing.T) {
 		`[{"type":"reasoning.text","text":"plan"}]`: `{"text":"a","type":"text"}`,
 		`{"type":"reasoning","id":"rs_1"}`:          `{"text":"a","type":"text"}`,
 	} {
-		b, _ := json.Marshal(requestParams(&Model{ID: "x"}, ai.ChatRequest{Messages: []ai.Message{ai.UserText("q"), think(sig)}}))
+		req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("q"), think(sig)}}
+		b, _ := json.Marshal(requestParams(&Model{ID: "x"}, req))
 		var w struct {
 			Messages []struct{ Content []json.RawMessage }
 		}
