@@ -2,6 +2,8 @@
 // and where to cut, and asks its Func for the summary; the kernel checks and
 // records the result (session.Compact). Model returns a Func that
 // summarizes with a model; package structural has one that does not.
+// A failed summary is recorded with the usage it was billed for, so
+// State.Usage and the budgets built on it count it.
 package compact
 
 import (
@@ -31,6 +33,8 @@ type Summary struct {
 
 // Func summarizes the part of the conversation being compacted.
 // During a run its context carries session.StateFrom and ModelInfoFrom.
+// On error, Summary.Usage still reports what was billed; the rest of the
+// Summary is ignored.
 type Func func(ctx context.Context, req Request) (Summary, error)
 
 // CompactFunc is the former name of Func.
@@ -100,12 +104,20 @@ func effectiveTokens(tokens int, ratio float64, window int) int {
 	return min(tokens, scaled)
 }
 
-// FailedType is the type of the Custom step recording a failed automatic
-// compaction; its Data is a Failure. Automatic compaction does not run
-// again in the same turn, even after recovering from a crash.
-const FailedType = "compact.failed"
+const (
+	// FailedType is the type of the Custom step recording a failed
+	// automatic compaction; its Data is a Failure and its Usage what the
+	// summary was billed for. Automatic compaction does not run again in the
+	// same turn, even after recovering from a crash.
+	FailedType = "compact.failed"
+	// ManualFailedType is the type of the Custom step recording a failed
+	// Compactor.Now whose summary was billed; its Data is a Failure and its
+	// Usage what was billed. Unlike FailedType it does not stop automatic
+	// compaction.
+	ManualFailedType = "compact.manual_failed"
+)
 
-// Failure is the Data of a FailedType step.
+// Failure is the Data of a FailedType or ManualFailedType step.
 type Failure struct {
 	Turn  string `json:"turn"` // session.TurnStats.StartID of the turn
 	Error string `json:"error"`
@@ -164,13 +176,12 @@ func (c Compactor) beforeModel(ctx context.Context, p session.ModelPoint) []sess
 	if !isRecovering && !isDue {
 		return nil
 	}
-	cmd, err := c.plan(ctx, st, planOptions{window: window, threshold: threshold, isForced: isRecovering})
+	cmd, billed, err := c.plan(ctx, st, planOptions{window: window, threshold: threshold, isForced: isRecovering})
 	if err != nil {
 		if c.OnFailure != nil {
 			c.OnFailure(ctx, err)
 		}
-		data, _ := json.Marshal(Failure{Turn: st.Turn.StartID, Error: err.Error()})
-		return []session.Command{session.AppendCustom{Type: FailedType, Data: data}}
+		return []session.Command{failureCustom(FailedType, st, err, billed)}
 	}
 	if cmd == nil {
 		return nil
@@ -181,7 +192,9 @@ func (c Compactor) beforeModel(ctx context.Context, p session.ModelPoint) []sess
 // Now compacts the conversation of sess at once, keeping the recent part
 // the policy keeps. While idle the compaction is recorded before it
 // returns; during a run it waits for the next model call and is dropped if
-// another compaction gets there first.
+// another compaction gets there first. When the summary fails Now returns
+// the error, after recording what a billed summary cost in a
+// ManualFailedType step.
 func (c Compactor) Now(ctx context.Context, sess *session.Session, instructions string) error {
 	if c.Compact == nil {
 		return errNoFunc
@@ -194,11 +207,21 @@ func (c Compactor) Now(ctx context.Context, sess *session.Session, instructions 
 	if info, ok := sess.ModelInfo(); ok {
 		window = info.ContextWindow
 	}
-	cmd, err := c.plan(ctx, st, planOptions{window: window, instructions: instructions, isForced: true})
+	cmd, billed, err := c.plan(ctx, st, planOptions{window: window, instructions: instructions, isForced: true})
 	if err != nil {
-		return err
+		if billed.IsZero() {
+			return err
+		}
+		return errors.Join(err, sess.Do(ctx, failureCustom(ManualFailedType, st, err, billed)))
 	}
 	return sess.Do(ctx, *cmd)
+}
+
+// failureCustom records a failed compaction and what its summary was
+// billed for.
+func failureCustom(customType string, st session.State, err error, billed ai.Usage) session.AppendCustom {
+	data, _ := json.Marshal(Failure{Turn: st.Turn.StartID, Error: err.Error()})
+	return session.AppendCustom{Type: customType, Data: data, Usage: billed}
 }
 
 // failedInTurn reports whether an automatic compaction already failed in
@@ -223,13 +246,18 @@ type planOptions struct {
 
 // plan chooses the cut and summarizes. Unless forced it returns nil if
 // everything fits in KeepRecentTokens, and fails if compacting could not
-// bring the context under threshold.
-func (c Compactor) plan(ctx context.Context, st session.State, opts planOptions) (*session.Compact, error) {
+// bring the context under threshold. On error, billed is what a failed
+// summary was billed for.
+func (c Compactor) plan(
+	ctx context.Context,
+	st session.State,
+	opts planOptions,
+) (cmd *session.Compact, billed ai.Usage, err error) {
 	conversation := st.Conversation()
 	cut := keepRecentCut(conversation, c.policy().keepRecent(opts.window))
 	if cut == 0 {
 		if !opts.isForced {
-			return nil, nil
+			return nil, ai.Usage{}, nil
 		}
 		cut = lastValidCut(conversation)
 		if cut == 0 {
@@ -237,10 +265,10 @@ func (c Compactor) plan(ctx context.Context, st session.State, opts planOptions)
 		}
 	}
 	if cut == 0 {
-		return nil, errNothingToCompact
+		return nil, ai.Usage{}, errNothingToCompact
 	}
 	if !opts.isForced && !helps(st, conversation[:cut], opts.threshold) {
-		return nil, errCannotHelp
+		return nil, ai.Usage{}, errCannotHelp
 	}
 	req := Request{Previous: st.Summary(), Instructions: opts.instructions}
 	for _, e := range conversation[:cut] {
@@ -250,12 +278,12 @@ func (c Compactor) plan(ctx context.Context, st session.State, opts planOptions)
 	}
 	summary, err := safeCompact(ctx, c.Compact, req)
 	if err != nil {
-		return nil, err
+		return nil, summary.Usage, err
 	}
 	if strings.TrimSpace(summary.Text) == "" {
-		return nil, errors.New("compact: empty summary")
+		return nil, summary.Usage, errors.New("compact: empty summary")
 	}
-	cmd := &session.Compact{
+	cmd = &session.Compact{
 		Base:    st.CompactionID(),
 		Summary: summary.Text,
 		Usage:   summary.Usage,
@@ -264,7 +292,7 @@ func (c Compactor) plan(ctx context.Context, st session.State, opts planOptions)
 	if cut < len(conversation) {
 		cmd.FirstKeptID = conversation[cut].StepID
 	}
-	return cmd, nil
+	return cmd, ai.Usage{}, nil
 }
 
 // helps reports whether summarizing the given entries brings the estimated
@@ -315,7 +343,8 @@ func lastValidCut(entries []session.ContextEntry) int {
 }
 
 // safeCompact turns a panicking Func into an error: compaction
-// failures are recorded as data, never crash the run.
+// failures are recorded as data, never crash the run. A panic reports no
+// usage: the Func never returned it.
 func safeCompact(ctx context.Context, compact Func, req Request) (summary Summary, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {

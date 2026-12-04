@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"strconv"
 	"strings"
@@ -89,9 +90,10 @@ func countCompacted(evs []agent.Event) int {
 
 // fakeCompact records requests and answers SUMMARY1, SUMMARY2, ...
 type fakeCompact struct {
-	mu   sync.Mutex
-	reqs []compact.Request
-	err  error
+	mu        sync.Mutex
+	reqs      []compact.Request
+	err       error
+	errBilled ai.Usage // reported with err
 }
 
 func (f *fakeCompact) Compact(_ context.Context, req compact.Request) (compact.Summary, error) {
@@ -99,7 +101,7 @@ func (f *fakeCompact) Compact(_ context.Context, req compact.Request) (compact.S
 	defer f.mu.Unlock()
 	f.reqs = append(f.reqs, req)
 	if f.err != nil {
-		return compact.Summary{}, f.err
+		return compact.Summary{Usage: f.errBilled}, f.err
 	}
 	return compact.Summary{Text: fmt.Sprintf("SUMMARY%d", len(f.reqs)), Usage: ai.Usage{Output: 3}}, nil
 }
@@ -133,6 +135,28 @@ func TestModel(t *testing.T) {
 	// A nil model is reported by Open, not at the first compaction.
 	if _, err := session.Open(t.Context(), memstore.New(), "", model(m), compact.Compactor{Compact: compact.Model(nil)}); err == nil {
 		t.Fatal("Model(nil) accepted")
+	}
+
+	// A call billed before it failed reports the usage with the error.
+	sum, err = compact.Model(billedFailure{usage: ai.Usage{Input: 50, Output: 7}})(context.Background(), compact.Request{
+		Messages: []ai.Message{ai.UserText("fix the bug")},
+	})
+	if err == nil || sum.Usage != (ai.Usage{Input: 50, Output: 7}) {
+		t.Fatalf("failed call: %+v %v", sum, err)
+	}
+}
+
+// billedFailure is a summarizer whose reply, usage included, arrives
+// before the stream fails.
+type billedFailure struct{ usage ai.Usage }
+
+func (billedFailure) Info() ai.ModelInfo { return ai.ModelInfo{Provider: "fake", ID: "billed-failure"} }
+
+func (m billedFailure) Stream(context.Context, ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+	return func(yield func(ai.Chunk, error) bool) {
+		if yield(ai.Chunk{StopReason: ai.StopEnd, Usage: &m.usage}, nil) {
+			yield(ai.Chunk{}, errors.New("connection reset"))
+		}
 	}
 }
 
@@ -168,6 +192,60 @@ func TestAutoCompaction(t *testing.T) {
 	if Snapshot(open(t, st, exts...).State()) != Snapshot(s) {
 		t.Fatal("reopened state differs")
 	}
+}
+
+// A failed summary that was billed still counts: the failure is recorded
+// with its usage.
+func TestAutoCompactionFailureUsage(t *testing.T) {
+	emptySummarizer := Script(Reply(""))
+	emptySummarizer.Usage = ai.Usage{Input: 50, Output: 7}
+	tests := []struct {
+		name       string
+		summarizer ai.ChatModel
+		expected   string
+	}{
+		{name: "failed model call", summarizer: billedFailure{usage: ai.Usage{Input: 50, Output: 7}}, expected: "connection reset"},
+		{name: "empty summary", summarizer: emptySummarizer, expected: "empty summary"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := Script(Reply("first answer"), Reply("second answer"))
+			m.ByCall = true
+			m.ModelInfo.ContextWindow = 1000
+			m.Usage = ai.Usage{Input: 900, Output: 10}
+			c := compact.Compactor{
+				Compact: compact.Model(tt.summarizer),
+				Policy:  compact.Policy{ReserveTokens: 200, KeepRecentTokens: 10},
+			}
+			sess := open(t, memstore.New(), model(m), c)
+			do(t, sess, send("u1", "first question"))
+			drain(t, sess)
+			do(t, sess, send("u2", "second question"))
+			if evs := drain(t, sess); countCompacted(evs) != 0 {
+				t.Fatal("compacted with a failed summary")
+			}
+			s := sess.State()
+			if failures := s.Custom(compact.FailedType); len(failures) != 1 || !strings.Contains(string(failures[0]), tt.expected) {
+				t.Fatalf("failures = %s", failures)
+			}
+			if s.Usage.Output != 27 || s.Turn.Usage.Output != 17 { // two answers (10 each) and the failed summary (7)
+				t.Fatalf("usage = %+v, turn usage = %+v", s.Usage, s.Turn.Usage)
+			}
+		})
+	}
+}
+
+func TestRecoveryEquivalenceWithBilledFailure(t *testing.T) {
+	CheckRecovery(t, Scenario{
+		Extensions: func() []session.Extension {
+			c := compact.Compactor{
+				Compact: compact.Model(billedFailure{usage: ai.Usage{Input: 50, Output: 7}}),
+				Policy:  compact.Policy{ReserveTokens: 200, KeepRecentTokens: 300},
+			}
+			return futileCompaction(c, false)
+		},
+		Inputs: []session.Command{send("u", "go")},
+	})
 }
 
 func TestOverflowCompactsAndRetries(t *testing.T) {
@@ -233,11 +311,43 @@ func TestNowAndFailure(t *testing.T) {
 		t.Fatalf("previous = %q", f.reqs[1].Previous)
 	}
 
-	// A failing summary: Now returns the error and records nothing.
+	// A failing summary that was not billed: Now returns the error and
+	// records nothing.
 	f.err = errors.New("summarizer down")
 	n := st.Len()
 	if err := c.Now(t.Context(), sess, ""); err == nil || st.Len() != n {
 		t.Fatalf("failed compaction: err=%v steps %d→%d", err, n, st.Len())
+	}
+}
+
+// A failed Now that was billed records its usage, without stopping
+// automatic compaction in the turn.
+func TestNowFailureWithUsage(t *testing.T) {
+	m := Script(Reply("first answer"), Reply("second answer"))
+	m.ByCall = true
+	m.ModelInfo.ContextWindow = 1000
+	m.Usage = ai.Usage{Input: 900, Output: 10}
+	f := &fakeCompact{err: errors.New("summarizer down"), errBilled: ai.Usage{Output: 7}}
+	c := f.compactor(compact.Policy{ReserveTokens: 200, KeepRecentTokens: 10})
+	sess := open(t, memstore.New(), model(m), c)
+	do(t, sess, send("u1", "first question"))
+	drain(t, sess)
+	do(t, sess, send("u2", "second question"))
+
+	if err := c.Now(t.Context(), sess, ""); err == nil || !strings.Contains(err.Error(), "summarizer down") {
+		t.Fatalf("Now = %v", err)
+	}
+	s := sess.State()
+	if failures := s.Custom(compact.ManualFailedType); len(failures) != 1 || len(s.Custom(compact.FailedType)) != 0 {
+		t.Fatalf("manual failures = %s, automatic failures = %s", failures, s.Custom(compact.FailedType))
+	}
+	if s.Usage.Output != 17 { // the first answer (10) and the failed summary (7)
+		t.Fatalf("usage = %+v", s.Usage)
+	}
+
+	f.err = nil
+	if evs := drain(t, sess); countCompacted(evs) != 1 {
+		t.Fatal("automatic compaction did not run after a failed Now")
 	}
 }
 

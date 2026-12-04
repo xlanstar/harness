@@ -361,6 +361,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 - **門檻與保留量**有 token 數與相對 window 的比例，兩者都設定時取**較小者**：token 數是大 window 的上限，比例讓小 window 的模型不會因保留量太大而永遠無法壓縮。
 - **切點**從尾端往回累計到保留量，不切在 tool result 上；上一次的摘要傳入，做迭代摘要。
 - **失敗記在 Path 上**（Custom Step，帶 Turn 起點）：同一個 Turn 內不再自動重試（overflow 恢復除外），crash 恢復後也不會重試，且跟著分支走。
+- **失敗也記用量**：摘要失敗時 Func 仍回報已計費的 `Usage`（`compact.Model` 轉交 `ai` 連同 error 回傳的），失敗的 Custom Step 帶著它（4.5），否則 `State.Usage` 與預算少算。`Now` 失敗時把 error 交給應用程式；已計費的另記一種 Custom Step，只為計入用量，不阻止同一個 Turn 的自動壓縮；沒有計費就不寫入。Func panic 沒有用量。
 - **無效時不壓縮**：估算壓縮後仍超過門檻時，每個 Iteration 都會再摘要一小段，所以不摘要、視為失敗，交給 overflow 恢復。判斷只依 State 與設定，恢復後結果相同。
 
 ---

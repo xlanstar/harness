@@ -33,7 +33,7 @@ func Model(m ai.ChatModel) Func {
 			ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNone},
 		})
 		if err != nil {
-			return Summary{}, err
+			return Summary{Usage: usage}, err
 		}
 		return Summary{Text: strings.TrimSpace(text), Usage: usage}, nil
 	}
