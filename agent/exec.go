@@ -639,7 +639,7 @@ func withNestedUsage(res Result, scope *callScope) Result {
 	if res.Usage != nil {
 		usage = res.Usage.Add(usage)
 	}
-	res.Usage = &usage
+	res.Usage = new(usage) // a copy: &usage would allocate for every call
 	return res
 }
 
