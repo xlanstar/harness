@@ -66,7 +66,7 @@ func connect(t *testing.T) *mcp.Server {
 }
 
 // dial serves srv over st and connects to it over ct.
-func dial(t *testing.T, srv *sdk.Server, st, ct sdk.Transport) *mcp.Server {
+func dial(t testing.TB, srv *sdk.Server, st, ct sdk.Transport) *mcp.Server {
 	t.Helper()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	if err != nil {
@@ -134,6 +134,54 @@ func TestSpecs(t *testing.T) {
 		t.Fatalf("rm = %+v %s", rm, rm.Schema)
 	}
 	if len(specs) != 3 {
+		t.Fatalf("specs = %v", specs)
+	}
+}
+
+func TestSpecs_Schema(t *testing.T) {
+	srv := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, nil)
+	schemas := map[string]string{
+		"nested": `{"type":"object","properties":{"q":{"type":"string","description":"<a> & \"b\" \u00e9\u2028",` +
+			`"default":"x"},"n":{"type":"number","minimum":-1.5e-7,"maximum":1e21},"tags":{"type":"array",` +
+			`"items":{"enum":[1,"two",true,null]}}},"required":["q"],"additionalProperties":false}`,
+		"no properties":            `{"type":"object","$schema":"https://json-schema.org/draft/2020-12/schema"}`,
+		"properties not an object": `{"type":"object","properties":[1]}`,
+	}
+	for name, schema := range schemas {
+		srv.AddTool(&sdk.Tool{Name: name, InputSchema: json.RawMessage(schema)},
+			func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				return &sdk.CallToolResult{}, nil
+			})
+	}
+	st, ct := sdk.NewInMemoryTransports()
+	client := dial(t, srv, st, ct)
+	listed := map[string]string{}
+	for _, remote := range client.Tools() {
+		listed[remote.Name] = string(agent.JSON(remote.InputSchema))
+	}
+	specs := map[string]agent.ToolSpec{}
+	for _, s := range (mcp.Tools{Servers: []*mcp.Server{client}}).Specs() {
+		specs[s.Name] = s
+	}
+	for _, remote := range client.Tools() {
+		if got := string(agent.JSON(remote.InputSchema)); got != listed[remote.Name] {
+			t.Errorf("%s: listed schema changed from %s to %s", remote.Name, listed[remote.Name], got)
+		}
+		// The schema as a JSON round trip of the listed one gives it.
+		expected := map[string]any{}
+		if err := json.Unmarshal([]byte(listed[remote.Name]), &expected); err != nil {
+			t.Fatal(err)
+		}
+		expected["type"] = "object"
+		if _, ok := expected["properties"].(map[string]any); !ok {
+			expected["properties"] = map[string]any{}
+		}
+		spec := specs[mcp.ToolName(client.Name(), remote.Name, nil)]
+		if string(spec.Schema) != string(agent.JSON(expected)) {
+			t.Errorf("%s: schema = %s, want %s", remote.Name, spec.Schema, agent.JSON(expected))
+		}
+	}
+	if len(specs) != len(schemas) {
 		t.Fatalf("specs = %v", specs)
 	}
 }

@@ -54,6 +54,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -322,9 +323,17 @@ func toolSpec(name, server string, remote *sdk.Tool, exposure agent.Exposure) ag
 // objectSchema returns the tool's input schema as an object schema with
 // properties, which providers require.
 func objectSchema(v any) json.RawMessage {
-	m := map[string]any{}
-	if raw, err := json.Marshal(v); err == nil {
-		_ = json.Unmarshal(raw, &m)
+	m, isDecoded := v.(map[string]any)
+	if isDecoded {
+		// The client decodes schemas into maps of plain JSON values, which
+		// encode the same without the round trip that every session
+		// opening paid for each tool. Cloned: sessions share the tool.
+		m = maps.Clone(m)
+	} else {
+		m = map[string]any{}
+		if raw, err := json.Marshal(v); err == nil {
+			_ = json.Unmarshal(raw, &m)
+		}
 	}
 	if m == nil {
 		m = map[string]any{}
