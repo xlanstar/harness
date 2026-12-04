@@ -312,7 +312,10 @@ func markCache(out *sdk.MessageNewParams, cc sdk.CacheControlEphemeralParam) {
 }
 
 func toolParams(decls []ai.ToolDecl) []sdk.ToolUnionParam {
-	var out []sdk.ToolUnionParam
+	if len(decls) == 0 {
+		return nil // an empty list would be sent as "tools": []
+	}
+	out := make([]sdk.ToolUnionParam, 0, len(decls))
 	for _, t := range decls {
 		tool := &sdk.ToolParam{
 			Name:        t.Name,
