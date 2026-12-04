@@ -70,6 +70,12 @@ const DefaultFinalPrompt = "You have reached the limit of this turn and can no l
 // would waste what it spent. A conversation whose budget was already spent
 // before the turn started gets no call: the turn fails with ErrExhausted.
 //
+// Auxiliary model calls (session.AuxModel), such as a compaction summary,
+// pass unchanged, even when the next call of the turn is its last: that
+// call may need the compaction to fit its context. When the conversation's
+// budget was spent before the turn started, they fail with ErrExhausted
+// too, since the turn gets no call to spend them on.
+//
 // A Resume starts a new turn (session.TurnStats), so the turn limits start
 // again. The kernel's circuit breaker (Builder.SetMaxIterations, model
 // calls per Run) still applies: Limit does not change it, since the last
@@ -150,7 +156,8 @@ func (l Limit) wrapModel(next agent.ModelFunc) agent.ModelFunc {
 		if reason := l.exhaustedBeforeTurn(st); reason != "" {
 			return agent.ModelError(fmt.Errorf("%w (%s)", ErrExhausted, reason))
 		}
-		if l.reached(spentNow(st)) == "" {
+		isAuxiliary := agent.StepFrom(ctx).Purpose != ""
+		if isAuxiliary || l.reached(spentNow(st)) == "" {
 			return next(ctx, req)
 		}
 		if len(req.Tools) > 0 { // some APIs reject a tool choice without tools

@@ -428,7 +428,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 - **`extension/policy`**：`Decision` 的零值是拒絕，忘了寫決定時失敗在安全的一邊。只擋呼叫、不以 `SetTools` 隱藏被拒絕的工具：hook 拿不到已註冊的工具，對已不存在的工具 `SetTools` 會讓 Run 失敗；不想讓模型看到就不註冊。要問人的 Gate 註冊在它之後。
 - **`extension/approval`**：Gate 暫停需要審批的呼叫。「一律允許」記成 Custom Step，跟著分支走；它寫在 `Resume` 之前，兩者之間 crash 時，恢復後直接核准，不會再問一次。以 call ID 回答（例如 HTTP 請求）用 `RespondTo`：只接受等待審批的 call，決定不會送到別的 Extension 的暫停，「一律允許」記的是 call 實際的工具。
-- **`extension/limit`**：到上限時**不直接中斷**：下一次模型呼叫是最後一次，保留工具宣告（7.1）、設 `ToolChoiceNone`，仍呼叫的工具由 Gate 阻擋，之後以 `End` 結束；直接結束等於白花已用的預算。計數都是 Path 的投影（用量含 `Compaction` 與 Custom Step 記錄的，4.5；在 `AfterIteration` 記錄用量的 Extension 要註冊在它之後，否則 Turn 會在一次沒被告知是最後一次的呼叫之後結束），恢復或 `Resume` 重跑 Gate 時不重複計數。不設定 Kernel 的斷路器：它是覆寫、最後設定者勝，會蓋掉應用程式的值。
+- **`extension/limit`**：到上限時**不直接中斷**：下一次模型呼叫是最後一次，保留工具宣告（7.1）、設 `ToolChoiceNone`，仍呼叫的工具由 Gate 阻擋，之後以 `End` 結束；直接結束等於白花已用的預算。計數都是 Path 的投影（用量含 `Compaction` 與 Custom Step 記錄的，4.5；在 `AfterIteration` 記錄用量的 Extension 要註冊在它之後，否則 Turn 會在一次沒被告知是最後一次的呼叫之後結束），恢復或 `Resume` 重跑 Gate 時不重複計數。輔助呼叫（`AuxModel`，7.3）原樣放行：最後一次呼叫可能正需要壓縮才放得進 context；只有對話預算在 Turn 開始前已用完時，它與 Agent 的呼叫一樣失敗，這個 Turn 沒有呼叫可用，花了也是白花。不設定 Kernel 的斷路器：它是覆寫、最後設定者勝，會蓋掉應用程式的值。
 - 預算從 Path 加總，跨 Turn、跨 crash 都正確；遮罩在 `WrapModel` 改寫請求，不寫入 Path。
 
 ### 9.4 系統提示與 RAG

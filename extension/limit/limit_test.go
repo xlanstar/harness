@@ -234,6 +234,72 @@ func TestConversationBudgetSpent(t *testing.T) {
 	}
 }
 
+// summarizeBeforeModel calls aux through session.AuxModel before each model
+// call, as a compaction does, and records the error of each aux call.
+func summarizeBeforeModel(aux *Model, errs *[]error) session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.BeforeModel(func(ctx context.Context, _ session.ModelPoint) []session.Command {
+			req := ai.ChatRequest{
+				Messages: []ai.Message{ai.UserText("summarize")},
+				Tools:    []ai.ToolDecl{{Name: "echo"}},
+			}
+			_, err := ai.Collect(session.AuxModel(ctx, "summary", aux).Stream(ctx, req))
+			*errs = append(*errs, err)
+			return nil
+		})
+		return nil
+	})
+}
+
+// TestAuxiliaryCallBeforeLastCall: an aux call before the last call of the
+// turn, which may be the compaction that call needs, is not made a last
+// call itself.
+func TestAuxiliaryCallBeforeLastCall(t *testing.T) {
+	m := Script(Reply("done"))
+	aux := Script(Reply("summary"))
+	var errs []error
+	var runs atomic.Int32
+	sess := open(t, exts(m, limit.Limit{MaxModelCalls: 1}, &runs, summarizeBeforeModel(aux, &errs)))
+	if done, err := turn(t, sess, "u"); err != nil || done.Reason != limit.ReasonModelCalls {
+		t.Fatalf("reason %q, err %v", done.Reason, err)
+	}
+	if got := finals(t, m); !slices.Equal(got, []bool{true}) {
+		t.Fatalf("last calls = %v", got)
+	}
+	if len(errs) != 1 || errs[0] != nil {
+		t.Fatalf("aux call errors = %v", errs)
+	}
+	req := aux.Requests()[0]
+	if req.ToolChoice.Mode == ai.ToolChoiceNone || len(req.Messages) != 1 {
+		t.Fatalf("aux request changed: tool choice %q, messages %v", req.ToolChoice.Mode, req.Messages)
+	}
+}
+
+// TestAuxiliaryCallWithBudgetSpent: once the conversation's budget is spent
+// before a turn, its aux calls fail like the agent's call, without calling
+// the model.
+func TestAuxiliaryCallWithBudgetSpent(t *testing.T) {
+	m := Script(Reply("one"), Reply("two"))
+	m.Usage = ai.Usage{CostUSD: 0.01}
+	aux := Script(Reply("summary"), Reply("summary"))
+	var errs []error
+	var runs atomic.Int32
+	sess := open(t, exts(m, limit.Limit{MaxUSD: 0.01}, &runs, summarizeBeforeModel(aux, &errs)))
+	if done, err := turn(t, sess, "u1"); err != nil || done.Reason != agent.ReasonStop {
+		t.Fatalf("first turn: reason %q, err %v", done.Reason, err)
+	}
+	done, err := turn(t, sess, "u2")
+	if err != nil || !errors.Is(done.Err, limit.ErrExhausted) {
+		t.Fatalf("second turn: done %+v, err %v", done, err)
+	}
+	if len(errs) != 2 || errs[0] != nil || !errors.Is(errs[1], limit.ErrExhausted) {
+		t.Fatalf("aux call errors = %v, want nil then ErrExhausted", errs)
+	}
+	if n := len(aux.Requests()); n != 1 {
+		t.Fatalf("aux model called %d times, want 1", n)
+	}
+}
+
 // TestCustomUsage: usage that an extension registered after Limit records
 // after a call counts toward the next call, without making the call just
 // made a last one that was not told so.
