@@ -87,7 +87,7 @@ func (q ChoiceQuestion) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		plain
-	}{typeChoice, plain(q)})
+	}{Type: typeChoice, plain: plain(q)})
 }
 
 // MarshalJSON adds the type.
@@ -96,7 +96,7 @@ func (q ScoreQuestion) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		plain
-	}{typeScore, plain(q)})
+	}{Type: typeScore, plain: plain(q)})
 }
 
 // MarshalJSON adds the type.
@@ -105,7 +105,7 @@ func (q BoolQuestion) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		plain
-	}{typeBool, plain(q)})
+	}{Type: typeBool, plain: plain(q)})
 }
 
 // ClassifierResult holds the answers to a request.
@@ -159,7 +159,7 @@ func (a ChoiceAnswer) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		plain
-	}{typeChoice, plain(a)})
+	}{Type: typeChoice, plain: plain(a)})
 }
 
 // MarshalJSON adds the type.
@@ -168,7 +168,7 @@ func (a ScoreAnswer) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		plain
-	}{typeScore, plain(a)})
+	}{Type: typeScore, plain: plain(a)})
 }
 
 // MarshalJSON adds the type.
@@ -177,7 +177,7 @@ func (a BoolAnswer) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		plain
-	}{typeBool, plain(a)})
+	}{Type: typeBool, plain: plain(a)})
 }
 
 // PeakConfidence is the confidence of probabilities over n options:

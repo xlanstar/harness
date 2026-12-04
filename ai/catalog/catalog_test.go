@@ -75,10 +75,10 @@ func TestLookup_defaults(t *testing.T) {
 		provider, id string
 		typ          ai.ModelType
 	}{
-		{"openai", "gpt-6-astra", ai.ModelTypeChat},
-		{"openai", "gpt-6-luna", ai.ModelTypeClassifier},
-		{"bedrock", "global.anthropic.claude-sonnet-4-6", ai.ModelTypeChat},
-		{"google", "gemini-3.1-pro-preview", ai.ModelTypeChat},
+		{provider: "openai", id: "gpt-6-astra", typ: ai.ModelTypeChat},
+		{provider: "openai", id: "gpt-6-luna", typ: ai.ModelTypeClassifier},
+		{provider: "bedrock", id: "global.anthropic.claude-sonnet-4-6", typ: ai.ModelTypeChat},
+		{provider: "google", id: "gemini-3.1-pro-preview", typ: ai.ModelTypeChat},
 	} {
 		info, ok := catalog.Lookup(tc.provider, tc.typ, tc.id)
 		if !ok || info.ContextWindow == 0 || info.Pricing.Input == 0 {

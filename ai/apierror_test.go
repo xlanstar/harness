@@ -16,10 +16,22 @@ func TestAPIError_Error(t *testing.T) {
 		err  *ai.APIError
 		want string
 	}{
-		{"with Err", &ai.APIError{Provider: "anthropic", Status: 429, Message: "slow down", Err: sdkErr}, "anthropic: POST /v1/messages: 429 Too Many Requests"},
-		{"without Err", &ai.APIError{Provider: "openai", Status: 429, Code: "rate_limit_exceeded", Message: "slow down"}, "openai: HTTP 429: rate_limit_exceeded: slow down"},
-		{"stream event", &ai.APIError{Provider: "openai", Code: "server_error", Message: "boom"}, "openai: server_error: boom"},
-		{"no provider", &ai.APIError{Err: sdkErr}, sdkErr.Error()},
+		{
+			name: "with Err",
+			err:  &ai.APIError{Provider: "anthropic", Status: 429, Message: "slow down", Err: sdkErr},
+			want: "anthropic: POST /v1/messages: 429 Too Many Requests",
+		},
+		{
+			name: "without Err",
+			err:  &ai.APIError{Provider: "openai", Status: 429, Code: "rate_limit_exceeded", Message: "slow down"},
+			want: "openai: HTTP 429: rate_limit_exceeded: slow down",
+		},
+		{
+			name: "stream event",
+			err:  &ai.APIError{Provider: "openai", Code: "server_error", Message: "boom"},
+			want: "openai: server_error: boom",
+		},
+		{name: "no provider", err: &ai.APIError{Err: sdkErr}, want: sdkErr.Error()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -15,7 +15,7 @@ func TestModels(t *testing.T) {
 	}
 	seen := map[key]bool{}
 	for _, m := range models {
-		k := key{m.Provider, m.ID, m.Type}
+		k := key{provider: m.Provider, id: m.ID, typ: m.Type}
 		if seen[k] {
 			t.Errorf("%v listed twice", k)
 		}

@@ -119,9 +119,9 @@ func TestDocumentNote(t *testing.T) {
 		part ai.Part
 		want string
 	}{
-		{"by name", ai.Part{Name: "a.pdf", URL: "https://x/a.pdf"}, `(document "a.pdf" omitted: why)`},
-		{"by url", ai.Part{URL: "https://x/a.pdf"}, `(document "https://x/a.pdf" omitted: why)`},
-		{"unnamed", ai.Part{MediaType: "application/pdf"}, "(document omitted: why)"},
+		{name: "by name", part: ai.Part{Name: "a.pdf", URL: "https://x/a.pdf"}, want: `(document "a.pdf" omitted: why)`},
+		{name: "by url", part: ai.Part{URL: "https://x/a.pdf"}, want: `(document "https://x/a.pdf" omitted: why)`},
+		{name: "unnamed", part: ai.Part{MediaType: "application/pdf"}, want: "(document omitted: why)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := DocumentNote(tc.part, "why"); got.Type != ai.PartText || got.Text != tc.want {
@@ -137,9 +137,9 @@ func TestDocumentName(t *testing.T) {
 		part ai.Part
 		want string
 	}{
-		{"named", ai.Part{Name: "q3.pdf", MediaType: "application/pdf"}, "q3.pdf"},
-		{"pdf", ai.Part{MediaType: "application/pdf"}, "document.pdf"},
-		{"unknown format", ai.Part{MediaType: "application/x-thing"}, "document"},
+		{name: "named", part: ai.Part{Name: "q3.pdf", MediaType: "application/pdf"}, want: "q3.pdf"},
+		{name: "pdf", part: ai.Part{MediaType: "application/pdf"}, want: "document.pdf"},
+		{name: "unknown format", part: ai.Part{MediaType: "application/x-thing"}, want: "document"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := DocumentName(tc.part); got != tc.want {
@@ -167,10 +167,10 @@ func TestMaxTokens(t *testing.T) {
 	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText(strings.Repeat("x", 400_000))}}
 	input := ai.EstimateTokens(req) // 100_004
 	for _, tc := range []struct{ window, max, want int }{
-		{0, 32000, 32000},                                    // unknown window
-		{200_000, 32000, 32000},                              // fits
-		{120_000, 32000, 120_000 - input - safetyTokens},     // clamped to the room left
-		{input + safetyTokens + minOutput - 1, 32000, 32000}, // no room: sent as is, to overflow
+		{window: 0, max: 32000, want: 32000},                                    // unknown window
+		{window: 200_000, max: 32000, want: 32000},                              // fits
+		{window: 120_000, max: 32000, want: 120_000 - input - safetyTokens},     // clamped to the room left
+		{window: input + safetyTokens + minOutput - 1, max: 32000, want: 32000}, // no room: sent as is, to overflow
 	} {
 		if got := ClampMaxTokens(req, tc.window, tc.max); got != tc.want {
 			t.Errorf("MaxTokens(window %d, %d) = %d, want %d", tc.window, tc.max, got, tc.want)

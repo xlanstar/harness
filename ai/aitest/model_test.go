@@ -33,11 +33,11 @@ func TestCall(t *testing.T) {
 		args     any
 		expected string
 	}{
-		{"raw message", json.RawMessage(`{"a":1}`), `{"a":1}`},
-		{"string", `{"b":2}`, `{"b":2}`},
-		{"value", struct {
+		{name: "raw message", args: json.RawMessage(`{"a":1}`), expected: `{"a":1}`},
+		{name: "string", args: `{"b":2}`, expected: `{"b":2}`},
+		{name: "value", args: struct {
 			C int `json:"c"`
-		}{3}, `{"c":3}`},
+		}{C: 3}, expected: `{"c":3}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -18,26 +18,33 @@ func TestIs(t *testing.T) {
 		msg    string
 		want   bool
 	}{
-		{429, "rate_limit_error: Number of request tokens has exceeded your per-minute rate limit", true},
-		{529, "overloaded_error: Overloaded", true},
-		{503, "", true},
-		{409, "conflict", true},
-		{429, "insufficient_quota: You exceeded your current quota, please check your plan and billing details.", false},
-		{400, "invalid_request_error: Your credit balance is too low", false},
-		{401, "authentication_error: invalid x-api-key", false},
-		{400, "max 500 images per request", false}, // the request is at fault, whatever the message
-		{404, "model not found", false},
-		{200, `received error while streaming: {"type":"error","error":{"type":"overloaded_error"}}`, true},
-		{0, "ThrottlingException: Too many tokens, please wait before trying again.", true},
-		{0, "ModelStreamErrorException: The model stream failed", true},
-		{0, "ServiceQuotaExceededException: daily token quota exceeded", false},
-		{0, "server_error: The server had an error while processing your request.", true},
-		{0, "read tcp 10.0.0.1:443: connection reset by peer", true},
-		{0, "unexpected EOF", true},
-		{0, "net/http: timeout awaiting response headers", true},
-		{0, "Provider returned error", true},
-		{0, "RESOURCE_EXHAUSTED: Resource has been exhausted (e.g. check quota).", true},
-		{0, "invalid tool schema", false},
+		{status: 429, msg: "rate_limit_error: Number of request tokens has exceeded your per-minute rate limit", want: true},
+		{status: 529, msg: "overloaded_error: Overloaded", want: true},
+		{status: 503, msg: "", want: true},
+		{status: 409, msg: "conflict", want: true},
+		{
+			status: 429,
+			msg:    "insufficient_quota: You exceeded your current quota, please check your plan and billing details.",
+		},
+		{status: 400, msg: "invalid_request_error: Your credit balance is too low"},
+		{status: 401, msg: "authentication_error: invalid x-api-key"},
+		{status: 400, msg: "max 500 images per request"}, // the request is at fault, whatever the message
+		{status: 404, msg: "model not found"},
+		{
+			status: 200,
+			msg:    `received error while streaming: {"type":"error","error":{"type":"overloaded_error"}}`,
+			want:   true,
+		},
+		{status: 0, msg: "ThrottlingException: Too many tokens, please wait before trying again.", want: true},
+		{status: 0, msg: "ModelStreamErrorException: The model stream failed", want: true},
+		{status: 0, msg: "ServiceQuotaExceededException: daily token quota exceeded"},
+		{status: 0, msg: "server_error: The server had an error while processing your request.", want: true},
+		{status: 0, msg: "read tcp 10.0.0.1:443: connection reset by peer", want: true},
+		{status: 0, msg: "unexpected EOF", want: true},
+		{status: 0, msg: "net/http: timeout awaiting response headers", want: true},
+		{status: 0, msg: "Provider returned error", want: true},
+		{status: 0, msg: "RESOURCE_EXHAUSTED: Resource has been exhausted (e.g. check quota).", want: true},
+		{status: 0, msg: "invalid tool schema"},
 	} {
 		if got := Is(tc.status, tc.msg); got != tc.want {
 			t.Errorf("Is(%d, %q) = %v, want %v", tc.status, tc.msg, got, tc.want)
@@ -71,16 +78,28 @@ func TestRetryAfter(t *testing.T) {
 		header http.Header
 		want   time.Duration
 	}{
-		{"seconds", http.Header{"Retry-After": {"7"}}, 7 * time.Second},
-		{"fraction", http.Header{"Retry-After": {"1.5"}}, 1500 * time.Millisecond},
-		{"date", http.Header{"Retry-After": {now.Add(30 * time.Second).Format(http.TimeFormat)}}, 30 * time.Second},
-		{"past date", http.Header{"Retry-After": {now.Add(-time.Minute).Format(http.TimeFormat)}}, 0},
-		{"ms first", http.Header{"Retry-After-Ms": {"250"}, "Retry-After": {"7"}}, 250 * time.Millisecond},
-		{"bad ms", http.Header{"Retry-After-Ms": {"soon"}, "Retry-After": {"7"}}, 7 * time.Second},
-		{"negative", http.Header{"Retry-After": {"-1"}}, 0},
-		{"garbage", http.Header{"Retry-After": {"later"}}, 0},
-		{"huge", http.Header{"Retry-After": {"1e300"}}, math.MaxInt64},
-		{"none", http.Header{}, 0},
+		{name: "seconds", header: http.Header{"Retry-After": {"7"}}, want: 7 * time.Second},
+		{name: "fraction", header: http.Header{"Retry-After": {"1.5"}}, want: 1500 * time.Millisecond},
+		{
+			name:   "date",
+			header: http.Header{"Retry-After": {now.Add(30 * time.Second).Format(http.TimeFormat)}},
+			want:   30 * time.Second,
+		},
+		{
+			name:   "past date",
+			header: http.Header{"Retry-After": {now.Add(-time.Minute).Format(http.TimeFormat)}},
+			want:   0,
+		},
+		{
+			name:   "ms first",
+			header: http.Header{"Retry-After-Ms": {"250"}, "Retry-After": {"7"}},
+			want:   250 * time.Millisecond,
+		},
+		{name: "bad ms", header: http.Header{"Retry-After-Ms": {"soon"}, "Retry-After": {"7"}}, want: 7 * time.Second},
+		{name: "negative", header: http.Header{"Retry-After": {"-1"}}, want: 0},
+		{name: "garbage", header: http.Header{"Retry-After": {"later"}}, want: 0},
+		{name: "huge", header: http.Header{"Retry-After": {"1e300"}}, want: math.MaxInt64},
+		{name: "none", header: http.Header{}, want: 0},
 	} {
 		if got := retryAfter(tc.header, now); got != tc.want {
 			t.Errorf("%s: retryAfter = %v, want %v", tc.name, got, tc.want)

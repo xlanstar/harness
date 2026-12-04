@@ -13,15 +13,15 @@ func TestHasThinkingImagesAndDocuments(t *testing.T) {
 		id                                  string
 		hasThinking, hasImage, hasDocuments bool
 	}{
-		{"claude-2.1", false, false, false},
-		{"claude-instant-1.2", false, false, false},
-		{"claude-3-haiku-20240307", false, true, false},
-		{"anthropic/claude-3.5-sonnet", false, true, true},
-		{"claude-3-7-sonnet-latest", true, true, true},
-		{"us.anthropic.claude-opus-4-6-v1", true, true, true},
-		{"claude-sonnet-5-5", true, true, true},
-		{"~anthropic/claude-sonnet-latest", true, true, true},
-		{"kimi-k3", true, true, true},
+		{id: "claude-2.1"},
+		{id: "claude-instant-1.2"},
+		{id: "claude-3-haiku-20240307", hasImage: true},
+		{id: "anthropic/claude-3.5-sonnet", hasImage: true, hasDocuments: true},
+		{id: "claude-3-7-sonnet-latest", hasThinking: true, hasImage: true, hasDocuments: true},
+		{id: "us.anthropic.claude-opus-4-6-v1", hasThinking: true, hasImage: true, hasDocuments: true},
+		{id: "claude-sonnet-5-5", hasThinking: true, hasImage: true, hasDocuments: true},
+		{id: "~anthropic/claude-sonnet-latest", hasThinking: true, hasImage: true, hasDocuments: true},
+		{id: "kimi-k3", hasThinking: true, hasImage: true, hasDocuments: true},
 	} {
 		if got := HasThinking(tc.id); got != tc.hasThinking {
 			t.Errorf("HasThinking(%q) = %v, want %v", tc.id, got, tc.hasThinking)
@@ -65,39 +65,39 @@ func TestThinkingFor(t *testing.T) {
 		want   Thinking
 	}{
 		// Budgets before 4.6; no thinking with a forced tool call.
-		{"claude-sonnet-4-5", ai.ThinkingHigh, false, Thinking{Mode: ModeBudget, Budget: 24576, Interleaved: true}},
-		{"claude-3-7-sonnet", ai.ThinkingLow, false, Thinking{Mode: ModeBudget, Budget: 2048}},
-		{"claude-sonnet-4-5", ai.ThinkingOff, false, Thinking{Mode: ModeOmit}},
-		{"claude-sonnet-4-5", ai.ThinkingHigh, true, Thinking{Mode: ModeOmit}},
+		{id: "claude-sonnet-4-5", t: ai.ThinkingHigh, want: Thinking{Mode: ModeBudget, Budget: 24576, Interleaved: true}},
+		{id: "claude-3-7-sonnet", t: ai.ThinkingLow, want: Thinking{Mode: ModeBudget, Budget: 2048}},
+		{id: "claude-sonnet-4-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeOmit}},
+		{id: "claude-sonnet-4-5", t: ai.ThinkingHigh, forced: true, want: Thinking{Mode: ModeOmit}},
 		// 4.6 to 4.8: adaptive, off by default.
-		{"claude-sonnet-4-6", ai.ThinkingLow, false, Thinking{Mode: ModeAdaptive, Effort: "low"}},
-		{"claude-opus-4-8", ai.ThinkingOff, false, Thinking{Mode: ModeOmit}},
-		{"claude-opus-4-7", ai.ThinkingDefault, false, Thinking{Mode: ModeOmit}},
+		{id: "claude-sonnet-4-6", t: ai.ThinkingLow, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
+		{id: "claude-opus-4-8", t: ai.ThinkingOff, want: Thinking{Mode: ModeOmit}},
+		{id: "claude-opus-4-7", t: ai.ThinkingDefault, want: Thinking{Mode: ModeOmit}},
 		// Adaptive thinking accepts forced tool calls.
-		{"claude-opus-4-7", ai.ThinkingHigh, true, Thinking{Mode: ModeAdaptive, Effort: "high"}},
+		{id: "claude-opus-4-7", t: ai.ThinkingHigh, forced: true, want: Thinking{Mode: ModeAdaptive, Effort: "high"}},
 		// Claude 5 thinks by default: the default request sets the display.
-		{"claude-sonnet-5", ai.ThinkingDefault, false, Thinking{Mode: ModeAdaptive}},
+		{id: "claude-sonnet-5", t: ai.ThinkingDefault, want: Thinking{Mode: ModeAdaptive}},
 		// Turning thinking off differs by model.
-		{"claude-sonnet-5", ai.ThinkingOff, false, Thinking{Mode: ModeDisabled}},
-		{"claude-opus-5-20260723", ai.ThinkingOff, false, Thinking{Mode: ModeDisabled}},
-		{"claude-haiku-5-5", ai.ThinkingOff, false, Thinking{Mode: ModeDisabled}},
-		{"claude-sonnet-5-5", ai.ThinkingOff, true, Thinking{Mode: ModeBetweenTools}},
-		{"claude-opus-5-5", ai.ThinkingOff, false, Thinking{Mode: ModeAdaptive, Effort: "low"}},
-		{"claude-fable-5", ai.ThinkingOff, false, Thinking{Mode: ModeAdaptive, Effort: "low"}},
-		{"claude-mythos-preview", ai.ThinkingOff, false, Thinking{Mode: ModeAdaptive, Effort: "low"}},
-		{"claude-latest", ai.ThinkingHigh, false, Thinking{Mode: ModeAdaptive, Effort: "high"}},
+		{id: "claude-sonnet-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeDisabled}},
+		{id: "claude-opus-5-20260723", t: ai.ThinkingOff, want: Thinking{Mode: ModeDisabled}},
+		{id: "claude-haiku-5-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeDisabled}},
+		{id: "claude-sonnet-5-5", t: ai.ThinkingOff, forced: true, want: Thinking{Mode: ModeBetweenTools}},
+		{id: "claude-opus-5-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
+		{id: "claude-fable-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
+		{id: "claude-mythos-preview", t: ai.ThinkingOff, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
+		{id: "claude-latest", t: ai.ThinkingHigh, want: Thinking{Mode: ModeAdaptive, Effort: "high"}},
 		// Budgets: minimal has the lowest, efforts above high get high's.
-		{"claude-sonnet-4-5", ai.ThinkingMinimal, false, Thinking{Mode: ModeBudget, Budget: 1024, Interleaved: true}},
-		{"claude-sonnet-4-5", ai.ThinkingXHigh, false, Thinking{Mode: ModeBudget, Budget: 24576, Interleaved: true}},
-		{"claude-3-7-sonnet", ai.ThinkingMax, false, Thinking{Mode: ModeBudget, Budget: 24576}},
+		{id: "claude-sonnet-4-5", t: ai.ThinkingMinimal, want: Thinking{Mode: ModeBudget, Budget: 1024, Interleaved: true}},
+		{id: "claude-sonnet-4-5", t: ai.ThinkingXHigh, want: Thinking{Mode: ModeBudget, Budget: 24576, Interleaved: true}},
+		{id: "claude-3-7-sonnet", t: ai.ThinkingMax, want: Thinking{Mode: ModeBudget, Budget: 24576}},
 		// Adaptive efforts: minimal gets low, max on all, xhigh from 4.7 on.
-		{"claude-opus-4-6", ai.ThinkingMinimal, false, Thinking{Mode: ModeAdaptive, Effort: "low"}},
-		{"claude-opus-4-6", ai.ThinkingMax, false, Thinking{Mode: ModeAdaptive, Effort: "max"}},
-		{"claude-sonnet-4-6", ai.ThinkingXHigh, false, Thinking{Mode: ModeAdaptive, Effort: "high"}},
-		{"claude-opus-4-7", ai.ThinkingXHigh, false, Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
-		{"anthropic/claude-sonnet-5.5", ai.ThinkingXHigh, false, Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
-		{"claude-fable-5", ai.ThinkingMax, false, Thinking{Mode: ModeAdaptive, Effort: "max"}},
-		{"claude-latest", ai.ThinkingXHigh, false, Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
+		{id: "claude-opus-4-6", t: ai.ThinkingMinimal, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
+		{id: "claude-opus-4-6", t: ai.ThinkingMax, want: Thinking{Mode: ModeAdaptive, Effort: "max"}},
+		{id: "claude-sonnet-4-6", t: ai.ThinkingXHigh, want: Thinking{Mode: ModeAdaptive, Effort: "high"}},
+		{id: "claude-opus-4-7", t: ai.ThinkingXHigh, want: Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
+		{id: "anthropic/claude-sonnet-5.5", t: ai.ThinkingXHigh, want: Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
+		{id: "claude-fable-5", t: ai.ThinkingMax, want: Thinking{Mode: ModeAdaptive, Effort: "max"}},
+		{id: "claude-latest", t: ai.ThinkingXHigh, want: Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
 	} {
 		if got := ThinkingFor(tc.id, tc.t, tc.forced); got != tc.want {
 			t.Errorf("%s %q forced=%v: %+v, want %+v", tc.id, tc.t, tc.forced, got, tc.want)
@@ -110,11 +110,17 @@ func TestThinkingFields(t *testing.T) {
 		t    Thinking
 		want string
 	}{
-		{Thinking{Mode: ModeAdaptive}, `{"thinking":{"display":"summarized","type":"adaptive"}}`},
-		{Thinking{Mode: ModeAdaptive, Effort: "low"}, `{"output_config":{"effort":"low"},"thinking":{"display":"summarized","type":"adaptive"}}`},
-		{Thinking{Mode: ModeBudget, Budget: 2048}, `{"thinking":{"budget_tokens":2048,"display":"summarized","type":"enabled"}}`},
-		{Thinking{Mode: ModeBetweenTools}, `{"thinking":{"type":"between_tools"}}`},
-		{Thinking{Mode: ModeOmit}, `null`},
+		{t: Thinking{Mode: ModeAdaptive}, want: `{"thinking":{"display":"summarized","type":"adaptive"}}`},
+		{
+			t:    Thinking{Mode: ModeAdaptive, Effort: "low"},
+			want: `{"output_config":{"effort":"low"},"thinking":{"display":"summarized","type":"adaptive"}}`,
+		},
+		{
+			t:    Thinking{Mode: ModeBudget, Budget: 2048},
+			want: `{"thinking":{"budget_tokens":2048,"display":"summarized","type":"enabled"}}`,
+		},
+		{t: Thinking{Mode: ModeBetweenTools}, want: `{"thinking":{"type":"between_tools"}}`},
+		{t: Thinking{Mode: ModeOmit}, want: `null`},
 	} {
 		b, _ := json.Marshal(tc.t.Fields())
 		if string(b) != tc.want {
@@ -132,14 +138,19 @@ func TestSampling(t *testing.T) {
 		wantTemperature *float64
 		wantTopP        *float64
 	}{
-		{"claude 3 takes both", "claude-3-5-haiku-latest", Thinking{}, temperature, topP},
-		{"claude 4 takes one", "claude-sonnet-4-5", Thinking{Mode: ModeDisabled}, temperature, nil},
-		{"budget thinking", "claude-sonnet-4-5", Thinking{Mode: ModeBudget, Budget: 2048}, nil, nil},
-		{"adaptive thinking", "claude-opus-4-6", Thinking{Mode: ModeAdaptive}, nil, nil},
-		{"between tools", "claude-sonnet-5-5", Thinking{Mode: ModeBetweenTools}, nil, nil},
-		{"opus 4.7 rejects sampling", "claude-opus-4-7", Thinking{}, nil, nil},
-		{"claude 5 rejects sampling", "claude-sonnet-5", Thinking{Mode: ModeDisabled}, nil, nil},
-		{"unknown version is current", "claude-sonnet-latest", Thinking{}, nil, nil},
+		{name: "claude 3 takes both", id: "claude-3-5-haiku-latest", wantTemperature: temperature, wantTopP: topP},
+		{
+			name:            "claude 4 takes one",
+			id:              "claude-sonnet-4-5",
+			thinking:        Thinking{Mode: ModeDisabled},
+			wantTemperature: temperature,
+		},
+		{name: "budget thinking", id: "claude-sonnet-4-5", thinking: Thinking{Mode: ModeBudget, Budget: 2048}},
+		{name: "adaptive thinking", id: "claude-opus-4-6", thinking: Thinking{Mode: ModeAdaptive}},
+		{name: "between tools", id: "claude-sonnet-5-5", thinking: Thinking{Mode: ModeBetweenTools}},
+		{name: "opus 4.7 rejects sampling", id: "claude-opus-4-7"},
+		{name: "claude 5 rejects sampling", id: "claude-sonnet-5", thinking: Thinking{Mode: ModeDisabled}},
+		{name: "unknown version is current", id: "claude-sonnet-latest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gotTemperature, gotTopP := Sampling(tc.id, tc.thinking, temperature, topP)
@@ -161,11 +172,11 @@ func TestFitMaxTokens(t *testing.T) {
 		thinking Thinking
 		in, want int
 	}{
-		{Thinking{Mode: ModeBudget, Budget: 2048}, 1000, 2048 + 4096},
-		{Thinking{Mode: ModeBudget, Budget: 2048}, 2048, 2048 + 4096},
-		{Thinking{Mode: ModeBudget, Budget: 2048}, 2049, 2049},
-		{Thinking{Mode: ModeAdaptive}, 1000, 1000},
-		{Thinking{Mode: ModeOmit}, 0, 0},
+		{thinking: Thinking{Mode: ModeBudget, Budget: 2048}, in: 1000, want: 2048 + 4096},
+		{thinking: Thinking{Mode: ModeBudget, Budget: 2048}, in: 2048, want: 2048 + 4096},
+		{thinking: Thinking{Mode: ModeBudget, Budget: 2048}, in: 2049, want: 2049},
+		{thinking: Thinking{Mode: ModeAdaptive}, in: 1000, want: 1000},
+		{thinking: Thinking{Mode: ModeOmit}, in: 0, want: 0},
 	} {
 		if got := tc.thinking.FitMaxTokens(tc.in); got != tc.want {
 			t.Errorf("%+v.FitMaxTokens(%d) = %d, want %d", tc.thinking, tc.in, got, tc.want)

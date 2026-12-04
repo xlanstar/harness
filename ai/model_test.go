@@ -43,19 +43,19 @@ func TestChunkHasContent(t *testing.T) {
 		c    Chunk
 		want bool
 	}{
-		{Chunk{}, false},
-		{Chunk{Provider: "p", Model: "m"}, false},
-		{Chunk{Usage: &Usage{Input: 1}}, false},
-		{Chunk{MediaType: "image/png"}, false},
-		{Chunk{StopReason: StopEnd}, false},
-		{Chunk{Type: PartText}, true},
-		{Chunk{Text: "a"}, true},
-		{Chunk{Signature: "s"}, true},
-		{Chunk{Args: "{"}, true},
-		{Chunk{ToolCallID: "c"}, true},
-		{Chunk{ToolName: "f"}, true},
-		{Chunk{Data: []byte{1}}, true},
-		{Chunk{Redacted: true}, true},
+		{c: Chunk{}},
+		{c: Chunk{Provider: "p", Model: "m"}},
+		{c: Chunk{Usage: &Usage{Input: 1}}},
+		{c: Chunk{MediaType: "image/png"}},
+		{c: Chunk{StopReason: StopEnd}},
+		{c: Chunk{Type: PartText}, want: true},
+		{c: Chunk{Text: "a"}, want: true},
+		{c: Chunk{Signature: "s"}, want: true},
+		{c: Chunk{Args: "{"}, want: true},
+		{c: Chunk{ToolCallID: "c"}, want: true},
+		{c: Chunk{ToolName: "f"}, want: true},
+		{c: Chunk{Data: []byte{1}}, want: true},
+		{c: Chunk{Redacted: true}, want: true},
 	} {
 		var a Accumulator
 		a.Add(tc.c)

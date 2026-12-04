@@ -160,16 +160,16 @@ func TestEstimateTextTokens(t *testing.T) {
 		text string
 		want int
 	}{
-		{"", 0},
-		{"hello", 2},            // (5+3)/4
-		{"abcdefghijklmnop", 4}, // 16 ASCII
-		{"你好世界", 4},             // one per Han character
-		{"こんにちは", 5},            // Hiragana
-		{"カタカナ", 4},             // Katakana
-		{"안녕하세요", 5},            // Hangul
-		{"你好hello world", 5},    // 2 + (11+3)/4
-		{"café", 2},             // (3+3)/4 + (1+1)/2
-		{"你好，世界！", 5},           // 4 Han + (2 full-width punctuation+1)/2
+		{text: "", want: 0},
+		{text: "hello", want: 2},            // (5+3)/4
+		{text: "abcdefghijklmnop", want: 4}, // 16 ASCII
+		{text: "你好世界", want: 4},             // one per Han character
+		{text: "こんにちは", want: 5},            // Hiragana
+		{text: "カタカナ", want: 4},             // Katakana
+		{text: "안녕하세요", want: 5},            // Hangul
+		{text: "你好hello world", want: 5},    // 2 + (11+3)/4
+		{text: "café", want: 2},             // (3+3)/4 + (1+1)/2
+		{text: "你好，世界！", want: 5},           // 4 Han + (2 full-width punctuation+1)/2
 	} {
 		if got := EstimateTextTokens(tc.text); got != tc.want {
 			t.Errorf("EstimateTextTokens(%q) = %d, want %d", tc.text, got, tc.want)
@@ -205,10 +205,22 @@ func TestEstimateMessageTokens_Document(t *testing.T) {
 		part Part
 		want int
 	}{
-		{"pdf pages", Part{Type: PartDocument, MediaType: "application/pdf", Data: twoPages}, 2 * documentPageTokens},
-		{"compressed pdf by size", Part{Type: PartDocument, MediaType: "application/pdf", Data: make([]byte, 3*documentPageBytes)}, 3 * documentPageTokens},
-		{"url is one page", Part{Type: PartDocument, MediaType: "application/pdf", URL: "https://example.com/a.pdf"}, documentPageTokens},
-		{"text by script", Part{Type: PartDocument, MediaType: "text/plain", Data: []byte("你好世界")}, 4},
+		{
+			name: "pdf pages",
+			part: Part{Type: PartDocument, MediaType: "application/pdf", Data: twoPages},
+			want: 2 * documentPageTokens,
+		},
+		{
+			name: "compressed pdf by size",
+			part: Part{Type: PartDocument, MediaType: "application/pdf", Data: make([]byte, 3*documentPageBytes)},
+			want: 3 * documentPageTokens,
+		},
+		{
+			name: "url is one page",
+			part: Part{Type: PartDocument, MediaType: "application/pdf", URL: "https://example.com/a.pdf"},
+			want: documentPageTokens,
+		},
+		{name: "text by script", part: Part{Type: PartDocument, MediaType: "text/plain", Data: []byte("你好世界")}, want: 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msg := Message{Role: RoleUser, Content: []Part{tc.part}}
