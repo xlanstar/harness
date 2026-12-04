@@ -68,9 +68,9 @@ func BenchmarkWrap_Stream(b *testing.B) {
 		record  bool
 		history int
 	}{
-		{"content=off/turns=100", false, 100},
-		{"content=on/turns=5", true, 5},
-		{"content=on/turns=100", true, 100},
+		{name: "content=off/turns=100", history: 100},
+		{name: "content=on/turns=5", record: true, history: 5},
+		{name: "content=on/turns=100", record: true, history: 100},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			m := otelmodel.Wrap(inner, otelmodel.Config{TracerProvider: recordingProvider{}, RecordContent: tc.record})

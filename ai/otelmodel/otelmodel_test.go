@@ -204,11 +204,16 @@ func TestErrors(t *testing.T) {
 		wantType   string
 		wantStatus int64 // http.response.status_code; 0 for none
 	}{
-		{"overflow", fmt.Errorf("api: %w", ai.ErrContextOverflow), nil, "context_overflow", 0},
-		{"transient after content", fmt.Errorf("api: %w", ai.ErrTransient), reply("partial", nil)[:1], "transient", 0},
-		{"api error", rateLimited, nil, "transient", 429},
-		{"other", errors.New("bad request"), nil, "_OTHER", 0},
-		{"no final chunk", nil, reply("partial", nil)[:1], "incomplete", 0},
+		{name: "overflow", err: fmt.Errorf("api: %w", ai.ErrContextOverflow), wantType: "context_overflow"},
+		{
+			name:     "transient after content",
+			err:      fmt.Errorf("api: %w", ai.ErrTransient),
+			chunks:   reply("partial", nil)[:1],
+			wantType: "transient",
+		},
+		{name: "api error", err: rateLimited, wantType: "transient", wantStatus: 429},
+		{name: "other", err: errors.New("bad request"), wantType: "_OTHER"},
+		{name: "no final chunk", chunks: reply("partial", nil)[:1], wantType: "incomplete"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -291,10 +296,10 @@ func TestSpan_providerName(t *testing.T) {
 		provider string
 		expected string
 	}{
-		{"bedrock", "aws.bedrock"},
-		{"azure", "azure.ai.openai"},
-		{"google", "gcp.gemini"},
-		{"anthropic", "anthropic"},
+		{provider: "bedrock", expected: "aws.bedrock"},
+		{provider: "azure", expected: "azure.ai.openai"},
+		{provider: "google", expected: "gcp.gemini"},
+		{provider: "anthropic", expected: "anthropic"},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			p := &provider{}
@@ -417,11 +422,11 @@ func TestErrorType(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"deadline", context.DeadlineExceeded, "timeout"},
-		{"refused", fmt.Errorf("%w: p: refusal", ai.ErrRefused), "refused"},
-		{"refused and transient", errors.Join(ai.ErrTransient, ai.ErrRefused), "refused"},
-		{"transient", fmt.Errorf("%w: p: overloaded", ai.ErrTransient), "transient"},
-		{"other", errors.New("p: bad request"), "_OTHER"},
+		{name: "deadline", err: context.DeadlineExceeded, want: "timeout"},
+		{name: "refused", err: fmt.Errorf("%w: p: refusal", ai.ErrRefused), want: "refused"},
+		{name: "refused and transient", err: errors.Join(ai.ErrTransient, ai.ErrRefused), want: "refused"},
+		{name: "transient", err: fmt.Errorf("%w: p: overloaded", ai.ErrTransient), want: "transient"},
+		{name: "other", err: errors.New("p: bad request"), want: "_OTHER"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -470,21 +475,33 @@ var wholeKinds = []struct {
 	operation string
 	call      func(ctx context.Context, p *provider, m wholeModel, model string) (string, error)
 }{
-	{"classifier", "classify", func(ctx context.Context, p *provider, m wholeModel, model string) (string, error) {
-		wrapped := otelmodel.WrapClassifier(m, otelmodel.Config{TracerProvider: p})
-		res, err := wrapped.Classify(ctx, ai.ClassifierRequest{Model: model})
-		return res.Model, err
-	}},
-	{"image", "generate_content", func(ctx context.Context, p *provider, m wholeModel, model string) (string, error) {
-		wrapped := otelmodel.WrapImage(m, otelmodel.Config{TracerProvider: p})
-		res, err := wrapped.Generate(ctx, ai.ImageRequest{Model: model})
-		return res.Model, err
-	}},
-	{"embedding", "embeddings", func(ctx context.Context, p *provider, m wholeModel, model string) (string, error) {
-		wrapped := otelmodel.WrapEmbedding(m, otelmodel.Config{TracerProvider: p})
-		res, err := wrapped.Embed(ctx, ai.EmbeddingRequest{Model: model})
-		return res.Model, err
-	}},
+	{
+		name:      "classifier",
+		operation: "classify",
+		call: func(ctx context.Context, p *provider, m wholeModel, model string) (string, error) {
+			wrapped := otelmodel.WrapClassifier(m, otelmodel.Config{TracerProvider: p})
+			res, err := wrapped.Classify(ctx, ai.ClassifierRequest{Model: model})
+			return res.Model, err
+		},
+	},
+	{
+		name:      "image",
+		operation: "generate_content",
+		call: func(ctx context.Context, p *provider, m wholeModel, model string) (string, error) {
+			wrapped := otelmodel.WrapImage(m, otelmodel.Config{TracerProvider: p})
+			res, err := wrapped.Generate(ctx, ai.ImageRequest{Model: model})
+			return res.Model, err
+		},
+	},
+	{
+		name:      "embedding",
+		operation: "embeddings",
+		call: func(ctx context.Context, p *provider, m wholeModel, model string) (string, error) {
+			wrapped := otelmodel.WrapEmbedding(m, otelmodel.Config{TracerProvider: p})
+			res, err := wrapped.Embed(ctx, ai.EmbeddingRequest{Model: model})
+			return res.Model, err
+		},
+	},
 }
 
 func TestWrapWhole(t *testing.T) {
@@ -499,8 +516,8 @@ func TestWrapWhole(t *testing.T) {
 		model         string
 		wantRequested string
 	}{
-		{"requested model", "claude-y", "claude-y"},
-		{"info id without a requested model", "", "claude-x"},
+		{name: "requested model", model: "claude-y", wantRequested: "claude-y"},
+		{name: "info id without a requested model", wantRequested: "claude-x"},
 	}
 	for _, kind := range wholeKinds {
 		for _, tt := range tests {
@@ -561,9 +578,15 @@ func TestWrapWholeErrors(t *testing.T) {
 		wantType  string
 		wantInput int64
 	}{
-		{"transient", fmt.Errorf("api: %w", ai.ErrTransient), ai.ImageResult{}, "transient", 0},
-		{"timeout", context.DeadlineExceeded, ai.ImageResult{}, "timeout", 0},
-		{"billed failure", errors.New("bad answer"), ai.ImageResult{Usage: ai.Usage{Input: 3}}, "_OTHER", 3},
+		{name: "transient", err: fmt.Errorf("api: %w", ai.ErrTransient), wantType: "transient"},
+		{name: "timeout", err: context.DeadlineExceeded, wantType: "timeout"},
+		{
+			name:      "billed failure",
+			err:       errors.New("bad answer"),
+			by:        ai.ImageResult{Usage: ai.Usage{Input: 3}},
+			wantType:  "_OTHER",
+			wantInput: 3,
+		},
 	}
 	for _, kind := range wholeKinds {
 		for _, tt := range tests {
