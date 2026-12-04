@@ -204,6 +204,18 @@ func parseTextSignature(s string) (textSignature, bool) {
 	return sig, true
 }
 
+// replayedReasoning is a reasoning item with the fields an input item
+// takes. It spares building and sorting a map for every replayed item; the
+// fields are sorted by name, as a map encodes them, so the bytes sent stay
+// the same.
+type replayedReasoning struct {
+	Content          []any  `json:"content,omitempty"`
+	EncryptedContent string `json:"encrypted_content,omitempty"`
+	ID               string `json:"id"`
+	Summary          []any  `json:"summary"`
+	Type             string `json:"type"`
+}
+
 // reasoningItem returns the reasoning item a thinking signature holds, with
 // the fields an input item takes, or false for other data (another API's).
 func reasoningItem(sig string) (json.RawMessage, bool) {
@@ -211,15 +223,14 @@ func reasoningItem(sig string) (json.RawMessage, bool) {
 	if json.Unmarshal([]byte(sig), &item) != nil || item["type"] != "reasoning" || asString(item["id"]) == "" {
 		return nil, false
 	}
-	out := map[string]any{"type": "reasoning", "id": item["id"], "summary": []any{}}
-	if s, ok := item["summary"].([]any); ok {
-		out["summary"] = s
+	out := replayedReasoning{
+		EncryptedContent: asString(item["encrypted_content"]), ID: asString(item["id"]), Summary: []any{}, Type: "reasoning",
 	}
-	if e := asString(item["encrypted_content"]); e != "" {
-		out["encrypted_content"] = e
+	if s, ok := item["summary"].([]any); ok {
+		out.Summary = s
 	}
 	if c, ok := item["content"].([]any); ok && len(c) > 0 {
-		out["content"] = c
+		out.Content = c
 	}
 	b, err := json.Marshal(out)
 	return b, err == nil
