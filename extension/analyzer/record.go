@@ -430,13 +430,15 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 	}
 	sectionHashes := make([]hashKey, len(sections))
 	var stats []SectionStat
+	var systems []systemText
 	if len(sections) > 0 {
 		stats = make([]SectionStat, len(sections))
+		systems = systemTexts(msgs)
 	}
 	for i, sec := range sections {
 		sectionHashes[i] = hashOf(hs, &sections[i])
 		stats[i] = SectionStat{Name: sec.Name, Tokens: textTokens(sec.Text)}
-		stats[i].Message, stats[i].Location = locateSection(msgs, sec.Text)
+		stats[i].Message, stats[i].Location = locateSection(systems, sec.Text)
 	}
 	var respHash hashKey
 	if resp != nil {
@@ -909,15 +911,33 @@ func byName[T poolValue](p pool[T], hashes []string, name func(T) string) (map[s
 	return m, order
 }
 
-// locateSection finds the system message holding text: the first one when
-// it is the prefix, else the latest one, which a change appended.
-func locateSection(msgs []ai.Message, text string) (int, SectionLocation) {
-	if len(msgs) > 0 && msgs[0].Role == ai.RoleSystem && strings.Contains(msgs[0].Text(), text) {
+// systemText is the text of a system message of a request.
+type systemText struct {
+	index int // of the message in the request
+	text  string
+}
+
+// systemTexts returns the texts of the system messages of msgs, in order,
+// joined once for all the sections located in them.
+func systemTexts(msgs []ai.Message) []systemText {
+	var texts []systemText
+	for i, m := range msgs {
+		if m.Role == ai.RoleSystem {
+			texts = append(texts, systemText{index: i, text: m.Text()})
+		}
+	}
+	return texts
+}
+
+// locateSection finds the system message holding text: the first message
+// when it is the prefix, else the latest one, which a change appended.
+func locateSection(systems []systemText, text string) (int, SectionLocation) {
+	if len(systems) > 0 && systems[0].index == 0 && strings.Contains(systems[0].text, text) {
 		return 0, SectionInPrefix
 	}
-	for i := len(msgs) - 1; i > 0; i-- {
-		if msgs[i].Role == ai.RoleSystem && strings.Contains(msgs[i].Text(), text) {
-			return i, SectionAppended
+	for _, s := range slices.Backward(systems) {
+		if s.index > 0 && strings.Contains(s.text, text) {
+			return s.index, SectionAppended
 		}
 	}
 	return -1, SectionMissing
