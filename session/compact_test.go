@@ -253,7 +253,7 @@ func TestQueuedCompact(t *testing.T) {
 		}
 		evs = append(evs, ev)
 	}
-	compactions := 0
+	var compactions int
 	for _, e := range evs {
 		if e.Kind == agent.Compacted {
 			compactions++
@@ -293,7 +293,7 @@ func TestRecoveryEquivalenceWithCompaction(t *testing.T) {
 	// Answer from the last message, not from how many replies the
 	// request holds: compaction removes replies.
 	next := func(req ai.ChatRequest) (ai.Message, error) {
-		n := 0
+		var n int
 		if last := req.Messages[len(req.Messages)-1]; last.Role == ai.RoleTool {
 			n, _ = strconv.Atoi(strings.TrimPrefix(last.ToolCallID, "c"))
 		}

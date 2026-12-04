@@ -17,7 +17,7 @@ func BenchmarkPath(b *testing.B) {
 	ctx := context.Background()
 	for _, steps := range []int{100, 1_600} {
 		s := memstore.New()
-		parent := ""
+		var parent string
 		for i := range steps {
 			id := fmt.Sprint("s", i)
 			step := session.Step{ID: id, ParentID: parent, Kind: session.KindCustom, Body: json.RawMessage(`{}`), Time: time.Unix(0, 0).UTC()}

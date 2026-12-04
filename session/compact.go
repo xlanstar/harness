@@ -47,7 +47,7 @@ func (s State) CompactionID() string { return s.compactionID }
 // ContextTokens estimates the size of the context: the usage reported by
 // the last assistant message plus an estimate of everything after it.
 func (s State) ContextTokens() int {
-	estimateFrom, tokens := 0, 0
+	var estimateFrom, tokens int
 	if s.usageAnchorID != "" {
 		for i, e := range s.entries {
 			if e.id == s.usageAnchorID && e.msg.Role == ai.RoleAssistant {

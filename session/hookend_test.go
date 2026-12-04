@@ -43,7 +43,7 @@ func stepIDs(steps []session.Step) []string {
 }
 
 func countKind(steps []session.Step, kind session.StepKind) int {
-	n := 0
+	var n int
 	for _, step := range steps {
 		if step.Kind == kind {
 			n++

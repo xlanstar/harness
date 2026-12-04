@@ -342,7 +342,7 @@ func TestConfigAndLoadoutDiff(t *testing.T) {
 	}
 
 	// Config follows the branch: reopening at the first answer brings back the defaults.
-	firstHead := ""
+	var firstHead string
 	for _, step := range stepsOf(t, st) {
 		if step.Kind == session.KindSettled {
 			firstHead = step.ID

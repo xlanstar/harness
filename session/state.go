@@ -415,7 +415,7 @@ func (p *projector) startTurn(id string) {
 // stopTurnIfSuspended ends the turn when every call of the last batch is
 // answered or suspended and at least one is suspended: the run stops there.
 func (p *projector) stopTurnIfSuspended() {
-	isSuspended := false
+	var isSuspended bool
 	for _, callID := range p.batchCallIDs {
 		switch p.calls[callID].batchCall.Status {
 		case agent.CallDone:
@@ -606,7 +606,7 @@ func (l Loadout) withDiff(body LoadoutBody) Loadout {
 		loadout.Sections = setSection(loadout.Sections, section)
 	}
 	for _, decl := range body.Tools {
-		replaced := false
+		var replaced bool
 		for i := range loadout.Tools {
 			if loadout.Tools[i].Name == decl.Name {
 				loadout.Tools[i], replaced = decl, true
@@ -685,7 +685,7 @@ func (p *projector) applyCompaction(id string, body CompactionBody) {
 	p.addUsageOutsideLoop(body.Usage)
 	var kept []entry
 	if body.FirstKeptID != "" {
-		isKept := false
+		var isKept bool
 		for _, e := range p.entries {
 			if e.kind == entryLoadout || e.kind == entrySummary {
 				continue

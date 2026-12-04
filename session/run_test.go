@@ -420,7 +420,7 @@ func TestNestedExecuteTool(t *testing.T) {
 	if u := sess.State().Usage.Output; u != 7 {
 		t.Fatalf("nested usage = %d", u)
 	}
-	nested := 0
+	var nested int
 	for _, e := range evs {
 		if e.Kind == agent.ToolDone && e.ParentCallID == "c1" {
 			nested++

@@ -18,7 +18,7 @@ func BenchmarkOpen(b *testing.B) {
 			// Written directly: appending would fsync every step.
 			dir := b.TempDir()
 			var file bytes.Buffer
-			parent := ""
+			var parent string
 			for i := range steps {
 				id := fmt.Sprint("s", i)
 				line, err := json.Marshal(step(id, parent))
@@ -54,8 +54,8 @@ func BenchmarkAppend(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer closeStore(b, s)
-	parent := ""
-	i := 0
+	var parent string
+	var i int
 	b.ReportAllocs()
 	for b.Loop() {
 		id := fmt.Sprint("s", i)
