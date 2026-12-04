@@ -2,6 +2,7 @@ package openairesponses
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"slices"
 	"strings"
 
@@ -224,20 +225,28 @@ type replayedReasoning struct {
 // reasoningItem returns the reasoning item a thinking signature holds, with
 // the fields an input item takes, or false for other data (another API's).
 func reasoningItem(sig string) (json.RawMessage, bool) {
-	var item map[string]any
-	if json.Unmarshal([]byte(sig), &item) != nil {
+	// Decoded into a struct rather than a map: v2 matches names exactly, as
+	// a map would, without allocating an entry per field.
+	var item struct {
+		Type             string `json:"type"`
+		ID               any    `json:"id"`
+		EncryptedContent any    `json:"encrypted_content"`
+		Summary          any    `json:"summary"`
+		Content          any    `json:"content"`
+	}
+	if jsonv2.Unmarshal([]byte(sig), &item) != nil {
 		return nil, false
 	}
-	if item["type"] != "reasoning" || asString(item["id"]) == "" {
+	if item.Type != "reasoning" || asString(item.ID) == "" {
 		return nil, false
 	}
 	out := replayedReasoning{
-		EncryptedContent: asString(item["encrypted_content"]), ID: asString(item["id"]), Summary: []any{}, Type: "reasoning",
+		EncryptedContent: asString(item.EncryptedContent), ID: asString(item.ID), Summary: []any{}, Type: "reasoning",
 	}
-	if s, ok := item["summary"].([]any); ok {
+	if s, ok := item.Summary.([]any); ok {
 		out.Summary = s
 	}
-	if c, ok := item["content"].([]any); ok && len(c) > 0 {
+	if c, ok := item.Content.([]any); ok && len(c) > 0 {
 		out.Content = c
 	}
 	b, err := json.Marshal(out)
