@@ -276,9 +276,13 @@ func TestModel_Stream_key(t *testing.T) {
 		key      func(context.Context) string
 		expected string
 	}{
-		{"from ctx", func(ctx context.Context) string { s, _ := ctx.Value(keyCtx{}).(string); return s }, "conv/step-1"},
-		{"empty key", func(context.Context) string { return "" }, ""},
-		{"no key func", nil, ""},
+		{
+			name:     "from ctx",
+			key:      func(ctx context.Context) string { s, _ := ctx.Value(keyCtx{}).(string); return s },
+			expected: "conv/step-1",
+		},
+		{name: "empty key", key: func(context.Context) string { return "" }},
+		{name: "no key func"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -644,9 +648,13 @@ func TestUnaryCalls_key(t *testing.T) {
 		key      func(context.Context) string
 		expected string
 	}{
-		{"from ctx", func(ctx context.Context) string { s, _ := ctx.Value(keyCtx{}).(string); return s }, "conv/step-1"},
-		{"empty key", func(context.Context) string { return "" }, ""},
-		{"no key func", nil, ""},
+		{
+			name:     "from ctx",
+			key:      func(ctx context.Context) string { s, _ := ctx.Value(keyCtx{}).(string); return s },
+			expected: "conv/step-1",
+		},
+		{name: "empty key", key: func(context.Context) string { return "" }},
+		{name: "no key func"},
 	}
 	for _, uc := range unaryCalls {
 		for _, tt := range tests {
@@ -773,21 +781,21 @@ func TestUnaryCalls_billedFailure(t *testing.T) {
 			name: "classify",
 			call: func(ctx context.Context, c *proxy.Client) (billing, error) {
 				result, err := c.ClassifierModel(classifierInfo).Classify(ctx, classifierReq)
-				return billing{result.Usage, result.Provider, result.Model}, err
+				return billing{usage: result.Usage, provider: result.Provider, model: result.Model}, err
 			},
 		},
 		{
 			name: "generate",
 			call: func(ctx context.Context, c *proxy.Client) (billing, error) {
 				result, err := c.ImageModel(imageInfo).Generate(ctx, imageReq)
-				return billing{result.Usage, result.Provider, result.Model}, err
+				return billing{usage: result.Usage, provider: result.Provider, model: result.Model}, err
 			},
 		},
 		{
 			name: "embed",
 			call: func(ctx context.Context, c *proxy.Client) (billing, error) {
 				result, err := c.EmbeddingModel(embeddingInfo).Embed(ctx, embeddingReq)
-				return billing{result.Usage, result.Provider, result.Model}, err
+				return billing{usage: result.Usage, provider: result.Provider, model: result.Model}, err
 			},
 		},
 	}

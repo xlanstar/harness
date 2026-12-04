@@ -18,12 +18,12 @@ func TestError_Unwrap(t *testing.T) {
 		code     string
 		expected error
 	}{
-		{proxy.CodeContextOverflow, ai.ErrContextOverflow},
-		{proxy.CodeTransient, ai.ErrTransient},
-		{proxy.CodeRefused, ai.ErrRefused},
-		{proxy.CodeUpstream, nil},
-		{proxy.CodeQuotaExceeded, nil},
-		{"custom_code", nil},
+		{code: proxy.CodeContextOverflow, expected: ai.ErrContextOverflow},
+		{code: proxy.CodeTransient, expected: ai.ErrTransient},
+		{code: proxy.CodeRefused, expected: ai.ErrRefused},
+		{code: proxy.CodeUpstream},
+		{code: proxy.CodeQuotaExceeded},
+		{code: "custom_code"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
@@ -53,11 +53,31 @@ func TestCodeOf(t *testing.T) {
 		code     string
 		sentinel error
 	}{
-		{"context overflow", fmt.Errorf("prompt too long: %w", ai.ErrContextOverflow), proxy.CodeContextOverflow, ai.ErrContextOverflow},
-		{"transient", fmt.Errorf("%w: 529", ai.ErrTransient), proxy.CodeTransient, ai.ErrTransient},
-		{"refused", fmt.Errorf("%w: the model refused to answer", ai.ErrRefused), proxy.CodeRefused, ai.ErrRefused},
-		{"refused and transient", errors.Join(ai.ErrTransient, ai.ErrRefused), proxy.CodeRefused, ai.ErrRefused},
-		{"other", errors.New("invalid api key"), proxy.CodeUpstream, nil},
+		{
+			name:     "context overflow",
+			err:      fmt.Errorf("prompt too long: %w", ai.ErrContextOverflow),
+			code:     proxy.CodeContextOverflow,
+			sentinel: ai.ErrContextOverflow,
+		},
+		{
+			name:     "transient",
+			err:      fmt.Errorf("%w: 529", ai.ErrTransient),
+			code:     proxy.CodeTransient,
+			sentinel: ai.ErrTransient,
+		},
+		{
+			name:     "refused",
+			err:      fmt.Errorf("%w: the model refused to answer", ai.ErrRefused),
+			code:     proxy.CodeRefused,
+			sentinel: ai.ErrRefused,
+		},
+		{
+			name:     "refused and transient",
+			err:      errors.Join(ai.ErrTransient, ai.ErrRefused),
+			code:     proxy.CodeRefused,
+			sentinel: ai.ErrRefused,
+		},
+		{name: "other", err: errors.New("invalid api key"), code: proxy.CodeUpstream},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -81,9 +101,23 @@ func TestError_JSON(t *testing.T) {
 		json     string
 		expected time.Duration // after the round trip
 	}{
-		{"no wait", proxy.Error{Code: proxy.CodeTransient, Message: "busy"}, `{"code":"transient_error","message":"busy"}`, 0},
-		{"rounded up", proxy.Error{Code: proxy.CodeTransient, RetryAfter: 1500 * time.Microsecond}, `{"code":"transient_error","message":"","retry_after_ms":2}`, 2 * time.Millisecond},
-		{"excessive", proxy.Error{Code: proxy.CodeTransient, RetryAfter: math.MaxInt64}, `{"code":"transient_error","message":"","retry_after_ms":9223372036855}`, math.MaxInt64},
+		{
+			name: "no wait",
+			err:  proxy.Error{Code: proxy.CodeTransient, Message: "busy"},
+			json: `{"code":"transient_error","message":"busy"}`,
+		},
+		{
+			name:     "rounded up",
+			err:      proxy.Error{Code: proxy.CodeTransient, RetryAfter: 1500 * time.Microsecond},
+			json:     `{"code":"transient_error","message":"","retry_after_ms":2}`,
+			expected: 2 * time.Millisecond,
+		},
+		{
+			name:     "excessive",
+			err:      proxy.Error{Code: proxy.CodeTransient, RetryAfter: math.MaxInt64},
+			json:     `{"code":"transient_error","message":"","retry_after_ms":9223372036855}`,
+			expected: math.MaxInt64,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
