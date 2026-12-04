@@ -183,7 +183,6 @@ func AuxModel(ctx context.Context, purpose string, m ai.ChatModel) ai.ChatModel 
 	return auxModel{model: m, stream: stream}
 }
 
-// auxModel is a model returned by AuxModel.
 type auxModel struct {
 	model  ai.ChatModel
 	stream agent.ModelFunc

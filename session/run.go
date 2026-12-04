@@ -232,7 +232,8 @@ func (r *runner) execute() {
 	}
 }
 
-// runLoop runs the agent loop from the end of the Path.
+// runLoop continues the agent loop where the Path ends. A turn a model
+// error ended only lacks its Settled, so it fails without calling the model.
 func (r *runner) runLoop(st State) (agent.Outcome, error) {
 	start, kind := planStart(st)
 	if kind == startFailed {
@@ -252,7 +253,8 @@ func (r *runner) runLoop(st State) (agent.Outcome, error) {
 	return loop.Run(r.ctx, start)
 }
 
-// exitIfNothingToDo ends the run early when there is nothing to do.
+// exitIfNothingToDo emits the Done of a run with nothing to do at st and
+// reports whether it did.
 func (r *runner) exitIfNothingToDo(st State) bool {
 	switch _, kind := planStart(st); kind {
 	case startSettled:
