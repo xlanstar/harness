@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xlanstar/harness/extension/internal/size"
 
@@ -156,12 +157,17 @@ func page(in args, data []byte) (string, error) {
 	for range start {
 		rest = rest[bytes.IndexByte(rest, '\n')+1:] // start < total: the newline exists
 	}
-	next := func() string {
+	// Lines are written from data: a string per line cost an allocation
+	// for every line shown.
+	next := func() []byte {
 		line := rest
 		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
 			line, rest = rest[:i], rest[i+1:]
 		}
-		return strings.ToValidUTF8(string(line), "\uFFFD")
+		if !utf8.Valid(line) {
+			line = bytes.ToValidUTF8(line, []byte("\uFFFD"))
+		}
+		return line
 	}
 
 	var b strings.Builder
@@ -180,7 +186,7 @@ func page(in args, data []byte) (string, error) {
 		if shown > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(line)
+		b.Write(line)
 		shown++
 	}
 	first, last := start+1, start+shown
