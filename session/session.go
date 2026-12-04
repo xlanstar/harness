@@ -155,7 +155,10 @@ var errEmptyPurpose = errors.New("session: AuxModel: empty purpose")
 // Middleware tells these calls from the agent's by a non-empty Purpose.
 // The calls can run at the same time as each other and the agent's (from
 // parallel tools, or from Session.Context during a Run), so the middleware
-// must be safe for concurrent calls.
+// must be safe for concurrent calls. Concurrent calls with one purpose
+// that follow the same step carry the same StepInfo, so whatever keys
+// calls by it (such as llmproxy's idempotency key) cannot tell them apart:
+// give them distinct purposes, or keys of their own (llmproxy.Models.Key).
 //
 // Outside a session AuxModel returns m. An empty purpose is a caller bug:
 // every call of the returned model fails, inside a session or not.

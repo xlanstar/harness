@@ -38,9 +38,17 @@
 // An auxiliary call an extension makes through session.AuxModel, such as
 // compact.Model's summary, is keyed too. It may follow the same step as
 // the agent's call after it, so its purpose (agent.StepInfo.Purpose) goes
-// between Scope and the step: the proxy neither replays the summary as
-// the agent's answer nor refuses the agent's call while the summary runs. The agent's own calls
-// have no purpose and keep the key Scope/step.
+// between Scope and the step: the proxy neither replays the summary as the
+// agent's answer nor refuses the agent's call while the summary runs. The
+// agent's own calls have no purpose and keep the key Scope/step.
+//
+// Two concurrent auxiliary calls with the same purpose that follow the
+// same step share a key: compact.Compactor.Now during a run, at the head
+// the automatic compaction summarizes at, or a tool that makes two
+// parallel AuxModel calls with one purpose. The proxy answers one from
+// the record of the other when their requests are alike, and refuses it
+// (proxy.CodeInProgress) while the other runs; such calls need distinct
+// purposes, or a Models.Key that tells them apart.
 //
 // A classifier, image or embedding call made by a tool is keyed by the
 // tool call's step (agent.StepFrom): a tool that makes more than one such
