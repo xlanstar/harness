@@ -117,6 +117,26 @@ func TestTruncatorMiddleware_CutInsideALine(t *testing.T) {
 	}
 }
 
+func TestTruncatorMiddleware_TextParts(t *testing.T) {
+	image := ai.Part{Type: ai.PartImage, MediaType: "image/png", Data: []byte{1}}
+	next := func(context.Context, agent.Call) agent.Result {
+		return agent.Result{Content: []ai.Part{
+			ai.TextPart(strings.Repeat("a\n", 6)),
+			image,
+			ai.TextPart(strings.Repeat("b\n", 6)),
+		}}
+	}
+	tr := toolresult.Truncator{MaxLines: 10}
+
+	got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Content
+
+	wantText := strings.Repeat("a\n", 6) + strings.Repeat("b\n", 4) +
+		"[output truncated: showing the first 10 of 12 lines (20 of 24 bytes)]"
+	if len(got) != 2 || got[0].Text != wantText || got[1].Type != ai.PartImage {
+		t.Fatalf("content = %+v, want the text %q and the image", got, wantText)
+	}
+}
+
 func FuzzTruncatorMiddleware(f *testing.F) {
 	f.Add("aaaaaaaaaé", false)
 	f.Add("éaaaaaaaaaaa", true)

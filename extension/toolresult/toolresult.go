@@ -5,7 +5,6 @@ package toolresult
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -49,11 +48,12 @@ func (t Truncator) Middleware() agent.ToolMiddleware {
 			if res.Suspend != nil {
 				return res
 			}
-			full := res.Text()
-			kept, info, truncated := t.cut(full)
-			if !truncated {
+			size, lines := measure(res.Content)
+			if maxBytes, maxLines := t.limits(); size <= maxBytes && lines <= maxLines {
 				return res
 			}
+			full := text(res.Content)
+			kept, info := t.cut(full, lines)
 			note := t.note(ctx, call, full, info)
 			text := kept + "\n" + note
 			if t.KeepTail {
@@ -98,41 +98,92 @@ func (t Truncator) limits() (maxBytes, maxLines int) {
 	return maxBytes, maxLines
 }
 
-func (t Truncator) cut(s string) (kept, info string, truncated bool) {
+// measure returns the size and the number of lines of the text of parts,
+// without joining it: most results are within the limits, and joining
+// would copy every one of them. A final newline ends the last line rather
+// than starting an empty one.
+func measure(parts []ai.Part) (size, lines int) {
+	newlines, endsWithNewline := 0, false
+	for _, p := range parts {
+		if p.Type != ai.PartText || p.Text == "" {
+			continue
+		}
+		size += len(p.Text)
+		newlines += strings.Count(p.Text, "\n")
+		endsWithNewline = p.Text[len(p.Text)-1] == '\n'
+	}
+	lines = newlines
+	if !endsWithNewline {
+		lines++
+	}
+	return size, lines
+}
+
+// text returns the text of parts as agent.Result.Text does, but returns the
+// usual single text part as it is: a result being cut is large, and
+// copying it is most of the cost of cutting it.
+func text(parts []ai.Part) string {
+	single := -1
+	for i, p := range parts {
+		if p.Type != ai.PartText {
+			continue
+		}
+		if single >= 0 {
+			return ai.PartsText(parts)
+		}
+		single = i
+	}
+	if single < 0 {
+		return ""
+	}
+	return parts[single].Text
+}
+
+// cut keeps the lines of s that fit in the limits, which s, of lines
+// lines, exceeds. The kept lines are a prefix (or, with KeepTail, a suffix)
+// of s, so they are sliced from it rather than split and joined again.
+func (t Truncator) cut(s string, lines int) (kept, info string) {
 	maxBytes, maxLines := t.limits()
-	lines := strings.SplitAfter(s, "\n")
-	if n := len(lines); n > 1 && lines[n-1] == "" {
-		lines = lines[:n-1]
-	}
-	if len(s) <= maxBytes && len(lines) <= maxLines {
-		return s, "", false
-	}
-	var keptLines []string
-	size := 0
-	for i := range lines {
-		line := lines[i]
-		if t.KeepTail {
-			line = lines[len(lines)-1-i]
-		}
-		if len(keptLines) == maxLines || size+len(line) > maxBytes {
-			if len(keptLines) == 0 { // a single huge line: cut inside it
-				line = clip(line, maxBytes, t.KeepTail)
-				keptLines = append(keptLines, line)
-				size += len(line)
+	start, end, keptLines := 0, 0, 0
+	if t.KeepTail {
+		start = len(s)
+		for start > 0 {
+			lineStart := strings.LastIndexByte(s[:start-1], '\n') + 1
+			if keptLines == maxLines || len(s)-lineStart > maxBytes {
+				if keptLines == 0 { // a single huge line: cut inside it
+					start = len(s) - len(clip(s[lineStart:], maxBytes, true))
+					keptLines++
+				}
+				break
 			}
-			break
+			start = lineStart
+			keptLines++
 		}
-		keptLines = append(keptLines, line)
-		size += len(line)
+		end = len(s)
+	} else {
+		for end < len(s) {
+			lineEnd := len(s)
+			if i := strings.IndexByte(s[end:], '\n'); i >= 0 {
+				lineEnd = end + i + 1
+			}
+			if keptLines == maxLines || lineEnd > maxBytes {
+				if keptLines == 0 { // a single huge line: cut inside it
+					end = len(clip(s[:lineEnd], maxBytes, false))
+					keptLines++
+				}
+				break
+			}
+			end = lineEnd
+			keptLines++
+		}
 	}
 	which := "first"
 	if t.KeepTail {
-		slices.Reverse(keptLines)
 		which = "last"
 	}
 	info = fmt.Sprintf("showing the %s %d of %d lines (%d of %d bytes)",
-		which, len(keptLines), len(lines), size, len(s))
-	return strings.TrimSuffix(strings.Join(keptLines, ""), "\n"), info, true
+		which, keptLines, lines, end-start, len(s))
+	return strings.TrimSuffix(s[start:end], "\n"), info
 }
 
 // clip cuts s to at most maxBytes without splitting a UTF-8 sequence. Only
