@@ -46,18 +46,26 @@ var responseStream = sse(
 	`{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"Think"}`,
 	`{"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":1}`,
 	`{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"more"}`,
-	`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Think"},{"type":"summary_text","text":"more"}]}}`,
-	`{"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
+	`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1",`+
+		`"summary":[{"type":"summary_text","text":"Think"},{"type":"summary_text","text":"more"}]}}`,
+	`{"type":"response.output_item.added","output_index":1,`+
+		`"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
 	`{"type":"response.output_text.delta","output_index":1,"delta":"Hel"}`,
 	`{"type":"response.output_text.delta","output_index":1,"delta":"lo"}`,
-	`{"type":"response.output_item.done","output_index":1,"item":{"type":"message","id":"msg_1","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Hello"}]}}`,
-	`{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"echo","arguments":""}}`,
+	`{"type":"response.output_item.done","output_index":1,"item":{"type":"message","id":"msg_1","role":"assistant",`+
+		`"phase":"commentary","content":[{"type":"output_text","text":"Hello"}]}}`,
+	`{"type":"response.output_item.added","output_index":2,`+
+		`"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"echo","arguments":""}}`,
 	`{"type":"response.function_call_arguments.delta","output_index":2,"delta":"{\"text\":"}`,
 	`{"type":"response.function_call_arguments.done","output_index":2,"arguments":"{\"text\":\"x\"}"}`,
-	`{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"echo","arguments":"{\"text\":\"x\"}"}}`,
+	`{"type":"response.output_item.done","output_index":2,`+
+		`"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"echo","arguments":"{\"text\":\"x\"}"}}`,
 	`{"type":"response.output_item.added","output_index":3,"item":{"type":"web_search_call","id":"ws_1"}}`,
 	// Azure sends the encrypted content only in the completed response.
-	`{"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"gpt-5.5-2026","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"ENC"}],"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":5}}}}`,
+	`{"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"gpt-5.5-2026",`+
+		`"output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"ENC"}],`+
+		`"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},`+
+		`"output_tokens":7,"output_tokens_details":{"reasoning_tokens":5}}}}`,
 )
 
 // requestBody returns the JSON request body for req.
@@ -109,11 +117,13 @@ func TestStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.Content) != 3 || msg.StopReason != ai.StopToolUse || msg.Model != "gpt-5.5-2026" || msg.Provider != testProvider {
+	if len(msg.Content) != 3 || msg.StopReason != ai.StopToolUse ||
+		msg.Model != "gpt-5.5-2026" || msg.Provider != testProvider {
 		t.Fatalf("msg = %+v", msg)
 	}
 	think, text := msg.Content[0], msg.Content[1]
-	if think.Type != ai.PartThinking || think.Text != "Think\n\nmore" || !strings.Contains(think.Signature, `"encrypted_content":"ENC"`) {
+	if think.Type != ai.PartThinking || think.Text != "Think\n\nmore" ||
+		!strings.Contains(think.Signature, `"encrypted_content":"ENC"`) {
 		t.Fatalf("thinking = %+v", think)
 	}
 	if text.Text != "Hello" || text.Signature != `{"v":1,"id":"msg_1","phase":"commentary"}` {
@@ -126,14 +136,18 @@ func TestStream(t *testing.T) {
 		t.Fatalf("usage = %+v", u)
 	}
 
-	if jsonString(got["reasoning"]) != `{"effort":"high","summary":"auto"}` || jsonString(got["include"]) != `["reasoning.encrypted_content"]` ||
+	if jsonString(got["reasoning"]) != `{"effort":"high","summary":"auto"}` ||
+		jsonString(got["include"]) != `["reasoning.encrypted_content"]` ||
 		got["store"] != false || got["max_output_tokens"] != 16.0 || got["stream"] != true {
 		t.Errorf("request = %s", jsonString(got))
 	}
-	if jsonString(got["input"]) != `[{"content":"sys","role":"developer"},{"content":[{"text":"hi","type":"input_text"}],"role":"user"}]` {
+	wantInput := `[{"content":"sys","role":"developer"},{"content":[{"text":"hi","type":"input_text"}],"role":"user"}]`
+	if jsonString(got["input"]) != wantInput {
 		t.Errorf("input = %s", jsonString(got["input"]))
 	}
-	if jsonString(got["tools"]) != `[{"name":"echo","parameters":{"properties":{"text":{"type":"string"}},"type":"object"},"strict":false,"type":"function"}]` {
+	wantTools := `[{"name":"echo","parameters":{"properties":{"text":{"type":"string"}},"type":"object"},` +
+		`"strict":false,"type":"function"}]`
+	if jsonString(got["tools"]) != wantTools {
 		t.Errorf("tools = %s", jsonString(got["tools"]))
 	}
 
@@ -146,7 +160,8 @@ func TestStream(t *testing.T) {
 	}
 	want := `[{"content":[{"text":"hi","type":"input_text"}],"role":"user"},` +
 		`{"encrypted_content":"ENC","id":"rs_1","summary":[],"type":"reasoning"},` +
-		`{"content":[{"annotations":[],"text":"Hello","type":"output_text"}],"id":"msg_1","phase":"commentary","role":"assistant","status":"completed","type":"message"},` +
+		`{"content":[{"annotations":[],"text":"Hello","type":"output_text"}],"id":"msg_1",` +
+		`"phase":"commentary","role":"assistant","status":"completed","type":"message"},` +
 		`{"arguments":"{\"text\":\"x\"}","call_id":"call_1","id":"fc_1","name":"echo","type":"function_call"},` +
 		`{"call_id":"call_1","output":"x","type":"function_call_output"}]`
 	if got := input(m); got != want {
@@ -163,7 +178,11 @@ func TestStream(t *testing.T) {
 }
 
 func TestReplayRules(t *testing.T) {
-	reasoning := ai.Part{Type: ai.PartThinking, Text: "t", Signature: `{"type":"reasoning","id":"rs_1","summary":[],"status":null}`}
+	reasoning := ai.Part{
+		Type:      ai.PartThinking,
+		Text:      "t",
+		Signature: `{"type":"reasoning","id":"rs_1","summary":[],"status":null}`,
+	}
 	img := ai.Part{Type: ai.PartImage, MediaType: "image/png", Data: []byte("x")}
 	call := ai.ToolCall{ID: "toolu_01.x", Name: "shot", Args: json.RawMessage(`{}`)}
 	in := jsonString(requestBody(t, newModel("gpt-5.5"), ai.ChatRequest{Messages: []ai.Message{
@@ -172,7 +191,12 @@ func TestReplayRules(t *testing.T) {
 		// aborted reply, are not replayed.
 		{Role: ai.RoleAssistant, Provider: testProvider, Content: []ai.Part{reasoning}},
 		ai.UserText("b"),
-		{Role: ai.RoleAssistant, Provider: testProvider, StopReason: ai.StopAborted, Content: []ai.Part{reasoning, ai.TextPart("x")}},
+		{
+			Role:       ai.RoleAssistant,
+			Provider:   testProvider,
+			StopReason: ai.StopAborted,
+			Content:    []ai.Part{reasoning, ai.TextPart("x")},
+		},
 		// Another API's signature and a foreign tool call ID.
 		{Role: ai.RoleAssistant, Provider: testProvider, Content: []ai.Part{
 			{Type: ai.PartThinking, Text: "t", Signature: `[{"type":"reasoning.text","text":"t"}]`},
@@ -183,7 +207,9 @@ func TestReplayRules(t *testing.T) {
 	if strings.Contains(in, "rs_1") || strings.Contains(in, "reasoning.text") {
 		t.Errorf("reasoning replayed: %s", in)
 	}
-	if strings.Count(in, `"call_id":"toolu_01_x"`) != 2 || !strings.Contains(in, `"output":[{"text":"shot","type":"input_text"},{"detail":"auto","image_url":"data:image/png;base64,eA==","type":"input_image"}]`) {
+	wantOutput := `"output":[{"text":"shot","type":"input_text"},` +
+		`{"detail":"auto","image_url":"data:image/png;base64,eA==","type":"input_image"}]`
+	if strings.Count(in, `"call_id":"toolu_01_x"`) != 2 || !strings.Contains(in, wantOutput) {
 		t.Errorf("tool call = %s", in)
 	}
 }
@@ -209,7 +235,9 @@ func TestDocuments(t *testing.T) {
 			pdf, {Type: ai.PartDocument, MediaType: "application/pdf", URL: "https://x/a.pdf"}, ai.TextPart("compare"),
 		}},
 		{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &call}}},
-		{Role: ai.RoleTool, ToolCallID: "c1", Content: []ai.Part{{Type: ai.PartDocument, MediaType: "application/pdf", Data: []byte("x"), Name: "q3.pdf"}}},
+		{Role: ai.RoleTool, ToolCallID: "c1", Content: []ai.Part{
+			{Type: ai.PartDocument, MediaType: "application/pdf", Data: []byte("x"), Name: "q3.pdf"},
+		}},
 	}})["input"])
 	for _, want := range []string{
 		`{"file_data":"data:application/pdf;base64,eA==","filename":"document.pdf","type":"input_file"}`,
@@ -238,7 +266,8 @@ func TestReasoningEffort(t *testing.T) {
 		{"gpt-5", ai.ThinkingMinimal, `{"effort":"minimal","summary":"auto"}`},
 		{"gpt-6-astra", ai.ThinkingMinimal, `{"effort":"low","summary":"auto"}`},
 	} {
-		if got := jsonString(requestBody(t, newModel(tc.id), ai.ChatRequest{Thinking: tc.t})["reasoning"]); got != tc.want {
+		got := jsonString(requestBody(t, newModel(tc.id), ai.ChatRequest{Thinking: tc.t})["reasoning"])
+		if got != tc.want {
 			t.Errorf("%s %q: reasoning = %s, want %s", tc.id, tc.t, got, tc.want)
 		}
 	}
@@ -312,7 +341,13 @@ func checkRateLimited(t *testing.T, err error) {
 	if !ok || !errors.Is(err, ai.ErrTransient) {
 		t.Fatalf("err = %v, want a transient ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: 429, Code: "rate_limit_exceeded", Message: "slow down", RetryAfter: 1500 * time.Millisecond}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     429,
+		Code:       "rate_limit_exceeded",
+		Message:    "slow down",
+		RetryAfter: 1500 * time.Millisecond,
+	}
 	got := *apiErr
 	got.Err = nil
 	if apiErr.Err == nil || got != want {
@@ -322,24 +357,41 @@ func checkRateLimited(t *testing.T, err error) {
 
 func TestStreamErrors(t *testing.T) {
 	completed := func(status, reason string) string {
-		return sse(`{"type":"response.completed","response":{"status":"` + status + `","incomplete_details":{"reason":"` + reason + `"},"output":[],"usage":{}}}`)
+		return sse(`{"type":"response.completed","response":{"status":"` + status +
+			`","incomplete_details":{"reason":"` + reason + `"},"output":[],"usage":{}}}`)
 	}
 	for name, tc := range map[string]struct {
 		body string
 		want error // nil: any error
 		stop ai.StopReason
 	}{
-		"overflow":   {sse(`{"type":"response.failed","response":{"status":"failed","error":{"code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}}}`), ai.ErrContextOverflow, ""},
-		"error":      {sse(`{"type":"error","code":"server_error","message":"boom"}`), ai.ErrTransient, ""},
-		"rate limit": {sse(`{"type":"response.failed","response":{"status":"failed","error":{"code":"rate_limit_exceeded","message":"slow down"}}}`), ai.ErrTransient, ""},
-		"truncated":  {sse(`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m"}}`), ai.ErrIncomplete, ""},
-		"filtered":   {completed("incomplete", "content_filter"), ai.ErrRefused, ""},
-		"length":     {completed("incomplete", "max_output_tokens"), nil, ai.StopLength},
-		"unfinished": {sse(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"c","name":"x"}}`) + completed("completed", ""), nil, ""},
+		"overflow": {
+			body: sse(`{"type":"response.failed","response":{"status":"failed","error":{"code":"context_length_exceeded",` +
+				`"message":"Your input exceeds the context window of this model."}}}`),
+			want: ai.ErrContextOverflow,
+		},
+		"error": {body: sse(`{"type":"error","code":"server_error","message":"boom"}`), want: ai.ErrTransient},
+		"rate limit": {
+			body: sse(`{"type":"response.failed","response":{"status":"failed",` +
+				`"error":{"code":"rate_limit_exceeded","message":"slow down"}}}`),
+			want: ai.ErrTransient,
+		},
+		"truncated": {
+			body: sse(`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m"}}`),
+			want: ai.ErrIncomplete,
+		},
+		"filtered": {body: completed("incomplete", "content_filter"), want: ai.ErrRefused},
+		"length":   {body: completed("incomplete", "max_output_tokens"), stop: ai.StopLength},
+		"unfinished": {
+			body: sse(`{"type":"response.output_item.added","output_index":0,`+
+				`"item":{"type":"function_call","id":"fc_1","call_id":"c","name":"x"}}`) +
+				completed("completed", ""),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := serve(t, tc.body, nil, nil)
-			msg, err := ai.Collect((&Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL}).Stream(t.Context(), ai.ChatRequest{}))
+			m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL}
+			msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
 			switch {
 			case tc.stop != "":
 				if err != nil || msg.StopReason != tc.stop {
@@ -355,19 +407,20 @@ func TestStreamErrors(t *testing.T) {
 // A refusal is kept as the text of the reply, and fails the call with
 // ai.ErrRefused, whether it is streamed or comes only with the item.
 func TestStreamRefusal(t *testing.T) {
-	completed := `{"type":"response.completed","response":{"status":"completed","model":"gpt-5.5-2026","output":[],"usage":{"input_tokens":3,"output_tokens":2}}}`
+	completed := `{"type":"response.completed","response":{"status":"completed","model":"gpt-5.5-2026",` +
+		`"output":[],"usage":{"input_tokens":3,"output_tokens":2}}}`
+	refused := `{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1",` +
+		`"role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}}`
 	for name, body := range map[string]string{
 		"streamed": sse(
-			`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
+			`{"type":"response.output_item.added","output_index":0,`+
+				`"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}`,
 			`{"type":"response.refusal.delta","output_index":0,"delta":"I can't "}`,
 			`{"type":"response.refusal.delta","output_index":0,"delta":"help with that."}`,
-			`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}}`,
+			refused,
 			completed,
 		),
-		"item only": sse(
-			`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"refusal","refusal":"I can't help with that."}]}}`,
-			completed,
-		),
+		"item only": sse(refused, completed),
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := serve(t, body, nil, nil)
@@ -379,7 +432,8 @@ func TestStreamRefusal(t *testing.T) {
 			if !errors.Is(err, ai.ErrRefused) || errors.Is(err, ai.ErrTransient) {
 				t.Fatalf("err = %v, want ai.ErrRefused only", err)
 			}
-			if msg.Text() != "I can't help with that." || msg.Provider != testProvider || msg.Model != "gpt-5.5-2026" {
+			if msg.Text() != "I can't help with that." ||
+				msg.Provider != testProvider || msg.Model != "gpt-5.5-2026" {
 				t.Errorf("msg = %+v", msg)
 			}
 		})
@@ -416,7 +470,10 @@ func TestStream_invalidRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()
 	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x"}
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"}}
+	req := ai.ChatRequest{
+		Messages:   []ai.Message{ai.UserText("x")},
+		ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"},
+	}
 
 	_, err := ai.Collect(m.Stream(t.Context(), req))
 
@@ -459,7 +516,8 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 			Name: "answer", Schema: json.RawMessage(`{"type":"object","additionalProperties":false}`), Strict: true,
 		},
 	})
-	wantFormat := `{"format":{"name":"answer","schema":{"additionalProperties":false,"type":"object"},"strict":true,"type":"json_schema"}}`
+	wantFormat := `{"format":{"name":"answer","schema":{"additionalProperties":false,"type":"object"},` +
+		`"strict":true,"type":"json_schema"}}`
 	if got := jsonString(b["text"]); got != wantFormat {
 		t.Errorf("text = %s, want %s", got, wantFormat)
 	}

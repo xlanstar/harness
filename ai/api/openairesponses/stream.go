@@ -19,7 +19,10 @@ import (
 
 // readStream converts the events of a streamed response to chunks, ending
 // with the final chunk or an error, unless the consumer stops first.
-func (m *Model) readStream(stream *ssestream.Stream[responses.ResponseStreamEventUnion], yield func(ai.Chunk, error) bool) {
+func (m *Model) readStream(
+	stream *ssestream.Stream[responses.ResponseStreamEventUnion],
+	yield func(ai.Chunk, error) bool,
+) {
 	r := &streamReader{
 		yield:            yield,
 		started:          map[int64]ai.PartType{},
@@ -71,7 +74,13 @@ func (m *Model) readStream(stream *ssestream.Stream[responses.ResponseStreamEven
 			r.backfill(resp.Output)
 			u = responseUsage(resp.Usage)
 			var err error
-			if stop, err = m.stopReason(string(resp.Status), resp.IncompleteDetails.Reason, r.hasCalls, r.isRefused); err != nil {
+			stop, err = m.stopReason(
+				string(resp.Status),
+				resp.IncompleteDetails.Reason,
+				r.hasCalls,
+				r.isRefused,
+			)
+			if err != nil {
 				// The provider answered: who did is reported with the error.
 				if yield(ai.Chunk{Provider: m.Provider, Model: model}, nil) {
 					yield(ai.Chunk{}, err)

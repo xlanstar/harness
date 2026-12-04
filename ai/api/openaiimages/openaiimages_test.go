@@ -279,7 +279,13 @@ func checkRateLimited(t *testing.T, err error) {
 	if !ok || !errors.Is(err, ai.ErrTransient) {
 		t.Fatalf("err = %v, want a transient ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: 429, Code: "rate_limit_exceeded", Message: "slow down", RetryAfter: 1500 * time.Millisecond}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     429,
+		Code:       "rate_limit_exceeded",
+		Message:    "slow down",
+		RetryAfter: 1500 * time.Millisecond,
+	}
 	got := *apiErr
 	got.Err = nil
 	if apiErr.Err == nil || got != want {
@@ -294,13 +300,15 @@ func TestModel_Generate_refused(t *testing.T) {
 		isRefusal bool
 	}{
 		{
-			name:      "moderation blocked",
-			reply:     `{"error":{"code":"moderation_blocked","message":"Your request was rejected by the safety system.","type":"image_generation_user_error"}}`,
+			name: "moderation blocked",
+			reply: `{"error":{"code":"moderation_blocked",` +
+				`"message":"Your request was rejected by the safety system.","type":"image_generation_user_error"}}`,
 			isRefusal: true,
 		},
 		{
-			name:      "content policy violation",
-			reply:     `{"error":{"code":"content_policy_violation","message":"Your request was rejected as a result of our safety system.","type":"invalid_request_error"}}`,
+			name: "content policy violation",
+			reply: `{"error":{"code":"content_policy_violation",` +
+				`"message":"Your request was rejected as a result of our safety system.","type":"invalid_request_error"}}`,
 			isRefusal: true,
 		},
 		{

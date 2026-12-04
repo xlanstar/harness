@@ -134,11 +134,20 @@ func TestClassifier_Classify(t *testing.T) {
 	srv, bodies := classifierServer(t, map[string]string{
 		// Labels in key order: A negative, B neutral, C positive. " C"
 		// counts for C; "Hmm" is no label.
-		choiceInstruction: completion(map[string]float64{"C": 0.6, " C": 0.1, "A": 0.2, "B": 0.05, "Hmm": 0.05}), //nolint:gocritic // " C" is a token of its own
-		scoreInstruction:  completion(map[string]float64{"0": 0.25, "1": 0.5, "2": 0.25}),
-		boolInstruction:   completion(map[string]float64{"Yes": 0.8, "No": 0.2}),
+		choiceInstruction: completion(map[string]float64{
+			"C": 0.6, " C": 0.1, //nolint:gocritic // " C" is a token of its own
+			"A": 0.2, "B": 0.05, "Hmm": 0.05,
+		}),
+		scoreInstruction: completion(map[string]float64{"0": 0.25, "1": 0.5, "2": 0.25}),
+		boolInstruction:  completion(map[string]float64{"Yes": 0.8, "No": 0.2}),
 	})
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "gpt-x", Pricing: ai.Pricing{Input: 1, Output: 2}}
+	m := &Model{
+		Provider: testProvider,
+		APIKey:   "k",
+		BaseURL:  srv.URL,
+		ID:       "gpt-x",
+		Pricing:  ai.Pricing{Input: 1, Output: 2},
+	}
 
 	res, err := (&Classifier{Model: m}).Classify(t.Context(), feedbackRequest())
 	if err != nil {
@@ -151,7 +160,8 @@ func TestClassifier_Classify(t *testing.T) {
 		!isNear(mood.Probabilities["negative"], 0.2/0.95) || !isNear(mood.Confidence, wantConfidence) {
 		t.Errorf("mood = %+v", res.Answers["mood"])
 	}
-	if urgency, ok := res.Answers["urgency"].(ai.ScoreAnswer); !ok || !isNear(urgency.Score, 1) || !isNear(urgency.Confidence, 0.25) {
+	urgency, ok := res.Answers["urgency"].(ai.ScoreAnswer)
+	if !ok || !isNear(urgency.Score, 1) || !isNear(urgency.Confidence, 0.25) {
 		t.Errorf("urgency = %+v", res.Answers["urgency"])
 	}
 	if spam, ok := res.Answers["spam"].(ai.BoolAnswer); !ok || !isNear(spam.Probability, 0.8) {
@@ -176,7 +186,8 @@ func TestClassifier_Classify(t *testing.T) {
 		}
 	}
 	b := decodeBody(t, sent[1])
-	if !b.Logprobs || b.TopLogprobs != topLogprobs || b.MaxCompletionTokens != 1 || b.Stream != nil || b.StreamOptions != nil {
+	isLogprobRequest := b.Logprobs && b.TopLogprobs == topLogprobs && b.MaxCompletionTokens == 1
+	if !isLogprobRequest || b.Stream != nil || b.StreamOptions != nil {
 		t.Errorf("request = %s", sent[1])
 	}
 	var system, user string
@@ -222,9 +233,11 @@ func TestClassifier_Classify_images(t *testing.T) {
 	srv, bodies := classifierServer(t, map[string]string{boolInstruction: completion(map[string]float64{"No": 1})})
 	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-x"}
 	req := ai.ClassifierRequest{
-		State:     json.RawMessage(`{"task":"settings page"}`),
-		Images:    []ai.Part{{Type: ai.PartImage, MediaType: "image/png", Data: []byte("png")}},
-		Questions: map[string]ai.ClassifierQuestion{"broken": ai.BoolQuestion{Instructions: "broken?", True: "yes", False: "no"}},
+		State:  json.RawMessage(`{"task":"settings page"}`),
+		Images: []ai.Part{{Type: ai.PartImage, MediaType: "image/png", Data: []byte("png")}},
+		Questions: map[string]ai.ClassifierQuestion{
+			"broken": ai.BoolQuestion{Instructions: "broken?", True: "yes", False: "no"},
+		},
 	}
 
 	if _, err := (&Classifier{Model: m}).Classify(t.Context(), req); err != nil {
@@ -288,7 +301,9 @@ func TestClassifier_Classify_probabilities(t *testing.T) {
 			srv, _ := classifierServer(t, map[string]string{"Answer": completion(tt.reply)})
 			m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-x"}
 
-			res, err := (&Classifier{Model: m}).Classify(t.Context(), ai.ClassifierRequest{Questions: tt.questions, Temperature: tt.temperature})
+			req := ai.ClassifierRequest{Questions: tt.questions, Temperature: tt.temperature}
+
+			res, err := (&Classifier{Model: m}).Classify(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -301,7 +316,9 @@ func TestClassifier_Classify_probabilities(t *testing.T) {
 }
 
 func TestClassifier_Classify_errors(t *testing.T) {
-	question := map[string]ai.ClassifierQuestion{"q": ai.BoolQuestion{Instructions: "spam?", True: "spam", False: "not spam"}}
+	question := map[string]ai.ClassifierQuestion{
+		"q": ai.BoolQuestion{Instructions: "spam?", True: "spam", False: "not spam"},
+	}
 	manyCriteria := map[string]string{}
 	for i := range len(choiceLabels) + 1 {
 		manyCriteria["option"+strconv.Itoa(i)] = ""
@@ -326,8 +343,9 @@ func TestClassifier_Classify_errors(t *testing.T) {
 			wantError: "no probability to any answer label",
 		},
 		{
-			name:      "no logprobs",
-			reply:     `{"model":"o9","choices":[{"index":0,"finish_reason":"length","message":{"role":"assistant","content":"A"}}]}`,
+			name: "no logprobs",
+			reply: `{"model":"o9","choices":[{"index":0,"finish_reason":"length",` +
+				`"message":{"role":"assistant","content":"A"}}]}`,
 			req:       ai.ClassifierRequest{Questions: question},
 			wantSent:  1,
 			wantError: "no logprobs",
@@ -335,17 +353,24 @@ func TestClassifier_Classify_errors(t *testing.T) {
 		{
 			name:       "images to a text-only model",
 			isTextOnly: true,
-			req:        ai.ClassifierRequest{Images: []ai.Part{{Type: ai.PartImage, URL: "https://x/a.png"}}, Questions: question},
-			wantError:  "does not take images",
+			req: ai.ClassifierRequest{
+				Images:    []ai.Part{{Type: ai.PartImage, URL: "https://x/a.png"}},
+				Questions: question,
+			},
+			wantError: "does not take images",
 		},
 		{
-			name:      "too many choice options",
-			req:       ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{"q": ai.ChoiceQuestion{Instructions: "?", Criteria: manyCriteria}}},
+			name: "too many choice options",
+			req: ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{
+				"q": ai.ChoiceQuestion{Instructions: "?", Criteria: manyCriteria},
+			}},
 			wantError: "at most 62 options",
 		},
 		{
-			name:      "too many score levels",
-			req:       ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{"q": ai.ScoreQuestion{Instructions: "?", Levels: manyLevels}}},
+			name: "too many score levels",
+			req: ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{
+				"q": ai.ScoreQuestion{Instructions: "?", Levels: manyLevels},
+			}},
 			wantError: "at most 10 levels",
 		},
 		{

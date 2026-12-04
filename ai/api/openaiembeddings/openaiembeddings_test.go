@@ -65,10 +65,12 @@ func TestModel_Info(t *testing.T) {
 
 func TestModel_Embed(t *testing.T) {
 	// The reply lists the vectors out of order: they are placed by index.
-	m, path, sent := serve(t, http.StatusOK, reply("text-embedding-x-2026", 4, map[int][]float64{1: {0, 1}, 0: {0.5, -0.25}}))
+	vectors := map[int][]float64{1: {0, 1}, 0: {0.5, -0.25}}
+	m, path, sent := serve(t, http.StatusOK, reply("text-embedding-x-2026", 4, vectors))
 	m.Pricing = ai.Pricing{Input: 0.02}
+	req := ai.EmbeddingRequest{Model: "ignored", Input: []string{"a cat", "a dog"}, Dimensions: 2}
 
-	res, err := m.Embed(t.Context(), ai.EmbeddingRequest{Model: "ignored", Input: []string{"a cat", "a dog"}, Dimensions: 2})
+	res, err := m.Embed(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +176,13 @@ func TestModel_Embed_apiError(t *testing.T) {
 	if !ok {
 		t.Fatalf("err = %v, want an ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: 429, Code: "rate_limit_exceeded", Message: "slow down", RetryAfter: 1500 * time.Millisecond}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     429,
+		Code:       "rate_limit_exceeded",
+		Message:    "slow down",
+		RetryAfter: 1500 * time.Millisecond,
+	}
 	got := *apiErr
 	got.Err = nil
 	if got != want {

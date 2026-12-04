@@ -25,7 +25,10 @@ func benchRequest() ai.ChatRequest {
 					{Type: ai.PartToolCall, ToolCall: &call},
 				},
 			},
-			ai.Message{Role: ai.RoleTool, ToolCallID: id, ToolName: "read_file", Content: []ai.Part{ai.TextPart("package main\n\nfunc main() {}\n")}},
+			ai.Message{
+				Role: ai.RoleTool, ToolCallID: id, ToolName: "read_file",
+				Content: []ai.Part{ai.TextPart("package main\n\nfunc main() {}\n")},
+			},
 		)
 	}
 	for i := range 20 {
@@ -41,7 +44,12 @@ func benchRequest() ai.ChatRequest {
 // BenchmarkConvert builds the request of benchRequest.
 func BenchmarkConvert(b *testing.B) {
 	req := benchRequest()
-	m := &Model{Provider: testProvider, ID: "deepseek-reasoner", Reasoning: true, Compat: Compat{EmptyReasoningContent: true}}
+	m := &Model{
+		Provider:  testProvider,
+		ID:        "deepseek-reasoner",
+		Reasoning: true,
+		Compat:    Compat{EmptyReasoningContent: true},
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = m.convert(req)

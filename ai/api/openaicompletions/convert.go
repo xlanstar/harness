@@ -185,7 +185,8 @@ func userMessage(parts []ai.Part) (sdk.ChatCompletionMessageParamUnion, bool) {
 				FileData: param.NewOpt(openaiwire.MediaURL(p)), Filename: param.NewOpt(transcript.DocumentName(p)),
 			}))
 		case p.Type == ai.PartDocument:
-			content = append(content, sdk.TextContentPart(transcript.DocumentNote(p, "the API takes inline documents only").Text))
+			note := transcript.DocumentNote(p, "the API takes inline documents only")
+			content = append(content, sdk.TextContentPart(note.Text))
 		}
 	}
 	switch {

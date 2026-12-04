@@ -260,7 +260,11 @@ func (c *Classifier) params(state, overview string, images []ai.Part, q *labeled
 // the labels' log-probabilities divided by temperature. Tokens that differ
 // from a label only by surrounding space (" A") count for it; other tokens
 // do not count.
-func (c *Classifier) labelProbabilities(completion *sdk.ChatCompletion, labels []string, temperature float64) ([]float64, error) {
+func (c *Classifier) labelProbabilities(
+	completion *sdk.ChatCompletion,
+	labels []string,
+	temperature float64,
+) ([]float64, error) {
 	m := c.Model
 	if len(completion.Choices) == 0 || len(completion.Choices[0].Logprobs.Content) == 0 {
 		return nil, fmt.Errorf("%s: no logprobs in the reply; model %s may not support them", m.Provider, m.ID)

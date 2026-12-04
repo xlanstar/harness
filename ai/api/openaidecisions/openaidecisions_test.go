@@ -149,7 +149,8 @@ func TestModel_Classify(t *testing.T) {
 	}
 	wantCost := (130*0.1 + 2*1 + 30*0.01 + 4*0.2) / 1e6
 	u := res.Usage
-	if u.Input != 130 || u.CacheRead != 30 || u.CacheWrite != 4 || u.Output != 2 || u.Reasoning != 1 || !isNear(u.CostUSD, wantCost) {
+	if u.Input != 130 || u.CacheRead != 30 || u.CacheWrite != 4 ||
+		u.Output != 2 || u.Reasoning != 1 || !isNear(u.CostUSD, wantCost) {
 		t.Errorf("usage = %+v, want cost %v", u, wantCost)
 	}
 	if res.Provider != testProvider || res.Model != "gpt-6-luna-2026" {
@@ -402,7 +403,13 @@ func checkRateLimited(t *testing.T, err error) {
 	if !ok || !errors.Is(err, ai.ErrTransient) {
 		t.Fatalf("err = %v, want a transient ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: 429, Code: "rate_limit_exceeded", Message: "slow down", RetryAfter: 1500 * time.Millisecond}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     429,
+		Code:       "rate_limit_exceeded",
+		Message:    "slow down",
+		RetryAfter: 1500 * time.Millisecond,
+	}
 	got := *apiErr
 	got.Err = nil
 	if apiErr.Err == nil || got != want {

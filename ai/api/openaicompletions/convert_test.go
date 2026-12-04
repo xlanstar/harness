@@ -46,7 +46,10 @@ func TestToolResultImages(t *testing.T) {
 	c2 := ai.ToolCall{ID: "c2", Name: "shot", Args: json.RawMessage(`{}`)}
 	w := requestBody(t, &Model{ID: "x"}, ai.ChatRequest{Messages: []ai.Message{
 		ai.UserText("look"),
-		{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &c1}, {Type: ai.PartToolCall, ToolCall: &c2}}},
+		{Role: ai.RoleAssistant, Content: []ai.Part{
+			{Type: ai.PartToolCall, ToolCall: &c1},
+			{Type: ai.PartToolCall, ToolCall: &c2},
+		}},
 		{Role: ai.RoleTool, ToolCallID: "c1", Content: []ai.Part{img}},
 		{Role: ai.RoleTool, ToolCallID: "c2", Content: []ai.Part{ai.TextPart("no image")}},
 		ai.UserText("next"),
@@ -56,7 +59,9 @@ func TestToolResultImages(t *testing.T) {
 	for _, m := range msgs {
 		roles = append(roles, m.(map[string]any)["role"].(string))
 	}
-	if got := len(roles); got != 6 || roles[2] != "tool" || roles[3] != "tool" || roles[4] != "user" || roles[5] != "user" {
+	if got := len(roles); got != 6 ||
+		roles[2] != "tool" || roles[3] != "tool" ||
+		roles[4] != "user" || roles[5] != "user" {
 		t.Fatalf("roles = %v", roles)
 	}
 	if c := msgs[2].(map[string]any)["content"]; c != "(images follow)" {
@@ -74,7 +79,8 @@ func TestMaxImages(t *testing.T) {
 		{Role: ai.RoleUser, Content: []ai.Part{img, ai.TextPart("old")}},
 		{Role: ai.RoleUser, Content: []ai.Part{img, ai.TextPart("new")}},
 	}})
-	if got := jsonString(w["messages"]); strings.Count(got, `"type":"image_url"`) != 1 || !strings.Contains(got, "too many images") {
+	got := jsonString(w["messages"])
+	if strings.Count(got, `"type":"image_url"`) != 1 || !strings.Contains(got, "too many images") {
 		t.Fatalf("messages = %s", got)
 	}
 }
@@ -103,7 +109,8 @@ func TestDocuments(t *testing.T) {
 
 	// Compatible servers take no files by default.
 	got = jsonString(requestBody(t, &Model{ID: "x"}, req)["messages"])
-	if strings.Contains(got, `"type":"file"`) || !strings.Contains(got, `"content":"(document \"q3.pdf\" omitted: model does not support documents)`) {
+	note := `"content":"(document \"q3.pdf\" omitted: model does not support documents)`
+	if strings.Contains(got, `"type":"file"`) || !strings.Contains(got, note) {
 		t.Errorf("messages = %s", got)
 	}
 }
@@ -193,7 +200,8 @@ data: [DONE]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := msg.Usage; u.Input != 10 || u.CacheRead != 60 || u.CacheWrite != 30 || u.Output != 7 || u.Reasoning != 4 || u.CostUSD != 0.0042 {
+	if u := msg.Usage; u.Input != 10 || u.CacheRead != 60 || u.CacheWrite != 30 ||
+		u.Output != 7 || u.Reasoning != 4 || u.CostUSD != 0.0042 {
 		t.Fatalf("usage = %+v", u)
 	}
 	think := msg.Content[0]
@@ -243,7 +251,8 @@ func TestOpenRouterCompat(t *testing.T) {
 	})
 	cc := `"cache_control":{"type":"ephemeral"}`
 	msgs := w["messages"].([]any)
-	if m := jsonString(msgs[0]); m != `{"content":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"}],"role":"developer"}` {
+	wantSystem := `{"content":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"}],"role":"developer"}`
+	if m := jsonString(msgs[0]); m != wantSystem {
 		t.Errorf("system = %s", m)
 	}
 	if m := jsonString(msgs[3]); !strings.Contains(m, cc) || strings.Contains(jsonString(msgs[1]), cc) {
@@ -257,26 +266,33 @@ func TestOpenRouterCompat(t *testing.T) {
 	}
 	// OpenRouter's efforts stop at xhigh; minimal goes through for it to map.
 	for level, want := range map[ai.Thinking]string{
-		ai.ThinkingMax: `{"effort":"xhigh"}`, ai.ThinkingXHigh: `{"effort":"xhigh"}`, ai.ThinkingMinimal: `{"effort":"minimal"}`,
+		ai.ThinkingMax:     `{"effort":"xhigh"}`,
+		ai.ThinkingXHigh:   `{"effort":"xhigh"}`,
+		ai.ThinkingMinimal: `{"effort":"minimal"}`,
 	} {
 		if got := jsonString(requestBody(t, m, ai.ChatRequest{Thinking: level})["reasoning"]); got != want {
 			t.Errorf("%s: reasoning = %s, want %s", level, got, want)
 		}
 	}
 	m.Efforts = map[ai.Thinking]string{ai.ThinkingMax: "max"}
-	if got := jsonString(requestBody(t, m, ai.ChatRequest{Thinking: ai.ThinkingMax})["reasoning"]); got != `{"effort":"max"}` {
+	got := jsonString(requestBody(t, m, ai.ChatRequest{Thinking: ai.ThinkingMax})["reasoning"])
+	if got != `{"effort":"max"}` {
 		t.Errorf("overridden max: reasoning = %s", got)
 	}
 }
 
 func TestCompatQuirks(t *testing.T) {
 	m := &Model{ID: "x", Provider: "local", BaseURL: "http://x", Reasoning: true, Compat: Compat{
-		LegacyMaxTokens: true, ToolResultName: true, AssistantAfterToolResult: true, ThinkingAsText: true, NoStreamUsage: true,
+		LegacyMaxTokens: true, ToolResultName: true, AssistantAfterToolResult: true,
+		ThinkingAsText: true, NoStreamUsage: true,
 	}}
 	call := ai.ToolCall{ID: "c1", Name: "t", Args: json.RawMessage(`{}`)}
 	w := requestBody(t, m, ai.ChatRequest{MaxTokens: 100, Messages: []ai.Message{
 		ai.UserText("hi"),
-		{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartThinking, Text: "hmm"}, {Type: ai.PartToolCall, ToolCall: &call}}},
+		{Role: ai.RoleAssistant, Content: []ai.Part{
+			{Type: ai.PartThinking, Text: "hmm"},
+			{Type: ai.PartToolCall, ToolCall: &call},
+		}},
 		{Role: ai.RoleTool, ToolCallID: "c1", ToolName: "t", Content: []ai.Part{ai.TextPart("r")}},
 		ai.UserText("next"),
 	}})
@@ -301,7 +317,13 @@ func TestReasoningFieldReplay(t *testing.T) {
 data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
 
 `)
-	m := &Model{BaseURL: srv.URL, ID: "deepseek", Provider: "local", Reasoning: true, Compat: Compat{EmptyReasoningContent: true}}
+	m := &Model{
+		BaseURL:   srv.URL,
+		ID:        "deepseek",
+		Provider:  "local",
+		Reasoning: true,
+		Compat:    Compat{EmptyReasoningContent: true},
+	}
 	msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
 	if err != nil {
 		t.Fatal(err)
@@ -310,8 +332,11 @@ data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
 	if think := msg.Content[0]; think.Text != "hmm" || think.Signature != "reasoning_content" {
 		t.Fatalf("thinking = %+v", think)
 	}
-	a := requestBody(t, m, ai.ChatRequest{Messages: []ai.Message{ai.UserText("q"), msg, ai.AssistantText("plain")}})["messages"].([]any)
-	if jsonString(a[1]) != `{"content":"ok","reasoning_content":"hmm","role":"assistant"}` || jsonString(a[2]) != `{"content":"plain","reasoning_content":"","role":"assistant"}` {
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("q"), msg, ai.AssistantText("plain")}}
+	a := requestBody(t, m, req)["messages"].([]any)
+	wantReplayed := `{"content":"ok","reasoning_content":"hmm","role":"assistant"}`
+	wantPlain := `{"content":"plain","reasoning_content":"","role":"assistant"}`
+	if jsonString(a[1]) != wantReplayed || jsonString(a[2]) != wantPlain {
 		t.Fatalf("replay = %s", jsonString(a))
 	}
 }
@@ -360,9 +385,11 @@ func TestFinishReasons(t *testing.T) {
 		"refusal":        {`{"refusal":"x"}`, "stop", true, false},
 		"network error":  {`{"content":"x"}`, "network_error", false, true},
 	} {
-		srv := serve(t, `data: {"model":"m-1","choices":[{"index":0,"delta":`+tc.delta+`,"finish_reason":"`+tc.finish+`"}]}`+"\n\n")
+		event := `data: {"model":"m-1","choices":[{"index":0,"delta":` + tc.delta + `,"finish_reason":"` + tc.finish + `"}]}`
+		srv := serve(t, event+"\n\n")
 		msg, err := collect(t, srv.URL)
-		if err == nil || errors.Is(err, ai.ErrRefused) != tc.isRefusal || errors.Is(err, ai.ErrTransient) != tc.isTransient {
+		isRefused, isTransient := errors.Is(err, ai.ErrRefused), errors.Is(err, ai.ErrTransient)
+		if err == nil || isRefused != tc.isRefusal || isTransient != tc.isTransient {
 			t.Errorf("%s: err = %v, want refused %t, transient %t", name, err, tc.isRefusal, tc.isTransient)
 		}
 		if msg.Text() != "x" || msg.Provider != testProvider || msg.Model != "m-1" {
@@ -370,7 +397,9 @@ func TestFinishReasons(t *testing.T) {
 		}
 	}
 	// A call ended with "stop" still runs.
-	srv := serve(t, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"x","arguments":"{}"}}]},"finish_reason":"stop"}]}`+"\n\n")
+	srv := serve(t, `data: {"choices":[{"index":0,`+
+		`"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"x","arguments":"{}"}}]},`+
+		`"finish_reason":"stop"}]}`+"\n\n")
 	if msg, err := collect(t, srv.URL); err != nil || msg.StopReason != ai.StopToolUse {
 		t.Errorf("stop with calls: %v, %v", msg.StopReason, err)
 	}
@@ -385,7 +414,8 @@ func TestOtherProvider(t *testing.T) {
 		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}`+"\n\n")
 	}))
 	defer srv.Close()
-	if _, err := ai.Collect((&Model{BaseURL: srv.URL, Provider: "ollama"}).Stream(t.Context(), ai.ChatRequest{})); err != nil {
+	m := &Model{BaseURL: srv.URL, Provider: "ollama"}
+	if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{})); err != nil {
 		t.Fatal(err)
 	}
 	if auth != "" {
@@ -417,11 +447,14 @@ func TestBridgeMessageNotShared(t *testing.T) {
 	// An image-only user message has no text to mark: the bridge before it
 	// is marked.
 	imageOnly := ai.Message{Role: ai.RoleUser, Content: []ai.Part{{Type: ai.PartImage, URL: "https://x/a.png"}}}
-	marked := `{"content":[{"cache_control":{"type":"ephemeral"},"text":"I have processed the tool results.","type":"text"}],"role":"assistant"}`
+	marked := `{"content":[{"cache_control":{"type":"ephemeral"},` +
+		`"text":"I have processed the tool results.","type":"text"}],"role":"assistant"}`
 	if got := jsonString(requestBody(t, m, afterToolResult(imageOnly))["messages"].([]any)[3]); got != marked {
 		t.Fatalf("bridge = %s, want %s", got, marked)
 	}
-	if got := jsonString(requestBody(t, m, afterToolResult(ai.UserText("next")))["messages"].([]any)[3]); got != `{"content":"I have processed the tool results.","role":"assistant"}` {
+	unmarked := `{"content":"I have processed the tool results.","role":"assistant"}`
+	got := jsonString(requestBody(t, m, afterToolResult(ai.UserText("next")))["messages"].([]any)[3])
+	if got != unmarked {
 		t.Fatalf("bridge of the next request = %s", got)
 	}
 }
@@ -463,7 +496,8 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 	}
 	b := requestBody(t, &Model{ID: "gpt-4.1"}, req)
 	format, _ := json.Marshal(b["response_format"])
-	wantFormat := `{"json_schema":{"name":"answer","schema":{"properties":{},"type":"object"},"strict":false},"type":"json_schema"}`
+	wantFormat := `{"json_schema":{"name":"answer","schema":{"properties":{},"type":"object"},"strict":false},` +
+		`"type":"json_schema"}`
 	if string(format) != wantFormat {
 		t.Errorf("response_format = %s, want %s", format, wantFormat)
 	}

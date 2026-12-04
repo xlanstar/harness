@@ -14,7 +14,8 @@ import (
 	"github.com/xlanstar/harness/ai"
 )
 
-// sampleStream is a reply with text and a tool call, then the usage.
+// sampleStream is a reply with text and a tool call, then the usage. Each
+// event stays on one line, as the server sends it, past the usual length.
 const sampleStream = `data: {"model":"gpt-x-2025","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"}}]}
 
 data: {"choices":[{"index":0,"delta":{"content":"lo"}}]}
@@ -79,7 +80,10 @@ func TestStream(t *testing.T) {
 		Messages: []ai.Message{
 			ai.SystemText("sys"),
 			ai.UserText("hi"),
-			{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartThinking, Text: "t", Signature: "s"}, {Type: ai.PartToolCall, ToolCall: &call}}},
+			{Role: ai.RoleAssistant, Content: []ai.Part{
+				{Type: ai.PartThinking, Text: "t", Signature: "s"},
+				{Type: ai.PartToolCall, ToolCall: &call},
+			}},
 			{Role: ai.RoleTool, ToolCallID: "call_0", Content: []ai.Part{ai.TextPart("a")}},
 		},
 		Tools:      []ai.ToolDecl{{Name: "echo"}},
@@ -146,7 +150,8 @@ func TestOverflow(t *testing.T) {
 	}
 }
 
-// serve answers every request with the event stream body.
+// serve answers every request with the event stream body. Raw bodies keep
+// each event on one line, as the server sends it, past the usual length.
 func serve(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +165,8 @@ func serve(t *testing.T, body string) *httptest.Server {
 // collect returns the reply of the server at baseURL to an empty request.
 func collect(t *testing.T, baseURL string) (ai.Message, error) {
 	t.Helper()
-	return ai.Collect((&Model{Provider: testProvider, APIKey: "k", BaseURL: baseURL}).Stream(t.Context(), ai.ChatRequest{}))
+	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: baseURL}
+	return ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
 }
 
 func TestCompatible(t *testing.T) {
@@ -190,10 +196,19 @@ func TestStreamErrors(t *testing.T) {
 		body string
 		want error
 	}{
-		"overflow event": {`data: {"error":{"message":"too long","code":"context_length_exceeded"}}` + "\n\n", ai.ErrContextOverflow},
-		"truncated":      {`data: {"choices":[{"index":0,"delta":{"content":"Hel"}}]}` + "\n\n", ai.ErrIncomplete},
-		"server error":   {`data: {"error":{"message":"The server had an error","code":"server_error"}}` + "\n\n", ai.ErrTransient},
-		"network error":  {`data: {"choices":[{"index":0,"delta":{},"finish_reason":"network_error"}]}` + "\n\n", ai.ErrTransient},
+		"overflow event": {
+			body: `data: {"error":{"message":"too long","code":"context_length_exceeded"}}` + "\n\n",
+			want: ai.ErrContextOverflow,
+		},
+		"truncated": {body: `data: {"choices":[{"index":0,"delta":{"content":"Hel"}}]}` + "\n\n", want: ai.ErrIncomplete},
+		"server error": {
+			body: `data: {"error":{"message":"The server had an error","code":"server_error"}}` + "\n\n",
+			want: ai.ErrTransient,
+		},
+		"network error": {
+			body: `data: {"choices":[{"index":0,"delta":{},"finish_reason":"network_error"}]}` + "\n\n",
+			want: ai.ErrTransient,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := serve(t, tc.body)
@@ -231,7 +246,13 @@ func checkRateLimited(t *testing.T, err error) {
 	if !ok || !errors.Is(err, ai.ErrTransient) {
 		t.Fatalf("err = %v, want a transient ai.APIError", err)
 	}
-	want := ai.APIError{Provider: testProvider, Status: 429, Code: "rate_limit_exceeded", Message: "slow down", RetryAfter: 1500 * time.Millisecond}
+	want := ai.APIError{
+		Provider:   testProvider,
+		Status:     429,
+		Code:       "rate_limit_exceeded",
+		Message:    "slow down",
+		RetryAfter: 1500 * time.Millisecond,
+	}
 	got := *apiErr
 	got.Err = nil
 	if apiErr.Err == nil || got != want {
@@ -245,9 +266,12 @@ func TestTransient(t *testing.T) {
 		body   string
 		want   bool
 	}{
-		"unavailable": {http.StatusServiceUnavailable, `{"error":{"message":"busy"}}`, true},
-		"quota":       {http.StatusTooManyRequests, `{"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}}`, false},
-		"bad request": {http.StatusBadRequest, `{"error":{"message":"invalid tool"}}`, false},
+		"unavailable": {status: http.StatusServiceUnavailable, body: `{"error":{"message":"busy"}}`, want: true},
+		"quota": {
+			status: http.StatusTooManyRequests,
+			body:   `{"error":{"message":"You exceeded your current quota","code":"insufficient_quota"}}`,
+		},
+		"bad request": {status: http.StatusBadRequest, body: `{"error":{"message":"invalid tool"}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -273,7 +297,10 @@ func TestStream_invalidRequest(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()
 	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x"}
-	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}, ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"}}
+	req := ai.ChatRequest{
+		Messages:   []ai.Message{ai.UserText("x")},
+		ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "missing"},
+	}
 
 	_, err := ai.Collect(m.Stream(t.Context(), req))
 

@@ -101,7 +101,8 @@ func (m *Model) Classify(ctx context.Context, req ai.ClassifierRequest) (ai.Clas
 func (m *Model) service() (sdk.DecisionService, error) {
 	opts, err := openaiwire.Conn{
 		API: "openai-decisions", Provider: m.Provider, APIKey: m.APIKey, BaseURL: m.BaseURL, HTTPClient: m.HTTPClient,
-		MaxRetries: m.MaxRetries, Options: append([]option.RequestOption{option.WithMiddleware(noGatewayTimeoutRetry)}, m.Options...),
+		MaxRetries: m.MaxRetries,
+		Options:    append([]option.RequestOption{option.WithMiddleware(noGatewayTimeoutRetry)}, m.Options...),
 	}.RequestOptions()
 	if err != nil {
 		return sdk.DecisionService{}, err
@@ -166,8 +167,12 @@ func (m *Model) input(req ai.ClassifierRequest) (sdk.DecisionNewParamsInputUnion
 		return sdk.DecisionNewParamsInputUnion{OfString: param.NewOpt(state)}, nil
 	}
 	if len(req.Images) > maxImages {
-		return sdk.DecisionNewParamsInputUnion{}, fmt.Errorf("%s: the decisions api takes at most %d images, got %d",
-			m.Provider, maxImages, len(req.Images))
+		return sdk.DecisionNewParamsInputUnion{}, fmt.Errorf(
+			"%s: the decisions api takes at most %d images, got %d",
+			m.Provider,
+			maxImages,
+			len(req.Images),
+		)
 	}
 	parts := make([]sdk.DecisionInputPartUnionParam, 0, 1+len(req.Images))
 	parts = append(parts, sdk.DecisionInputPartParamOfInputText(state))
