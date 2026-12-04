@@ -171,7 +171,6 @@ func (t Tools) fetch(ctx context.Context, in fetchArgs) (agent.Result, error) {
 	if in.Offset < 0 {
 		return agent.Result{}, errors.New("offset must not be negative")
 	}
-	var detail json.RawMessage
 	page, isRecorded := Page{}, false
 	if in.Offset > 0 || in.Find != "" {
 		page, isRecorded = RecordedPage(session.StateFrom(ctx), in.URL)
@@ -183,9 +182,6 @@ func (t Tools) fetch(ctx context.Context, in fetchArgs) (agent.Result, error) {
 		}
 		var err error
 		if page, err = fetcher.Fetch(ctx, in.URL); err != nil {
-			return agent.Result{}, err
-		}
-		if detail, err = json.Marshal(fetchDetail{RequestedURL: in.URL, Page: page}); err != nil {
 			return agent.Result{}, err
 		}
 	}
@@ -206,7 +202,30 @@ func (t Tools) fetch(ctx context.Context, in fetchArgs) (agent.Result, error) {
 	if err != nil {
 		return agent.Result{}, err
 	}
+	var detail json.RawMessage
+	if !isRecorded {
+		if detail, err = fetchDetailJSON(in.URL, data); err != nil {
+			return agent.Result{}, err
+		}
+	}
 	return agent.Result{Content: agent.Text(text), Detail: detail, Data: data}, nil
+}
+
+// fetchDetailJSON returns the JSON of fetchDetail{requestedURL, page},
+// given pageJSON, the JSON of page: the page text, up to MaxBodyBytes, is
+// then escaped once for both Data and Detail. pageJSON is never "{}" (url
+// is not omitempty), so the requested URL is followed by a comma.
+func fetchDetailJSON(requestedURL string, pageJSON []byte) (json.RawMessage, error) {
+	requestedJSON, err := json.Marshal(requestedURL)
+	if err != nil {
+		return nil, err
+	}
+	const prefix = `{"requested":`
+	detail := make([]byte, 0, len(prefix)+len(requestedJSON)+len(pageJSON))
+	detail = append(detail, prefix...)
+	detail = append(detail, requestedJSON...)
+	detail = append(detail, ',')
+	return append(detail, pageJSON[1:]...), nil
 }
 
 // RecordedPage returns the latest page that web_fetch read from url (as

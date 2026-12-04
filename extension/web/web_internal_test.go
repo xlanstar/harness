@@ -1,10 +1,48 @@
 package web
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+func TestFetchDetailJSON(t *testing.T) {
+	tests := []struct {
+		name      string
+		requested string
+		page      Page
+	}{
+		{name: "page", requested: "https://example.com/a", page: Page{URL: "https://example.com/b", Title: "T", Text: "body"}},
+		{name: "no title", requested: "https://example.com", page: Page{URL: "https://example.com/", Text: ""}},
+		{
+			name:      "escaped text",
+			requested: "https://example.com/?q=<a>&b=\"c\"",
+			page:      Page{URL: "u", Title: "<T> & \u2028", Text: "\"quoted\"\n\t\x00 h\u00e9llo \xff </script>"},
+		},
+		{name: "invalid requested url", requested: "\xff\xfe", page: Page{URL: "u"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pageJSON, err := json.Marshal(tt.page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := fetchDetailJSON(tt.requested, pageJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected, err := json.Marshal(fetchDetail{RequestedURL: tt.requested, Page: tt.page})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != string(expected) {
+				t.Errorf("got\n%s\nwant\n%s", got, expected)
+			}
+		})
+	}
+}
 
 func TestReadPart(t *testing.T) {
 	page := Page{URL: "https://example.com", Title: "T", Text: "first line\nsecond line\nthird"}

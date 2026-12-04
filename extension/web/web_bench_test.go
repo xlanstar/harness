@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,18 @@ func benchmarkPage(url string, n int) Page {
 		URL:   url,
 		Title: "Guide",
 		Text:  strings.Repeat(line, n/len(line)) + "The Retry-After header says how long to wait.\n",
+	}
+}
+
+func BenchmarkTools_fetch(b *testing.B) {
+	page := benchmarkPage("https://example.com/docs", DefaultMaxBodyBytes)
+	tools := Tools{Fetch: FetcherFunc(func(context.Context, string) (Page, error) { return page, nil })}
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := tools.fetch(ctx, fetchArgs{URL: page.URL}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
