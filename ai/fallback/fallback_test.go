@@ -93,7 +93,7 @@ func TestSwitchesBeforeContent(t *testing.T) {
 	for _, tc := range []struct {
 		m        *fake
 		thinking bool
-	}{{a, false}, {b, false}, {c, true}} {
+	}{{m: a}, {m: b}, {m: c, thinking: true}} {
 		if len(tc.m.reqs) != 1 {
 			t.Fatalf("%s: %d calls", tc.m.info.ID, len(tc.m.reqs))
 		}
@@ -122,13 +122,20 @@ func TestDoesNotSwitch(t *testing.T) {
 		shouldSwitch func(ai.ModelInfo, error) bool
 		want         []ai.Chunk
 	}{
-		{"after content", context.Background(), &fake{chunks: []ai.Chunk{text}, err: errTransient}, nil, []ai.Chunk{text}},
-		{"overflow", context.Background(), &fake{err: overflow}, nil, nil},
-		{"ctx done", done, &fake{err: errTransient}, nil, nil},
 		{
-			"switch declined", context.Background(), &fake{chunks: []ai.Chunk{{Provider: "pa"}}, err: errTransient},
-			func(ai.ModelInfo, error) bool { return false },
-			[]ai.Chunk{{Provider: "pa"}},
+			name: "after content",
+			ctx:  context.Background(),
+			a:    &fake{chunks: []ai.Chunk{text}, err: errTransient},
+			want: []ai.Chunk{text},
+		},
+		{name: "overflow", ctx: context.Background(), a: &fake{err: overflow}},
+		{name: "ctx done", ctx: done, a: &fake{err: errTransient}},
+		{
+			name:         "switch declined",
+			ctx:          context.Background(),
+			a:            &fake{chunks: []ai.Chunk{{Provider: "pa"}}, err: errTransient},
+			shouldSwitch: func(ai.ModelInfo, error) bool { return false },
+			want:         []ai.Chunk{{Provider: "pa"}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,36 +288,36 @@ var unaryKinds = []struct {
 	call func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error)
 }{
 	{
-		"classifier",
-		func(models []*unary) ai.ModelInfo {
+		name: "classifier",
+		info: func(models []*unary) ai.ModelInfo {
 			return fallback.NewClassifierModel(asModels[ai.ClassifierModel](models)...).Info()
 		},
-		func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error) {
+		call: func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error) {
 			m := &fallback.ClassifierModel{Models: asModels[ai.ClassifierModel](models), ShouldSwitch: shouldSwitch}
 			res, err := m.Classify(ctx, ai.ClassifierRequest{Model: model})
-			return unaryResult{res.Provider, res.Model, res.Usage}, err
+			return unaryResult{provider: res.Provider, model: res.Model, usage: res.Usage}, err
 		},
 	},
 	{
-		"image",
-		func(models []*unary) ai.ModelInfo {
+		name: "image",
+		info: func(models []*unary) ai.ModelInfo {
 			return fallback.NewImageModel(asModels[ai.ImageModel](models)...).Info()
 		},
-		func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error) {
+		call: func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error) {
 			m := &fallback.ImageModel{Models: asModels[ai.ImageModel](models), ShouldSwitch: shouldSwitch}
 			res, err := m.Generate(ctx, ai.ImageRequest{Model: model})
-			return unaryResult{res.Provider, res.Model, res.Usage}, err
+			return unaryResult{provider: res.Provider, model: res.Model, usage: res.Usage}, err
 		},
 	},
 	{
-		"embedding",
-		func(models []*unary) ai.ModelInfo {
+		name: "embedding",
+		info: func(models []*unary) ai.ModelInfo {
 			return fallback.NewEmbeddingModel(asModels[ai.EmbeddingModel](models)...).Info()
 		},
-		func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error) {
+		call: func(ctx context.Context, models []*unary, shouldSwitch shouldSwitchFunc, model string) (unaryResult, error) {
 			m := &fallback.EmbeddingModel{Models: asModels[ai.EmbeddingModel](models), ShouldSwitch: shouldSwitch}
 			res, err := m.Embed(ctx, ai.EmbeddingRequest{Model: model})
-			return unaryResult{res.Provider, res.Model, res.Usage}, err
+			return unaryResult{provider: res.Provider, model: res.Model, usage: res.Usage}, err
 		},
 	},
 }
@@ -335,7 +342,7 @@ func TestUnarySwitches(t *testing.T) {
 				return true
 			}
 			res, err := kind.call(context.Background(), []*unary{a, b, c}, shouldSwitch, "auto")
-			if err != nil || res != (unaryResult{"pc", "c", ai.Usage{Input: 1}}) {
+			if err != nil || res != (unaryResult{provider: "pc", model: "c", usage: ai.Usage{Input: 1}}) {
 				t.Fatalf("result = %+v, err = %v", res, err)
 			}
 			if want := []string{"pa", "pb"}; !reflect.DeepEqual(from, want) {
@@ -345,7 +352,7 @@ func TestUnarySwitches(t *testing.T) {
 			for _, tc := range []struct {
 				u    *unary
 				want string
-			}{{a, "a"}, {b, "auto"}, {c, "c"}} {
+			}{{u: a, want: "a"}, {u: b, want: "auto"}, {u: c, want: "c"}} {
 				if !reflect.DeepEqual(tc.u.models, []string{tc.want}) {
 					t.Errorf("%s: req.Model = %q, want %q", tc.u.info.Provider, tc.u.models, tc.want)
 				}
@@ -364,9 +371,14 @@ func TestUnaryDoesNotSwitch(t *testing.T) {
 		err          error
 		shouldSwitch shouldSwitchFunc
 	}{
-		{"overflow", context.Background(), overflow, nil},
-		{"ctx done", done, errTransient, nil},
-		{"switch declined", context.Background(), errTransient, func(ai.ModelInfo, error) bool { return false }},
+		{name: "overflow", ctx: context.Background(), err: overflow},
+		{name: "ctx done", ctx: done, err: errTransient},
+		{
+			name:         "switch declined",
+			ctx:          context.Background(),
+			err:          errTransient,
+			shouldSwitch: func(ai.ModelInfo, error) bool { return false },
+		},
 	} {
 		for _, kind := range unaryKinds {
 			t.Run(tc.name+"/"+kind.name, func(t *testing.T) {
