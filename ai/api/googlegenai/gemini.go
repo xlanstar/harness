@@ -75,13 +75,14 @@ func thinkingRuleFor(id string) (thinkingRule, bool) {
 	}
 	major, minor, ok := version(id)
 	isPro, isFlashLite := strings.Contains(id, "-pro"), strings.Contains(id, "flash-lite")
+	isBefore25 := major < 2 || major == 2 && minor < 5
 	switch {
 	case !ok || major >= 3:
 		if ok && isPro {
 			return thinkingRule{levels: proLevels}, true
 		}
 		return thinkingRule{levels: allLevels}, true
-	case major < 2 || major == 2 && minor < 5:
+	case isBefore25:
 		return thinkingRule{}, false
 	case isPro:
 		// Gemini 2.5 Pro cannot turn thinking off: off is its least budget.

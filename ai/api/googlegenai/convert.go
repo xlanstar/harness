@@ -231,7 +231,8 @@ func (c *converter) modelParts(msg ai.Message) []*genai.Part {
 				out = append(out, &genai.Part{Text: p.Text, ThoughtSignature: sig})
 			}
 		case ai.PartThinking:
-			if !p.Redacted && (strings.TrimSpace(p.Text) != "" || sig != nil) {
+			hasContent := strings.TrimSpace(p.Text) != "" || sig != nil
+			if !p.Redacted && hasContent {
 				out = append(out, &genai.Part{Text: p.Text, Thought: true, ThoughtSignature: sig})
 			}
 		case ai.PartToolCall:

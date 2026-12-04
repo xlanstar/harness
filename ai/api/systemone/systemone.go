@@ -397,7 +397,8 @@ func classifierAnswer(q ai.ClassifierQuestion, a answer) (ai.ClassifierAnswer, e
 	}
 	switch q := q.(type) {
 	case ai.ChoiceQuestion:
-		if a.Choice == nil || a.Confidence == nil || a.Probabilities == nil {
+		isComplete := a.Choice != nil && a.Confidence != nil && a.Probabilities != nil
+		if !isComplete {
 			return nil, errors.New("the answer has no choice, confidence or probabilities")
 		}
 		if _, ok := q.Criteria[*a.Choice]; !ok {
@@ -426,7 +427,8 @@ func levelProbabilities(byKey map[string]float64, levelCount int) []float64 {
 	var out []float64
 	for key, p := range byKey {
 		level, err := strconv.Atoi(key)
-		if err != nil || level < 0 || level >= levelCount {
+		isLevel := level >= 0 && level < levelCount
+		if err != nil || !isLevel {
 			continue
 		}
 		if out == nil {

@@ -83,7 +83,9 @@ func (m *Model) inferenceConfig(req ai.ChatRequest, conv converter, maxTokens in
 	if topP != nil {
 		config.TopP = aws.Float32(float32(*topP))
 	}
-	if config.MaxTokens == nil && config.Temperature == nil && config.TopP == nil && len(config.StopSequences) == 0 {
+	hasLimits := config.MaxTokens != nil || len(config.StopSequences) > 0
+	hasSampling := config.Temperature != nil || config.TopP != nil
+	if !hasLimits && !hasSampling {
 		return nil
 	}
 	return &config

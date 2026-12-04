@@ -267,7 +267,9 @@ func toolResultDocument(msg ai.Message, p ai.Part) sdk.ToolResultBlockParamConte
 // objectArgs returns raw, or {} when it is not a JSON object (arguments cut
 // off by the output limit): the API takes only objects.
 func objectArgs(raw json.RawMessage) json.RawMessage {
-	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed) {
+	trimmed := bytes.TrimSpace(raw)
+	opensObject := len(trimmed) > 0 && trimmed[0] == '{'
+	if opensObject && json.Valid(trimmed) {
 		return raw
 	}
 	return json.RawMessage("{}")
