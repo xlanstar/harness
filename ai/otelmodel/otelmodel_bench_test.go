@@ -47,7 +47,12 @@ func benchHistory(turns int) []ai.Message {
 				ai.TextPart(strings.Repeat("answer ", 40)),
 				{Type: ai.PartToolCall, ToolCall: &ai.ToolCall{ID: id, Name: "search", Args: json.RawMessage(`{"q":"go"}`)}},
 			}},
-			ai.Message{Role: ai.RoleTool, ToolCallID: id, ToolName: "search", Content: []ai.Part{ai.TextPart(strings.Repeat("result ", 300))}},
+			ai.Message{
+				Role:       ai.RoleTool,
+				ToolCallID: id,
+				ToolName:   "search",
+				Content:    []ai.Part{ai.TextPart(strings.Repeat("result ", 300))},
+			},
 		)
 	}
 	return msgs
@@ -61,7 +66,12 @@ func BenchmarkWrap_Stream(b *testing.B) {
 	for range 200 {
 		chunks = append(chunks, ai.Chunk{Type: ai.PartText, Text: "word "})
 	}
-	chunks = append(chunks, ai.Chunk{StopReason: ai.StopEnd, Usage: &ai.Usage{Input: 10, Output: 200}, Provider: "bedrock", Model: "claude-x-2026"})
+	chunks = append(chunks, ai.Chunk{
+		StopReason: ai.StopEnd,
+		Usage:      &ai.Usage{Input: 10, Output: 200},
+		Provider:   "bedrock",
+		Model:      "claude-x-2026",
+	})
 	inner := model{info: info, chunks: chunks}
 	for _, tc := range []struct {
 		name    string

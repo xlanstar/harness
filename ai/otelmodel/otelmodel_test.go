@@ -148,7 +148,8 @@ func TestSpan(t *testing.T) {
 	p := &provider{}
 	usage := &ai.Usage{Input: 10, CacheRead: 100, CacheWrite: 5, Output: 7, Reasoning: 4, CostUSD: 0.01}
 	m := otelmodel.Wrap(model{info: info, chunks: reply("hi", usage)}, otelmodel.Config{TracerProvider: p})
-	if _, err := drain(t.Context(), m, ai.ChatRequest{MaxTokens: 1000, Messages: []ai.Message{ai.UserText("secret")}}); err != nil {
+	req := ai.ChatRequest{MaxTokens: 1000, Messages: []ai.Message{ai.UserText("secret")}}
+	if _, err := drain(t.Context(), m, req); err != nil {
 		t.Fatal(err)
 	}
 	s := p.only(t)
@@ -196,7 +197,8 @@ func TestSpan(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	rateLimited := fmt.Errorf("%w: %w", ai.ErrTransient, &ai.APIError{Provider: "anthropic", Status: 429, Code: "rate_limit_error"})
+	apiErr := &ai.APIError{Provider: "anthropic", Status: 429, Code: "rate_limit_error"}
+	rateLimited := fmt.Errorf("%w: %w", ai.ErrTransient, apiErr)
 	tests := []struct {
 		name       string
 		err        error
@@ -304,7 +306,8 @@ func TestSpan_providerName(t *testing.T) {
 		t.Run(tc.provider, func(t *testing.T) {
 			p := &provider{}
 			chunks := []ai.Chunk{{Type: ai.PartText, Text: "hi"}, {StopReason: ai.StopEnd, Provider: tc.provider, Model: "m"}}
-			m := otelmodel.Wrap(model{info: ai.ModelInfo{Provider: tc.provider, ID: "m"}, chunks: chunks}, otelmodel.Config{TracerProvider: p})
+			inner := model{info: ai.ModelInfo{Provider: tc.provider, ID: "m"}, chunks: chunks}
+			m := otelmodel.Wrap(inner, otelmodel.Config{TracerProvider: p})
 			if _, err := drain(t.Context(), m, ai.ChatRequest{Messages: []ai.Message{ai.UserText("q")}}); err != nil {
 				t.Fatal(err)
 			}
@@ -317,7 +320,8 @@ func TestSpan_providerName(t *testing.T) {
 
 func TestRecordContent(t *testing.T) {
 	p := &provider{}
-	m := otelmodel.Wrap(model{info: info, chunks: reply("answer", nil)}, otelmodel.Config{TracerProvider: p, RecordContent: true})
+	inner := model{info: info, chunks: reply("answer", nil)}
+	m := otelmodel.Wrap(inner, otelmodel.Config{TracerProvider: p, RecordContent: true})
 	req := ai.ChatRequest{Messages: []ai.Message{
 		ai.SystemText("be brief"),
 		ai.UserText("question"),
@@ -338,8 +342,14 @@ func TestRecordContent(t *testing.T) {
 	wantJSON(t, s.str("gen_ai.input.messages"), `[
 		{"role":"system","parts":[{"type":"text","content":"be brief"}]},
 		{"role":"user","parts":[{"type":"text","content":"question"}]},
-		{"role":"user","parts":[{"type":"document","name":"q3.pdf","mime_type":"application/pdf"},{"type":"uri","modality":"document","mime_type":"application/pdf","uri":"https://x/a.pdf"}]},
-		{"role":"assistant","parts":[{"type":"reasoning","content":"hmm"},{"type":"tool_call","id":"c1","name":"search","arguments":{"q":"go"}}]},
+		{"role":"user","parts":[
+			{"type":"document","name":"q3.pdf","mime_type":"application/pdf"},
+			{"type":"uri","modality":"document","mime_type":"application/pdf","uri":"https://x/a.pdf"}
+		]},
+		{"role":"assistant","parts":[
+			{"type":"reasoning","content":"hmm"},
+			{"type":"tool_call","id":"c1","name":"search","arguments":{"q":"go"}}
+		]},
 		{"role":"tool","parts":[{"type":"tool_call_response","id":"c1","response":"found"}]}
 	]`)
 	wantJSON(t, s.str("gen_ai.output.messages"),
