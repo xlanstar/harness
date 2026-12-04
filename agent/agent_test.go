@@ -81,6 +81,47 @@ func TestValidateArgs_enumAndConst(t *testing.T) {
 	}
 }
 
+// TestExecutor_RunBatch_validation runs batches on one Executor, which
+// keeps each tool's decoded schema between calls.
+func TestExecutor_RunBatch_validation(t *testing.T) {
+	noop := func(context.Context, json.RawMessage) Result { return TextResult("ok") }
+	named := funcTool{spec: ToolSpec{Name: "named", Schema: json.RawMessage(`{"required":["name"]}`)}, fn: noop}
+	broken := funcTool{spec: ToolSpec{Name: "broken", Schema: json.RawMessage(`{"type":`)}, fn: noop}
+	exec, err := NewExecutor([]Tool{named, broken}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, tool, args string
+		expected         string
+	}{
+		{"valid", "named", `{"name":"a"}`, "ok"},
+		{"missing property", "named", `{}`, `invalid arguments for named: $: missing required property "name"`},
+		{"invalid json", "named", `{`, "invalid arguments for named: arguments are not valid JSON: unexpected EOF"},
+		{"valid again", "named", `{"name":"b"}`, "ok"},
+		{"invalid schema", "broken", `{}`, "invalid arguments for broken: invalid schema: unexpected EOF"},
+		{"invalid schema again", "broken", `{}`, "invalid arguments for broken: invalid schema: unexpected EOF"},
+		{"invalid json before schema", "broken", `x`, "invalid arguments for broken: arguments are not valid JSON: invalid character 'x' looking for beginning of value"},
+	}
+	env := BatchEnv{
+		Commit: func(context.Context, Fact) (string, error) { return "s", nil },
+		Emit:   func(Event) {},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			call := ai.ToolCall{ID: "c", Name: tt.tool, Args: json.RawMessage(tt.args)}
+			msg := ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &call}}}
+			it, _, err := exec.RunBatch(t.Context(), *NewBatch(msg, "a"), env)
+			if err != nil || len(it.Results) != 1 {
+				t.Fatalf("RunBatch = %+v, %v", it, err)
+			}
+			if got := it.Results[0].Text(); got != tt.expected {
+				t.Errorf("result = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
 func TestAnnotations(t *testing.T) {
 	if !(Annotations{}).MayDestroy() || !(Annotations{}).OpenWorldHint() {
 		t.Error("unannotated tools must default to MCP hints")

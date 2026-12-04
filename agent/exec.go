@@ -25,16 +25,22 @@ type Executor struct {
 	// nestedGates runs the gates of concurrent nested calls one at a time,
 	// so approvals never pop up together (design doc chapter 8).
 	nestedGates sync.Mutex
+	// schemas holds the decoded schemas of the tools called so far, by
+	// name. They are decoded on first use: most tools are never called
+	// before the Executor (built on every Open) is dropped.
+	schemasMu sync.Mutex
+	schemas   map[string]argsSchema
 }
 
 // NewExecutor fails if a tool name is empty or repeated, or a gate name is
 // repeated or LayerTool: gate names identify the layer a call suspended in.
 func NewExecutor(tools []Tool, gates []NamedGate, wraps []ToolMiddleware) (*Executor, error) {
 	e := &Executor{
-		tools: map[string]Tool{},
-		specs: map[string]ToolSpec{},
-		gates: append([]NamedGate(nil), gates...),
-		wraps: append([]ToolMiddleware(nil), wraps...),
+		tools:   map[string]Tool{},
+		specs:   map[string]ToolSpec{},
+		schemas: map[string]argsSchema{},
+		gates:   append([]NamedGate(nil), gates...),
+		wraps:   append([]ToolMiddleware(nil), wraps...),
 	}
 	for _, t := range tools {
 		spec := t.Spec()
@@ -274,6 +280,19 @@ func (e *Executor) specFor(bc BatchCall, active func(string) bool) (ToolSpec, bo
 	return e.callable(bc.Call.Name, active)
 }
 
+// validateArgs is ValidateArgs against the schema of spec, a registered
+// tool.
+func (e *Executor) validateArgs(spec ToolSpec, args json.RawMessage) error {
+	e.schemasMu.Lock()
+	schema, ok := e.schemas[spec.Name]
+	if !ok {
+		schema = decodeSchema(spec.Schema)
+		e.schemas[spec.Name] = schema
+	}
+	e.schemasMu.Unlock()
+	return schema.validateArgs(args)
+}
+
 func (e *Executor) gateIndex(name string) int {
 	return slices.IndexFunc(e.gates, func(g NamedGate) bool { return g.Name == name })
 }
@@ -484,7 +503,7 @@ func (e *Executor) prepare(ctx context.Context, s *slot, env BatchEnv) error {
 		// payload, so the call goes through every gate again.
 		return e.runGates(ctx, s, 0, nil, env)
 	default:
-		if err := ValidateArgs(spec.Schema, s.args); err != nil {
+		if err := e.validateArgs(spec, s.args); err != nil {
 			s.decided = new(invalidArgsResult(bc.Call.Name, err))
 			return nil
 		}
@@ -509,7 +528,7 @@ func (e *Executor) runGates(ctx context.Context, s *slot, from int, resume *resu
 		if verdict.Suspend != nil {
 			return e.suspend(ctx, s, env, gate.Name, verdict.Suspend)
 		}
-		args, err := gatedArgs(s.spec, gate.Name, verdict, s.args)
+		args, err := e.gatedArgs(s.spec, gate.Name, verdict, s.args)
 		if err != nil {
 			s.decided = new(ErrorResult(err.Error()))
 			return nil
@@ -522,11 +541,11 @@ func (e *Executor) runGates(ctx context.Context, s *slot, from int, resume *resu
 
 // gatedArgs returns the arguments a gate replaced, validated again, or args
 // unchanged.
-func gatedArgs(spec ToolSpec, gate string, verdict Verdict, args json.RawMessage) (json.RawMessage, error) {
+func (e *Executor) gatedArgs(spec ToolSpec, gate string, verdict Verdict, args json.RawMessage) (json.RawMessage, error) {
 	if verdict.Args == nil {
 		return args, nil
 	}
-	if err := ValidateArgs(spec.Schema, verdict.Args); err != nil {
+	if err := e.validateArgs(spec, verdict.Args); err != nil {
 		return nil, fmt.Errorf("invalid arguments for %s after gate %s: %w", spec.Name, gate, err)
 	}
 	return verdict.Args, nil
@@ -638,7 +657,7 @@ func (e *Executor) runNested(ctx context.Context, parent *callScope, name string
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	if err := ValidateArgs(spec.Schema, args); err != nil {
+	if err := e.validateArgs(spec, args); err != nil {
 		return finishEarly(invalidArgsResult(name, err))
 	}
 	ctx = withResume(ctx, nil) // the payload belongs to the outer layer only
@@ -692,7 +711,7 @@ func (e *Executor) nestedGate(ctx context.Context, call Call) (json.RawMessage, 
 			return nil, "nested tool call cannot suspend: " + call.Name
 		}
 		var err error
-		if args, err = gatedArgs(call.Spec, gate.Name, verdict, args); err != nil {
+		if args, err = e.gatedArgs(call.Spec, gate.Name, verdict, args); err != nil {
 			return nil, err.Error()
 		}
 	}

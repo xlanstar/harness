@@ -21,6 +21,25 @@ import (
 // and length bounds, pattern, anyOf, oneOf, allOf and not. Unknown keywords
 // are ignored.
 func ValidateArgs(schema, args json.RawMessage) error {
+	return decodeSchema(schema).validateArgs(args)
+}
+
+// argsSchema is a decoded schema. Decoding the schema takes most of the time
+// of a validation, so the Executor keeps it for the calls that follow.
+type argsSchema struct {
+	root any   // nil accepts any JSON value
+	err  error // the schema is not valid JSON
+}
+
+func decodeSchema(schema json.RawMessage) argsSchema {
+	if len(bytes.TrimSpace(schema)) == 0 {
+		return argsSchema{}
+	}
+	root, err := decodeJSON(schema)
+	return argsSchema{root: root, err: err}
+}
+
+func (s argsSchema) validateArgs(args json.RawMessage) error {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage("{}")
 	}
@@ -28,14 +47,10 @@ func ValidateArgs(schema, args json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("arguments are not valid JSON: %w", err)
 	}
-	if len(bytes.TrimSpace(schema)) == 0 {
-		return nil
+	if s.err != nil {
+		return fmt.Errorf("invalid schema: %w", s.err)
 	}
-	decoded, err := decodeJSON(schema)
-	if err != nil {
-		return fmt.Errorf("invalid schema: %w", err)
-	}
-	return validate(decoded, value, "$")
+	return validate(s.root, value, "$")
 }
 
 // decodeJSON keeps numbers as json.Number so integers are told apart from
