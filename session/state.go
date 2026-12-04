@@ -47,7 +47,7 @@ type State struct {
 	loadout           *Loadout // what the model last saw
 	entries           []entry
 	results           []agent.ToolResult         // every tool result on the Path, in write order
-	toolCalls         []agent.BatchCall          // every tool call on the Path, in order
+	toolCalls         []*agent.BatchCall         // every tool call on the Path, in order; shared with the projector
 	contextEdits      map[string]ContextEditBody // by target step ID
 	customs           []customRecord
 	lastUserText      string
@@ -124,8 +124,12 @@ func (s State) ToolResults(names ...string) []agent.ToolResult {
 // changing it does not change what others see; the slices it holds (Args,
 // Content) are shared and must not be modified.
 func (s State) ToolCalls() []agent.BatchCall {
-	calls := slices.Clone(s.toolCalls)
-	for i, call := range calls {
+	if s.toolCalls == nil {
+		return nil
+	}
+	calls := make([]agent.BatchCall, len(s.toolCalls))
+	for i, call := range s.toolCalls {
+		calls[i] = *call
 		if call.Result != nil {
 			result := *call.Result
 			calls[i].Result = &result
@@ -183,7 +187,10 @@ type entry struct {
 // trackedCall is a tool call of an assistant message and what the Path
 // recorded about it.
 type trackedCall struct {
-	batchCall agent.BatchCall
+	// batchCall is shared with the States built since it was set, so it is
+	// replaced (changeCall), never changed in place.
+	batchCall *agent.BatchCall
+	setAt     int // projector.statesBuilt when batchCall was set
 	reason    string
 	token     string
 	detail    json.RawMessage
@@ -228,6 +235,7 @@ type projector struct {
 	turn              TurnStats
 	isBetweenTurns    bool // the last turn stopped; the next input starts a new one
 	rendered          renderedContext
+	statesBuilt       int // a trackedCall.batchCall set before the last State may be shared with it
 }
 
 // renderedContext is the context as state last rendered it from entries,
@@ -346,11 +354,24 @@ func (p *projector) applyToolStarted(id string, body ToolStartedBody) {
 	if call == nil || call.batchCall.Status == agent.CallDone {
 		return
 	}
-	call.batchCall.Status = agent.CallStarted
-	call.batchCall.StartedID = id
+	batchCall := p.changeCall(call)
+	batchCall.Status = agent.CallStarted
+	batchCall.StartedID = id
 	if len(body.Args) > 0 {
-		call.batchCall.Args = body.Args
+		batchCall.Args = body.Args
 	}
+}
+
+// changeCall returns the BatchCall of call to change, copied first if a
+// State may share it. States share the calls rather than copy them: State
+// is rebuilt after every append, and copying every call on the Path each
+// time made every append cost as much as the Path.
+func (p *projector) changeCall(call *trackedCall) *agent.BatchCall {
+	if call.setAt < p.statesBuilt {
+		changed := *call.batchCall
+		call.batchCall, call.setAt = &changed, p.statesBuilt
+	}
+	return call.batchCall
 }
 
 func (p *projector) applySuspend(body SuspendBody) {
@@ -358,12 +379,13 @@ func (p *projector) applySuspend(body SuspendBody) {
 	if call == nil || call.batchCall.Status == agent.CallDone {
 		return
 	}
-	call.batchCall.Status = agent.CallSuspended
-	call.batchCall.Layer = body.Layer
-	call.batchCall.Resumed = false
-	call.batchCall.Payload = nil
+	batchCall := p.changeCall(call)
+	batchCall.Status = agent.CallSuspended
+	batchCall.Layer = body.Layer
+	batchCall.Resumed = false
+	batchCall.Payload = nil
 	if len(body.Args) > 0 {
-		call.batchCall.Args = body.Args
+		batchCall.Args = body.Args
 	}
 	call.reason, call.token, call.detail = body.Reason, body.Token, body.Detail
 	p.stopTurnIfSuspended()
@@ -374,9 +396,10 @@ func (p *projector) applyResume(id string, body ResumeBody) {
 	if call == nil || call.batchCall.Status != agent.CallSuspended {
 		return
 	}
-	call.batchCall.Status = agent.CallResumed
-	call.batchCall.Resumed = true
-	call.batchCall.Payload = body.Payload
+	batchCall := p.changeCall(call)
+	batchCall.Status = agent.CallResumed
+	batchCall.Resumed = true
+	batchCall.Payload = body.Payload
 	p.settled = false
 	p.startTurn(id)
 }
@@ -451,7 +474,7 @@ func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 	toolCalls := msg.ToolCalls()
 	p.batchAssistant, p.batchAssistantID, p.batchCallIDs = msg, id, nil
 	for _, toolCall := range toolCalls {
-		call := &trackedCall{batchCall: agent.BatchCall{Call: toolCall}}
+		call := &trackedCall{batchCall: &agent.BatchCall{Call: toolCall}, setAt: p.statesBuilt}
 		p.calls[toolCall.ID] = call
 		p.callOrder = append(p.callOrder, call)
 		p.batchCallIDs = append(p.batchCallIDs, toolCall.ID)
@@ -488,11 +511,12 @@ func (p *projector) applyToolResult(id string, body MessageBody) {
 		p.results = append(p.results, result)
 		return
 	}
-	result.Args = effectiveArgs(call.batchCall)
+	result.Args = effectiveArgs(*call.batchCall)
 	p.results = append(p.results, result)
-	call.batchCall.Status = agent.CallDone
+	batchCall := p.changeCall(call)
+	batchCall.Status = agent.CallDone
+	batchCall.Result = &result
 	call.terminate = body.Terminate
-	call.batchCall.Result = &result
 	if p.batchAssistantID == "" {
 		return
 	}
@@ -712,10 +736,11 @@ func (p *projector) state() State {
 	if p.settled {
 		st.outcome = p.outcome
 	}
-	st.toolCalls = make([]agent.BatchCall, len(p.callOrder))
+	st.toolCalls = make([]*agent.BatchCall, len(p.callOrder))
 	for i, call := range p.callOrder {
-		st.toolCalls[i] = call.batchCall // the projector replaces a Result, never changes it
+		st.toolCalls[i] = call.batchCall
 	}
+	p.statesBuilt++
 	maps.Copy(st.contextEdits, p.contextEdits)
 	maps.Copy(st.sendIDs, p.sendIDs)
 	if p.loadout != nil {
@@ -769,7 +794,7 @@ func (p *projector) pendingCalls() []PendingCall {
 			pending = append(pending, PendingCall{
 				CallID:  callID,
 				Name:    call.batchCall.Call.Name,
-				Args:    effectiveArgs(call.batchCall),
+				Args:    effectiveArgs(*call.batchCall),
 				Layer:   call.batchCall.Layer,
 				Reason:  call.reason,
 				Token:   call.token,
@@ -789,7 +814,7 @@ func (p *projector) unfinishedBatch() *agent.Batch {
 	}
 	batch := &agent.Batch{Assistant: p.batchAssistant, AssistantID: p.batchAssistantID}
 	for _, callID := range p.batchCallIDs {
-		batch.Calls = append(batch.Calls, p.calls[callID].batchCall)
+		batch.Calls = append(batch.Calls, *p.calls[callID].batchCall)
 	}
 	return batch
 }

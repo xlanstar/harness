@@ -222,30 +222,35 @@ func TestStateToolCalls(t *testing.T) {
 	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "echo", `{"text":"x"}`)), Reply("end"))
 	sess := open(t, memstore.New(), model(m), tools(ask, Echo("echo")))
 	do(t, sess, send("u", "go"))
-	statuses := func() string {
+	statuses := func(st session.State) string {
 		var out []string
-		for _, call := range sess.State().ToolCalls() {
+		for _, call := range st.ToolCalls() {
 			out = append(out, fmt.Sprintf("%s:%d:%v", call.Call.ID, call.Status, call.Result != nil))
 		}
 		return strings.Join(out, " ")
 	}
-	if got := statuses(); got != "" {
+	if got := statuses(sess.State()); got != "" {
 		t.Fatalf("before the reply = %q, want none", got)
 	}
 	drain(t, sess)
-	want := fmt.Sprintf("c1:%d:false c2:%d:true", agent.CallSuspended, agent.CallDone)
-	if got := statuses(); got != want {
-		t.Fatalf("while suspended = %q, want %q", got, want)
+	suspended := sess.State()
+	wantSuspended := fmt.Sprintf("c1:%d:false c2:%d:true", agent.CallSuspended, agent.CallDone)
+	if got := statuses(suspended); got != wantSuspended {
+		t.Fatalf("while suspended = %q, want %q", got, wantSuspended)
 	}
 	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"answer"`)})
-	want = fmt.Sprintf("c1:%d:false c2:%d:true", agent.CallResumed, agent.CallDone)
-	if got := statuses(); got != want {
+	want := fmt.Sprintf("c1:%d:false c2:%d:true", agent.CallResumed, agent.CallDone)
+	if got := statuses(sess.State()); got != want {
 		t.Fatalf("after Resume = %q, want %q", got, want)
 	}
 	drain(t, sess)
 	want = fmt.Sprintf("c1:%d:true c2:%d:true", agent.CallDone, agent.CallDone)
-	if got := statuses(); got != want {
+	if got := statuses(sess.State()); got != want {
 		t.Fatalf("answered = %q, want %q", got, want)
+	}
+	// A State keeps the calls as they were when it was taken.
+	if got := statuses(suspended); got != wantSuspended {
+		t.Fatalf("State taken while suspended, once answered = %q, want %q", got, wantSuspended)
 	}
 }
 
