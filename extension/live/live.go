@@ -60,6 +60,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -176,11 +177,15 @@ type stream struct {
 	window   time.Duration
 	maxBytes int
 
-	mu           sync.Mutex
-	pending      []agent.Event // deltas waiting, in order
-	pendingBytes int           // of text only
-	stopTimer    func() bool   // nil when no timer is running
-	timerGen     uint64        // which timer is current; a stale one does nothing
+	mu      sync.Mutex
+	pending []agent.Event // deltas waiting, in order
+	// joined is the text of the last pending event while deltas join it,
+	// set on the event by endJoin: concatenating the strings copied the
+	// whole text for every delta.
+	joined       strings.Builder
+	pendingBytes int         // of text only
+	stopTimer    func() bool // nil when no timer is running
+	timerGen     uint64      // which timer is current; a stale one does nothing
 }
 
 func (s *stream) observe(_ context.Context, ev agent.Event) {
@@ -205,8 +210,12 @@ func (s *stream) observe(_ context.Context, ev agent.Event) {
 func (s *stream) addText(ev agent.Event) {
 	n := len(s.pending)
 	if n > 0 && sameTextStream(s.pending[n-1], ev) {
-		s.pending[n-1].Text += ev.Text
+		if s.joined.Len() == 0 {
+			s.joined.WriteString(s.pending[n-1].Text)
+		}
+		s.joined.WriteString(ev.Text)
 	} else {
+		s.endJoin()
 		s.pending = append(s.pending, ev)
 	}
 	s.pendingBytes += len(ev.Text)
@@ -217,6 +226,14 @@ func (s *stream) addText(ev agent.Event) {
 	s.armTimer()
 }
 
+// endJoin gives the last pending event the text joined to it.
+func (s *stream) endJoin() {
+	if s.joined.Len() > 0 {
+		s.pending[len(s.pending)-1].Text = s.joined.String()
+		s.joined.Reset()
+	}
+}
+
 func sameTextStream(a, b agent.Event) bool {
 	return a.Kind == agent.TextDelta && a.Iteration == b.Iteration && a.Part == b.Part &&
 		a.Thinking == b.Thinking && a.Redacted == b.Redacted
@@ -225,6 +242,7 @@ func sameTextStream(a, b agent.Event) bool {
 // addUpdate keeps ev instead of the waiting update of the same call. It
 // moves to the end, so the waiting events stay in emitted order.
 func (s *stream) addUpdate(ev agent.Event) {
+	s.endJoin()
 	s.pending = slices.DeleteFunc(s.pending, func(p agent.Event) bool {
 		return p.Kind == agent.ToolUpdate && p.CallID == ev.CallID
 	})
@@ -252,6 +270,7 @@ func (s *stream) flush() {
 		s.stopTimer = nil
 		s.timerGen++
 	}
+	s.endJoin()
 	for _, ev := range s.pending {
 		s.publish(ev)
 	}

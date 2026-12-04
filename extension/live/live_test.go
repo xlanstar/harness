@@ -194,6 +194,16 @@ func TestLatestToolUpdateKept(t *testing.T) {
 	wantShown(t, r, "b=1 a=3")
 }
 
+func TestToolUpdateEndsJoinedText(t *testing.T) {
+	r := &recorder{}
+	emit, c := observe(&live.Bridge{Publish: r.publish})
+	for _, ev := range []agent.Event{text(1, "a"), text(1, "b"), update("a", "1"), text(1, "c"), text(1, "d")} {
+		emit(ev)
+	}
+	c.fire()
+	wantShown(t, r, `1"ab" a=1 1"cd"`)
+}
+
 func TestOtherEventsPublishDeltasFirst(t *testing.T) {
 	r := &recorder{}
 	emit, c := observe(&live.Bridge{Publish: r.publish})
