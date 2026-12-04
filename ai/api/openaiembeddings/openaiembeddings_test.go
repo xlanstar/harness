@@ -47,7 +47,7 @@ func serve(t *testing.T, status int, body string) (*Model, *string, *map[string]
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	noRetries := 0
+	var noRetries int
 	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "text-embedding-x", MaxRetries: &noRetries}
 	return m, &path, &sent
 }

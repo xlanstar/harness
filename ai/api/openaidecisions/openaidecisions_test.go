@@ -363,7 +363,7 @@ func TestModel_Classify_gatewayTimeout(t *testing.T) {
 
 func TestModel_Classify_transient(t *testing.T) {
 	srv, _, _ := serve(t, http.StatusServiceUnavailable, `{"error":{"message":"overloaded"}}`)
-	noRetries := 0
+	var noRetries int
 	m := newModel(srv.URL)
 	m.MaxRetries = &noRetries
 
@@ -378,7 +378,7 @@ func TestModel_Classify_transient(t *testing.T) {
 func TestModel_Classify_apiError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(rateLimited))
 	defer srv.Close()
-	noRetries := 0
+	var noRetries int
 	m := newModel(srv.URL)
 	m.MaxRetries = &noRetries
 

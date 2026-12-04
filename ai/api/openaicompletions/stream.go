@@ -204,7 +204,7 @@ type chunkUsage struct {
 func parseUsage(raw string) ai.Usage {
 	var u chunkUsage
 	_ = json.Unmarshal([]byte(raw), &u)
-	read := 0
+	var read int
 	for _, cached := range []*int{u.Details.CachedTokens, u.PromptCacheHitTokens, u.CachedTokens} {
 		if cached != nil {
 			read = *cached

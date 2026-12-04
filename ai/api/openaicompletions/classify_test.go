@@ -404,7 +404,7 @@ func TestClassifier_Classify_transient(t *testing.T) {
 		http.Error(w, `{"error":{"message":"overloaded"}}`, http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	noRetries := 0
+	var noRetries int
 	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-x", MaxRetries: &noRetries}
 	req := ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{
 		"q": ai.BoolQuestion{Instructions: "spam?", True: "spam", False: "not spam"},

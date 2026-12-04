@@ -242,7 +242,7 @@ func TestModel_Generate_transient(t *testing.T) {
 		http.Error(w, `{"error":{"message":"overloaded"}}`, http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	noRetries := 0
+	var noRetries int
 	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-image-x", MaxRetries: &noRetries}
 
 	_, err := m.Generate(t.Context(), ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}})
@@ -256,7 +256,7 @@ func TestModel_Generate_transient(t *testing.T) {
 func TestModel_Generate_apiError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(rateLimited))
 	defer srv.Close()
-	noRetries := 0
+	var noRetries int
 	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-image-x", MaxRetries: &noRetries}
 
 	_, err := m.Generate(t.Context(), ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}})

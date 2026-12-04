@@ -271,7 +271,7 @@ func (c *Classifier) labelProbabilities(completion *sdk.ChatCompletion, labels [
 		logprobs[alt.Token] = alt.Logprob
 	}
 	mass := make([]float64, len(labels)) // probability before temperature
-	isFound := false
+	var isFound bool
 	for token, lp := range logprobs {
 		if i := slices.Index(labels, strings.TrimSpace(token)); i >= 0 {
 			mass[i] += math.Exp(lp)
@@ -302,7 +302,7 @@ func (q *labeledQuestion) answer(probs []float64) ai.ClassifierAnswer {
 	switch q.question.(type) {
 	case ai.ChoiceQuestion:
 		a := ai.ChoiceAnswer{Probabilities: make(map[string]float64, len(probs)), Confidence: ai.PeakConfidence(probs)}
-		best := 0
+		var best int
 		for i, p := range probs {
 			a.Probabilities[q.keys[i]] = p
 			if p > probs[best] {
