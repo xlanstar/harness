@@ -57,7 +57,7 @@ type Record struct {
 	Seq           int64         `json:"seq"`
 	Label         string        `json:"label"`
 	Step          string        `json:"step,omitempty"`     // the step the call follows
-	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for Recorder.Wrap calls
+	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for auxiliary and Recorder.Wrap calls
 	Model         string        `json:"model,omitempty"`    // requested model ID
 	Provider      string        `json:"provider,omitempty"` // provider that answered
 	AnsweredBy    string        `json:"answeredBy,omitempty"`
@@ -354,7 +354,8 @@ func (r *Recorder) Err() error {
 }
 
 // add stores a finished call and derives its analysis. sections are the
-// session's instructions, or nil for calls outside the session.
+// session's instructions, or nil for auxiliary calls and calls outside the
+// session.
 func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, sections []session.Section, resp *ai.Message) {
 	rec.Messages = make([]string, len(msgs))
 	for i, m := range msgs {

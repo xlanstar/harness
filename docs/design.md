@@ -366,6 +366,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 - **失敗記在 Path 上**（Custom Step，帶 Turn 起點）：同一個 Turn 內不再自動重試（overflow 恢復除外），crash 恢復後也不會重試，且跟著分支走。
 - **失敗也記用量**：摘要失敗時 Func 仍回報已計費的 `Usage`（`compact.Model` 轉交 `ai` 連同 error 回傳的），失敗的 Custom Step 帶著它（4.5），否則 `State.Usage` 與預算少算。`Now` 失敗時把 error 交給應用程式；已計費的另記一種 Custom Step，只為計入用量，不阻止同一個 Turn 的自動壓縮；沒有計費就不寫入。Func panic 沒有用量。
 - **無效時不壓縮**：估算壓縮後仍超過門檻時，每個 Iteration 都會再摘要一小段，所以不摘要、視為失敗，交給 overflow 恢復。判斷只依 State 與設定，恢復後結果相同。
+- **摘要經過 middleware**：`compact.Model` 以 `session.AuxModel` 呼叫模型（`Purpose` 為 `compact.Purpose`，7.3），自動壓縮與 `Now`（以 `Session.Context` 取得 ctx）都一樣：遮罩、預算、追蹤與 analyzer 都看得到它，LLM Proxy 也為它送冪等鍵（9.1），應用程式不必另外包住摘要模型。自己寫的 Func 呼叫模型時也應經過 `AuxModel`；Session 外呼叫時不變。
 
 ---
 
@@ -446,7 +447,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4）。
 
 - **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到 Store 還沒有的部分當快照：上一個 `StepAppended` 之後的文字與 thinking（依 part 合併，之前的已在 Store），以及執行中各工具最新的 `ToolUpdate`（`ToolDone` 或 `Done` 清除，所以 `Bridge.Filter` 保留 `ToolUpdate` 時也要保留 `ToolDone`）；快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達，`Final`、`Done` 也把它交給不訂閱的程式（例如等這個 Run 結束再開下一個），應用程式自己的結果放在它的 `Err`、`Reason`，不必另外保存。thinking 的 `TextDelta` 帶 `Redacted`（provider 的不透明資料，不是可以顯示的推理）與 `Part`（同一個回覆裡不同的 part），合併 delta 時不跨 part。
-- **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。
+- **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）要**最後註冊**：只有最內層看得到真正送出的 request。輔助呼叫以 `Purpose` 為 label，與同一用途的上一次呼叫比較，不與 Agent 的呼叫比較。
 - **`extension/otelsession`**（OpenTelemetry）要**最先註冊**，span 才涵蓋其他 middleware 的作為。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。
 - Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）經 `session.AuxModel` 同樣經過 `WrapModel`（7.3），觀察的 middleware 不必另外包住那個模型，以 `StepFrom(ctx).Purpose` 分辨它們。
 

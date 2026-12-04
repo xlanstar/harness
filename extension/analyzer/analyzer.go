@@ -3,16 +3,18 @@
 // one (which tells whether the prompt cache could be used), the reported
 // usage, cost and latency.
 //
-// A Recorder keeps the calls; Analyzer is the extension that feeds it, and
-// Recorder.Wrap feeds it from models that do not go through the session,
-// such as the compactor's. Recorder.Handler serves a web page with the
-// analysis. The recorded requests hold the whole conversation: serve the
-// page on a trusted address only.
+// A Recorder keeps the calls; Analyzer is the extension that feeds it,
+// with the agent's calls and those extensions make through
+// session.AuxModel, such as the compactor's. Recorder.Wrap feeds it from
+// models that do not go through the session's model middleware.
+// Recorder.Handler serves a web page with the analysis. The recorded
+// requests hold the whole conversation: serve the page on a trusted
+// address only.
 //
 //	rec := &analyzer.Recorder{}
 //	sess, err := session.Open(ctx, store, "",
 //		assistant,
-//		compact.Compactor{Compact: compact.Model(rec.Wrap("compact", m))},
+//		compact.Compactor{Compact: compact.Model(m)},
 //		analyzer.Analyzer{Recorder: rec}, // last
 //	)
 //	go http.ListenAndServe("localhost:9000", rec.Handler())
@@ -38,8 +40,9 @@ const DefaultLabel = "agent"
 // transient changes of other middleware.
 type Analyzer struct {
 	Recorder *Recorder
-	// Label groups calls: a call is compared with the previous call of its
-	// label. Empty means DefaultLabel.
+	// Label groups the agent's calls: a call is compared with the previous
+	// call of its label. Empty means DefaultLabel. An auxiliary call is
+	// labeled by its purpose (agent.StepInfo.Purpose) instead.
 	Label string
 	// Models is ignored: the context window comes from the session's
 	// effective model (session.ModelInfoFrom).
@@ -68,8 +71,14 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 	}
 	return func(next agent.ModelFunc) agent.ModelFunc {
 		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
-			st := session.StateFrom(ctx)
 			info, _ := session.ModelInfoFrom(ctx)
+			// An auxiliary call is compared with the previous call of its
+			// purpose, not with the agent's. As for a Recorder.Wrap call, the
+			// session's model and instructions are not its own.
+			if purpose := agent.StepFrom(ctx).Purpose; purpose != "" {
+				return a.Recorder.observe(ctx, callSource{label: purpose, info: info}, req, next)
+			}
+			st := session.StateFrom(ctx)
 			src := callSource{
 				label:    label,
 				modelRef: st.Model,
@@ -82,8 +91,9 @@ func (a Analyzer) Middleware() agent.ModelMiddleware {
 }
 
 // Wrap returns m recording its calls under label, for models called outside
-// the session's model middleware, such as the compactor's. Do not also
-// record the same model with an Analyzer, or its calls are recorded twice.
+// the session's model middleware. Do not wrap a model whose calls an
+// Analyzer already records, such as compact.Model's, or they are recorded
+// twice.
 func (r *Recorder) Wrap(label string, m ai.ChatModel) ai.ChatModel {
 	return wrapped{r: r, label: label, m: m}
 }
@@ -109,7 +119,7 @@ type callSource struct {
 	modelRef string
 	info     ai.ModelInfo
 	// sections are the session's instructions the request carries; nil for
-	// calls outside the session.
+	// auxiliary calls and calls outside the session.
 	sections []session.Section
 }
 

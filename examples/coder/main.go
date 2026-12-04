@@ -244,8 +244,11 @@ func run(ctx context.Context, o options) (err error) {
 		approval.Gate{Needs: needsApproval},
 	}
 	// rules.Collect also gathers the rules of approval.Gate and todo.Tool.
-	exts = append(exts, rules.Collect(codingRules, exts...))
-	cfg := conversationConfig{exts: exts, model: model}
+	exts = append(exts,
+		rules.Collect(codingRules, exts...),
+		compact.Compactor{Compact: compact.Model(model), OnFailure: compactionFailed},
+	)
+	cfg := conversationConfig{exts: exts}
 	if o.analyzeAddr != "" {
 		var stopAnalysis func() error
 		if cfg.analysis, stopAnalysis, err = startAnalysis(ctx, o.analyzeAddr); err != nil {
@@ -392,10 +395,9 @@ func (t *term) banner(c *conversation) {
 
 // conversationConfig is what every conversation is opened with.
 type conversationConfig struct {
-	// exts lack the compactor and the analyzer: openConversation adds them
-	// because they record into the session directory.
+	// exts lack the analyzer: openConversation adds it because it records
+	// into the session directory.
 	exts     []session.Extension
-	model    ai.ChatModel    // also compacts
 	analysis *analysisServer // nil without -analyze
 }
 
@@ -430,18 +432,12 @@ func openConversation(ctx context.Context, sessionsDir, id string, cfg conversat
 	}
 	c.store = store
 	exts := slices.Clone(cfg.exts)
-	compactModel := cfg.model
 	if cfg.analysis != nil {
 		if c.recorder, c.recorderLog, err = openRecorder(c.dir); err != nil {
 			return nil, errors.Join(err, store.Close())
 		}
-		// The compactor calls its model directly, bypassing the analyzer
-		// extension, so only wrapping the model records its calls.
-		compactModel = c.recorder.Wrap("compact", cfg.model)
-	}
-	exts = append(exts, compact.Compactor{Compact: compact.Model(compactModel), OnFailure: compactionFailed})
-	if c.recorder != nil {
-		// Last, so it sees the requests as they are sent.
+		// Last, so it sees the requests as they are sent, the compactor's
+		// summaries included.
 		exts = append(exts, analyzer.Analyzer{Recorder: c.recorder})
 	}
 	if c.sess, err = session.Open(ctx, store, session.Latest, exts...); err != nil {

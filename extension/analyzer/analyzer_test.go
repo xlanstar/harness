@@ -191,6 +191,67 @@ func TestModelRef(t *testing.T) {
 	}
 }
 
+// TestAuxiliaryCallLabel checks that a call made through session.AuxModel
+// is labeled by its purpose and compared with the previous call of that
+// purpose, without the session's model ref or sections.
+func TestAuxiliaryCallLabel(t *testing.T) {
+	summarizer := &Model{Responses: []Response{Reply("s1"), Reply("s2")}, ByCall: true}
+	summarizer.ModelInfo.ContextWindow = 200
+	rec := &analyzer.Recorder{}
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error {
+			b.AddModel("main", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+			b.AddSection("system", "You are a test.")
+			return nil
+		}),
+		analyzer.Analyzer{Recorder: rec, Label: "main"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summarize := func() {
+		ctx := sess.Context(t.Context())
+		req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("summarize")}}
+		drain(session.AuxModel(ctx, "compact", summarizer).Stream(ctx, req))
+	}
+	for _, text := range []string{"go", "again"} {
+		if err := sess.Do(t.Context(), session.Send{Msg: ai.UserText(text)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Drain(t.Context(), sess); err != nil {
+			t.Fatal(err)
+		}
+		summarize()
+	}
+
+	records := rec.Records()
+	if len(records) != 4 {
+		t.Fatalf("records = %d, want 4", len(records))
+	}
+	for i, want := range []struct {
+		label, modelRef string
+		previous        int64
+	}{
+		{"main", "main", 0},
+		{"compact", "", 0},
+		{"main", "main", 1},
+		{"compact", "", 2},
+	} {
+		r := records[i]
+		if r.Label != want.label || r.ModelRef != want.modelRef || r.Analysis.Prefix.Previous != want.previous {
+			t.Errorf("record %d = label %q, model ref %q, previous %d; want %+v",
+				i, r.Label, r.ModelRef, r.Analysis.Prefix.Previous, want)
+		}
+		isSummary := want.label == "compact"
+		if hasSections := r.Sections != nil; hasSections == isSummary {
+			t.Errorf("record %d sections = %v", i, r.Sections)
+		}
+		if isSummary && (r.ContextWindow != 200 || r.Step == "") {
+			t.Errorf("summary %d = window %d, step %q; want the summarizer's window and a step", i, r.ContextWindow, r.Step)
+		}
+	}
+}
+
 func TestSections(t *testing.T) {
 	m := &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true, ModelInfo: ai.ModelInfo{Provider: "fake", ID: "fake-1"}}
 	rec := &analyzer.Recorder{}

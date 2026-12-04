@@ -12,7 +12,7 @@
 //	tracing := otelsession.Tracing{Agent: "coder"} // the global TracerProvider
 //	sess, err := session.Open(ctx, store, head,
 //		tracing, // first: outermost
-//		compact.Compactor{Compact: compact.Model(tracing.Model(m))},
+//		compact.Compactor{Compact: compact.Model(m)},
 //		assistant,
 //	)
 //	for ev, err := range tracing.Run(ctx, sess) {
@@ -94,14 +94,15 @@ const (
 // changes of inner middleware; extension/analyzer, registered last, shows
 // the request as sent.
 //
-// Model spans cover one model call of the kernel: retries and fallbacks
-// inside the model (ai/retry, ai/fallback) are part of it. Tool spans
-// cover the execution only (WrapTool): validation and gates come before,
-// and a blocked call has no span. A call recovery records as ambiguous
-// without running it has none either. An error result is an error status,
-// with error.type outcome_unknown when agent.IsAmbiguous; an error result
-// of a call the run cancelled gets an "aborted" event instead, as a
-// cancelled model call does, unless it is ambiguous.
+// Model spans cover one model call of the kernel or of session.AuxModel:
+// retries and fallbacks inside the model (ai/retry, ai/fallback) are part
+// of it. Tool spans cover the execution only (WrapTool): validation and
+// gates come before, and a blocked call has no span. A call recovery
+// records as ambiguous without running it has none either. An error result
+// is an error status, with error.type outcome_unknown when
+// agent.IsAmbiguous; an error result of a call the run cancelled gets an
+// "aborted" event instead, as a cancelled model call does, unless it is
+// ambiguous.
 //
 // Run events go to the span in the context of the run, whether Run made it
 // or the application did: run_start, compacted and done, with what the
@@ -143,9 +144,10 @@ func (t Tracing) Install(b *session.Builder) error {
 }
 
 // Model returns m with its calls traced like the session's. Use it for
-// models called outside the session's model middleware, such as the
-// compactor's; do not wrap the session's own model, or its calls are traced
-// twice.
+// models called outside the session's model middleware; do not wrap a
+// model whose calls the middleware sees, the session's own or one called
+// through session.AuxModel such as compact.Model's, or its calls are
+// traced twice.
 func (t Tracing) Model(m ai.ChatModel) ai.ChatModel {
 	return otelmodel.Wrap(m, t.modelConfig())
 }

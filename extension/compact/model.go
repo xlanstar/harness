@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/session"
 )
 
 // Prompt is the system prompt of Model.
@@ -20,14 +21,17 @@ const (
 )
 
 // Model returns a Func that summarizes with m, instructed by
-// Prompt; nil when m is nil, so Compactor.Install reports it. For another
-// prompt or format, write a Func; Transcript renders the messages.
+// Prompt; nil when m is nil, so Compactor.Install reports it. In a session
+// m is called through its model middleware (session.AuxModel with
+// Purpose), so do not wrap m in what the session's middleware already
+// does. For another prompt or format, write a Func; Transcript renders the
+// messages.
 func Model(m ai.ChatModel) Func {
 	if m == nil {
 		return nil
 	}
 	return func(ctx context.Context, req Request) (Summary, error) {
-		text, usage, err := ai.Complete(ctx, m, ai.ChatRequest{
+		text, usage, err := ai.Complete(ctx, session.AuxModel(ctx, Purpose, m), ai.ChatRequest{
 			Messages:   []ai.Message{ai.SystemText(Prompt), ai.UserText(userPrompt(req))},
 			MaxTokens:  maxSummaryTokens,
 			ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNone},

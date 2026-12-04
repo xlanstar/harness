@@ -1,7 +1,8 @@
 // Package compact compacts the context: a Compactor decides when to compact
 // and where to cut, and asks its Func for the summary; the kernel checks and
 // records the result (session.Compact). Model returns a Func that
-// summarizes with a model; package structural has one that does not.
+// summarizes with a model, called through the session's model middleware;
+// package structural has one that does not.
 // A failed summary is recorded with the usage it was billed for, so
 // State.Usage and the budgets built on it count it.
 package compact
@@ -32,7 +33,9 @@ type Summary struct {
 }
 
 // Func summarizes the part of the conversation being compacted.
-// During a run its context carries session.StateFrom and ModelInfoFrom.
+// Its context carries session.StateFrom and ModelInfoFrom, during a run
+// and in Compactor.Now; a Func that calls a model should call it through
+// session.AuxModel(ctx, Purpose, m), as Model does.
 // On error, Summary.Usage still reports what was billed; the rest of the
 // Summary is ignored.
 type Func func(ctx context.Context, req Request) (Summary, error)
@@ -103,6 +106,11 @@ func effectiveTokens(tokens int, ratio float64, window int) int {
 	}
 	return min(tokens, scaled)
 }
+
+// Purpose is the agent.StepInfo.Purpose of the summary calls of Model,
+// which tells them from the agent's calls in the session's model
+// middleware.
+const Purpose = "compact"
 
 const (
 	// FailedType is the type of the Custom step recording a failed
@@ -199,15 +207,18 @@ func (c Compactor) Now(ctx context.Context, sess *session.Session, instructions 
 	if c.Compact == nil {
 		return errNoFunc
 	}
-	st := sess.State()
+	// The session's context lets the summary call go through its model
+	// middleware even while idle.
+	planCtx := sess.Context(ctx)
+	st := session.StateFrom(planCtx)
 	if len(st.Pending) > 0 {
 		return session.ErrPending
 	}
 	window := 0
-	if info, ok := sess.ModelInfo(); ok {
+	if info, ok := session.ModelInfoFrom(planCtx); ok {
 		window = info.ContextWindow
 	}
-	cmd, billed, err := c.plan(ctx, st, planOptions{window: window, instructions: instructions, isForced: true})
+	cmd, billed, err := c.plan(planCtx, st, planOptions{window: window, instructions: instructions, isForced: true})
 	if err != nil {
 		if billed.IsZero() {
 			return err

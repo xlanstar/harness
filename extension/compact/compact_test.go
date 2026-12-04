@@ -320,6 +320,100 @@ func TestNowAndFailure(t *testing.T) {
 	}
 }
 
+// summaryCall is what a model middleware saw of an auxiliary call.
+type summaryCall struct {
+	purpose string
+	stepID  string
+	head    string // StateFrom(ctx).Head
+	modelID string // ModelInfoFrom(ctx).ID
+}
+
+func recordSummaryCalls(calls *[]summaryCall) session.Extension {
+	return ext(func(b *session.Builder) error {
+		b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
+			return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+				if step := agent.StepFrom(ctx); step.Purpose != "" {
+					info, _ := session.ModelInfoFrom(ctx)
+					*calls = append(*calls, summaryCall{
+						purpose: step.Purpose,
+						stepID:  step.StepID,
+						head:    session.StateFrom(ctx).Head,
+						modelID: info.ID,
+					})
+				}
+				return next(ctx, req)
+			}
+		})
+		return nil
+	})
+}
+
+// compactionParent returns the step the only compaction of st follows.
+func compactionParent(t *testing.T, st *memstore.Store) string {
+	t.Helper()
+	steps, _ := st.Steps(t.Context())
+	for _, s := range steps {
+		if s.Kind == session.KindCompaction {
+			return s.ParentID
+		}
+	}
+	t.Fatal("no compaction step")
+	return ""
+}
+
+// The summary call of Model goes through the session's model middleware,
+// marked by Purpose and following the head the compaction is based on.
+func TestModelCallsThroughMiddleware(t *testing.T) {
+	tests := []struct {
+		name    string
+		compact func(t *testing.T, c compact.Compactor, sess *session.Session)
+	}{
+		{
+			name: "automatic",
+			compact: func(t *testing.T, _ compact.Compactor, sess *session.Session) {
+				do(t, sess, send("u2", "second question"))
+				if evs := drain(t, sess); countCompacted(evs) != 1 {
+					t.Fatal("no automatic compaction")
+				}
+			},
+		},
+		{
+			name: "Now",
+			compact: func(t *testing.T, c compact.Compactor, sess *session.Session) {
+				if err := c.Now(t.Context(), sess, ""); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := Script(Reply("first answer"), Reply("second answer"))
+			m.ByCall = true
+			m.ModelInfo.ContextWindow = 1000
+			m.Usage = ai.Usage{Input: 900, Output: 10}
+			summarizer := Script(Reply("the summary"))
+			summarizer.ModelInfo.ID = "summary-1"
+			c := compact.Compactor{
+				Compact: compact.Model(summarizer),
+				Policy:  compact.Policy{ReserveTokens: 200, KeepRecentTokens: 10},
+			}
+			var calls []summaryCall
+			st := memstore.New()
+			sess := open(t, st, model(m), recordSummaryCalls(&calls), c)
+			do(t, sess, send("u1", "first question"))
+			drain(t, sess)
+
+			tt.compact(t, c, sess)
+			head := compactionParent(t, st)
+			want := summaryCall{purpose: compact.Purpose, stepID: head, head: head, modelID: "summary-1"}
+			if len(calls) != 1 || calls[0] != want {
+				t.Fatalf("middleware saw %+v, want %+v", calls, want)
+			}
+		})
+	}
+}
+
 // A failed Now that was billed records its usage, without stopping
 // automatic compaction in the turn.
 func TestNowFailureWithUsage(t *testing.T) {

@@ -109,23 +109,18 @@ func run(ctx context.Context, opts options) (err error) {
 		// The model cannot know the date: every message is followed by the
 		// user's local time, which stays in the conversation.
 		inject.Inject{Sources: []inject.Source{inject.Clock{Location: time.Local}}},
+		compact.Compactor{Compact: compact.Model(model), OnFailure: compactionFailed},
 	}
-	if opts.analyzeAddr == "" {
-		exts = append(exts, compact.Compactor{Compact: compact.Model(model), OnFailure: compactionFailed})
-	} else {
+	if opts.analyzeAddr != "" {
 		rec, url, stopAnalyzer, startErr := startAnalyzer(ctx, opts.dir, opts.analyzeAddr)
 		if startErr != nil {
 			return startErr
 		}
 		defer func() { err = errors.Join(err, stopAnalyzer()) }()
 		fmt.Printf("Analyzing model calls at %s\n", url)
-		// The compactor calls its model directly, so its calls are recorded
-		// by wrapping the model. The analyzer goes last, so it sees the
-		// requests as they are sent.
-		exts = append(exts,
-			compact.Compactor{Compact: compact.Model(rec.Wrap("compact", model)), OnFailure: compactionFailed},
-			analyzer.Analyzer{Recorder: rec},
-		)
+		// Last, so it sees the requests as they are sent, the compactor's
+		// summaries included.
+		exts = append(exts, analyzer.Analyzer{Recorder: rec})
 	}
 	sess, err := session.Open(ctx, store, session.Latest, exts...)
 	if err != nil {

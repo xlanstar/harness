@@ -35,11 +35,11 @@
 // answer was recorded, the recovered call carries the same key, and a proxy
 // that records its answers replays it instead of charging for it again.
 //
-// An auxiliary call an extension makes on its own behalf, such as a
-// compaction summary, may follow the same step as the agent's call after
-// it; its purpose (agent.StepInfo.Purpose) goes between Scope and the step,
-// so that the proxy neither replays the summary as the agent's answer nor
-// refuses the agent's call while the summary runs. The agent's own calls
+// An auxiliary call an extension makes through session.AuxModel, such as
+// compact.Model's summary, is keyed too. It may follow the same step as
+// the agent's call after it, so its purpose (agent.StepInfo.Purpose) goes
+// between Scope and the step: the proxy neither replays the summary as
+// the agent's answer nor refuses the agent's call while the summary runs. The agent's own calls
 // have no purpose and keep the key Scope/step.
 //
 // A classifier, image or embedding call made by a tool is keyed by the
@@ -50,8 +50,8 @@
 //
 // Step IDs are content addressed, so two conversations that start alike
 // share them: Scope (a conversation ID, for example) keeps their keys
-// apart. Without Scope no key is sent. Calls outside a session's model
-// call carry no step and go without a key.
+// apart. Without Scope no key is sent. Calls made outside the session's
+// model calls and AuxModel carry no step and go without a key.
 //
 // # Errors
 //
