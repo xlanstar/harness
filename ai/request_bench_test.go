@@ -20,9 +20,17 @@ func benchHistory(turns int) []Message {
 			Message{
 				Role: RoleAssistant, Provider: "anthropic", Model: "claude-sonnet-4-6", StopReason: StopToolUse,
 				Content: []Part{
-					{Type: PartThinking, Text: strings.Repeat("The test fails because the lexer drops a token. ", 8), Signature: "sig"},
+					{
+						Type:      PartThinking,
+						Text:      strings.Repeat("The test fails because the lexer drops a token. ", 8),
+						Signature: "sig",
+					},
 					TextPart("Let me look at the lexer."),
-					{Type: PartToolCall, ToolCall: &ToolCall{ID: id, Name: "read", Args: json.RawMessage(`{"path":"internal/lexer/lexer.go","offset":120,"limit":80}`)}},
+					{Type: PartToolCall, ToolCall: &ToolCall{
+						ID:   id,
+						Name: "read",
+						Args: json.RawMessage(`{"path":"internal/lexer/lexer.go","offset":120,"limit":80}`),
+					}},
 				},
 			},
 			Message{

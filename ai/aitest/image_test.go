@@ -57,7 +57,13 @@ func TestImageModel_Generate_errors(t *testing.T) {
 		{name: "scripted failure", m: aitest.ScriptImage(aitest.ImageFail(refused)), req: imageReq, want: refused},
 		{name: "no script left", m: aitest.ScriptImage(), req: imageReq},
 		{name: "invalid request", m: aitest.ScriptImage(aitest.ImageFail(refused)), req: ai.ImageRequest{}},
-		{name: "cancelled", m: aitest.ScriptImage(aitest.ImageFail(refused)), ctx: cancelled, req: imageReq, want: context.Canceled},
+		{
+			name: "cancelled",
+			m:    aitest.ScriptImage(aitest.ImageFail(refused)),
+			ctx:  cancelled,
+			req:  imageReq,
+			want: context.Canceled,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,7 +72,9 @@ func TestImageModel_Generate_errors(t *testing.T) {
 				ctx = t.Context()
 			}
 			_, err := tt.m.Generate(ctx, tt.req)
-			if err == nil || errors.Is(err, refused) != errors.Is(tt.want, refused) || tt.want != nil && !errors.Is(err, tt.want) {
+			if err == nil ||
+				errors.Is(err, refused) != errors.Is(tt.want, refused) ||
+				tt.want != nil && !errors.Is(err, tt.want) {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
 			if got := len(tt.m.Requests()); got != 1 {

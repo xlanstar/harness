@@ -114,7 +114,9 @@ func TestClassifierRequest_json(t *testing.T) {
 	if err := json.Unmarshal(b, &wire); err != nil {
 		t.Fatal(err)
 	}
-	if wire.Questions["mood"].Type != "choice" || wire.Questions["urgency"].Type != "score" || wire.Questions["spam"].Type != "bool" {
+	if wire.Questions["mood"].Type != "choice" ||
+		wire.Questions["urgency"].Type != "score" ||
+		wire.Questions["spam"].Type != "bool" {
 		t.Errorf("question types on the wire = %s", b)
 	}
 
@@ -131,7 +133,11 @@ func TestClassifierRequest_json(t *testing.T) {
 func TestClassifierResult_json(t *testing.T) {
 	res := ai.ClassifierResult{
 		Answers: map[string]ai.ClassifierAnswer{
-			"mood":    ai.ChoiceAnswer{Label: "happy", Probabilities: map[string]float64{"happy": 0.75, "sad": 0.25}, Confidence: 0.5},
+			"mood": ai.ChoiceAnswer{
+				Label:         "happy",
+				Probabilities: map[string]float64{"happy": 0.75, "sad": 0.25},
+				Confidence:    0.5,
+			},
 			"urgency": ai.ScoreAnswer{Score: 0.5, Probabilities: []float64{0.5, 0.5}},
 			"spam":    ai.BoolAnswer{Probability: 0.125},
 		},

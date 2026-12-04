@@ -187,7 +187,8 @@ func TestModel_Stream(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if msg.Text() != "first" || msg.StopReason != ai.StopEnd || msg.Provider != "fake" || msg.Model != "fake-1" || msg.Usage.Output != 1 {
+		if msg.Text() != "first" || msg.StopReason != ai.StopEnd ||
+			msg.Provider != "fake" || msg.Model != "fake-1" || msg.Usage.Output != 1 {
 			t.Fatalf("msg = %+v", msg)
 		}
 	}

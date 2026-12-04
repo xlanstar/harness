@@ -3,7 +3,9 @@ package catalog
 import "github.com/xlanstar/harness/ai"
 
 // models is read-only: Go has no constant composite literals, and nothing
-// registers or changes models at run time (Lookup returns copies).
+// registers or changes models at run time (Lookup returns copies). Each
+// entry stays on one line, past the usual line length, so that the table
+// reads and diffs by model.
 //
 // Claude's CacheWriteLong is twice the input price (one-hour cache writes),
 // as pi prices them. Models missing here, such as Claude 5.5, GPT Image 1

@@ -78,8 +78,12 @@ func (m *EmbeddingModel) Embed(ctx context.Context, req ai.EmbeddingRequest) (ai
 		return result, err
 	}
 	if len(result.Vectors) != len(req.Input) {
-		return ai.EmbeddingResult{}, fmt.Errorf("aitest: embedding response #%d has %d vectors for %d inputs",
-			position, len(result.Vectors), len(req.Input))
+		return ai.EmbeddingResult{}, fmt.Errorf(
+			"aitest: embedding response #%d has %d vectors for %d inputs",
+			position,
+			len(result.Vectors),
+			len(req.Input),
+		)
 	}
 	if result.Usage.IsZero() {
 		result.Usage = m.Usage

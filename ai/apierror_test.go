@@ -45,7 +45,8 @@ func TestAPIError_Error(t *testing.T) {
 // A model marks an APIError with the sentinels around it: both read.
 func TestAPIError_wrapped(t *testing.T) {
 	sdkErr := errors.New("sdk")
-	err := fmt.Errorf("%w: %w", ai.ErrTransient, &ai.APIError{Provider: "p", Status: 503, RetryAfter: time.Second, Err: sdkErr})
+	reported := &ai.APIError{Provider: "p", Status: 503, RetryAfter: time.Second, Err: sdkErr}
+	err := fmt.Errorf("%w: %w", ai.ErrTransient, reported)
 
 	apiErr, ok := errors.AsType[*ai.APIError](err)
 	if !ok || apiErr.RetryAfter != time.Second {

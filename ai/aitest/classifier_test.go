@@ -73,7 +73,13 @@ func TestClassifierModel_Classify_errors(t *testing.T) {
 		{name: "scripted failure", m: aitest.ScriptClassifier(aitest.ClassifierFail(boom)), req: classifierReq, want: boom},
 		{name: "no script left", m: aitest.ScriptClassifier(), req: classifierReq},
 		{name: "invalid request", m: aitest.ScriptClassifier(aitest.ClassifierFail(boom)), req: ai.ClassifierRequest{}},
-		{name: "cancelled", m: aitest.ScriptClassifier(aitest.ClassifierFail(boom)), ctx: cancelled, req: classifierReq, want: context.Canceled},
+		{
+			name: "cancelled",
+			m:    aitest.ScriptClassifier(aitest.ClassifierFail(boom)),
+			ctx:  cancelled,
+			req:  classifierReq,
+			want: context.Canceled,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -40,8 +40,20 @@ func TestEffort(t *testing.T) {
 	}{
 		{name: "off", id: "gpt-5.5", off: EffortNone, level: ai.ThinkingOff, expected: EffortNone, isSent: true},
 		{name: "default", id: "gpt-5.5", level: ai.ThinkingDefault},
-		{name: "overridden to none", id: "gpt-5.5", efforts: map[ai.Thinking]string{ai.ThinkingLow: ""}, level: ai.ThinkingLow},
-		{name: "override wins over clamping", id: "o3", efforts: map[ai.Thinking]string{ai.ThinkingMax: "x"}, level: ai.ThinkingMax, expected: "x", isSent: true},
+		{
+			name:    "overridden to none",
+			id:      "gpt-5.5",
+			efforts: map[ai.Thinking]string{ai.ThinkingLow: ""},
+			level:   ai.ThinkingLow,
+		},
+		{
+			name:     "override wins over clamping",
+			id:       "o3",
+			efforts:  map[ai.Thinking]string{ai.ThinkingMax: "x"},
+			level:    ai.ThinkingMax,
+			expected: "x",
+			isSent:   true,
+		},
 		{name: "minimal on gpt-5", id: "gpt-5-mini", level: ai.ThinkingMinimal, expected: "minimal", isSent: true},
 		{name: "minimal without it goes up", id: "gpt-5.1", level: ai.ThinkingMinimal, expected: "low", isSent: true},
 		{name: "minimal on gpt-6", id: "gpt-6-astra", level: ai.ThinkingMinimal, expected: "low", isSent: true},
@@ -51,10 +63,22 @@ func TestEffort(t *testing.T) {
 		{name: "max on gpt-5.5", id: "gpt-5.5", level: ai.ThinkingMax, expected: "xhigh", isSent: true},
 		{name: "max on gpt-5.6", id: "gpt-5.6-sol", level: ai.ThinkingMax, expected: "max", isSent: true},
 		{name: "max on gpt-6", id: "gpt-6.1-sol", level: ai.ThinkingMax, expected: "max", isSent: true},
-		{name: "max on bedrock gpt-oss", id: "openai.gpt-oss-120b-1:0", level: ai.ThinkingMax, expected: "high", isSent: true},
+		{
+			name:     "max on bedrock gpt-oss",
+			id:       "openai.gpt-oss-120b-1:0",
+			level:    ai.ThinkingMax,
+			expected: "high",
+			isSent:   true,
+		},
 		{name: "max on bedrock gpt", id: "us.openai.gpt-5.5", level: ai.ThinkingMax, expected: "xhigh", isSent: true},
 		{name: "other models get the name", id: "deepseek-v4", level: ai.ThinkingMax, expected: "max", isSent: true},
-		{name: "azure deployment gets the name", id: "my-deployment", level: ai.ThinkingMinimal, expected: "minimal", isSent: true},
+		{
+			name:     "azure deployment gets the name",
+			id:       "my-deployment",
+			level:    ai.ThinkingMinimal,
+			expected: "minimal",
+			isSent:   true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

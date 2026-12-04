@@ -24,7 +24,8 @@ func TestUsage_ContextTokens(t *testing.T) {
 
 func TestUsage_JSON(t *testing.T) {
 	var old Usage
-	if err := json.Unmarshal([]byte(`{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"costUSD":0.5}`), &old); err != nil {
+	oldJSON := `{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"costUSD":0.5}`
+	if err := json.Unmarshal([]byte(oldJSON), &old); err != nil {
 		t.Fatal(err)
 	}
 	if old != (Usage{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4, CostUSD: 0.5}) {

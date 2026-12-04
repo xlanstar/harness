@@ -12,7 +12,10 @@ import (
 var embeddingReq = ai.EmbeddingRequest{Input: []string{"a cat"}}
 
 func TestEmbeddingModel_Embed(t *testing.T) {
-	m := aitest.ScriptEmbedding(aitest.EmbeddingReply([]float32{1, 0}), aitest.EmbeddingReply([]float32{0, 1}, []float32{1, 1}))
+	m := aitest.ScriptEmbedding(
+		aitest.EmbeddingReply([]float32{1, 0}),
+		aitest.EmbeddingReply([]float32{0, 1}, []float32{1, 1}),
+	)
 	m.Usage = ai.Usage{Input: 3}
 
 	first, err := m.Embed(t.Context(), embeddingReq)
@@ -53,10 +56,21 @@ func TestEmbeddingModel_Embed_errors(t *testing.T) {
 		req  ai.EmbeddingRequest
 		want error // nil: any error
 	}{
-		{name: "scripted failure", m: aitest.ScriptEmbedding(aitest.EmbeddingFail(transient)), req: embeddingReq, want: transient},
+		{
+			name: "scripted failure",
+			m:    aitest.ScriptEmbedding(aitest.EmbeddingFail(transient)),
+			req:  embeddingReq,
+			want: transient,
+		},
 		{name: "no script left", m: aitest.ScriptEmbedding(), req: embeddingReq},
 		{name: "invalid request", m: aitest.ScriptEmbedding(aitest.EmbeddingFail(transient)), req: ai.EmbeddingRequest{}},
-		{name: "cancelled", m: aitest.ScriptEmbedding(aitest.EmbeddingFail(transient)), ctx: cancelled, req: embeddingReq, want: context.Canceled},
+		{
+			name: "cancelled",
+			m:    aitest.ScriptEmbedding(aitest.EmbeddingFail(transient)),
+			ctx:  cancelled,
+			req:  embeddingReq,
+			want: context.Canceled,
+		},
 		{name: "a vector per input", m: aitest.ScriptEmbedding(aitest.EmbeddingReply()), req: embeddingReq},
 	}
 	for _, tt := range tests {
@@ -66,7 +80,9 @@ func TestEmbeddingModel_Embed_errors(t *testing.T) {
 				ctx = t.Context()
 			}
 			_, err := tt.m.Embed(ctx, tt.req)
-			if err == nil || errors.Is(err, transient) != errors.Is(tt.want, transient) || tt.want != nil && !errors.Is(err, tt.want) {
+			if err == nil ||
+				errors.Is(err, transient) != errors.Is(tt.want, transient) ||
+				tt.want != nil && !errors.Is(err, tt.want) {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
 			if got := len(tt.m.Requests()); got != 1 {

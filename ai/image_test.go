@@ -14,7 +14,11 @@ func TestImageRequest_Validate(t *testing.T) {
 		isValid bool
 	}{
 		{name: "text", req: ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}}, isValid: true},
-		{name: "text and image", req: ai.ImageRequest{Input: []ai.Part{img, ai.TextPart("make it blue")}, Count: 2}, isValid: true},
+		{
+			name:    "text and image",
+			req:     ai.ImageRequest{Input: []ai.Part{img, ai.TextPart("make it blue")}, Count: 2},
+			isValid: true,
+		},
 		{name: "image only", req: ai.ImageRequest{Input: []ai.Part{img}}},
 		{name: "blank text", req: ai.ImageRequest{Input: []ai.Part{ai.TextPart("  ")}}},
 		{name: "negative count", req: ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}, Count: -1}},

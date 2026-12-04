@@ -25,7 +25,11 @@ func TestChatRequest_Validate(t *testing.T) {
 				ToolChoice: ToolChoice{Mode: ToolChoiceNamed, Name: "b"},
 			},
 		},
-		{name: "required with tools", req: ChatRequest{Tools: tools, ToolChoice: ToolChoice{Mode: ToolChoiceRequired}}, isValid: true},
+		{
+			name:    "required with tools",
+			req:     ChatRequest{Tools: tools, ToolChoice: ToolChoice{Mode: ToolChoiceRequired}},
+			isValid: true,
+		},
 		{name: "none without tools", req: ChatRequest{ToolChoice: ToolChoice{Mode: ToolChoiceNone}}, isValid: true},
 		{name: "negative max tokens", req: ChatRequest{MaxTokens: -1}},
 		{name: "minimal thinking", req: ChatRequest{Thinking: ThinkingMinimal}, isValid: true},
@@ -37,7 +41,10 @@ func TestChatRequest_Validate(t *testing.T) {
 		{name: "required without tools", req: ChatRequest{ToolChoice: ToolChoice{Mode: ToolChoiceRequired}}},
 		{name: "named without tools", req: ChatRequest{ToolChoice: ToolChoice{Mode: ToolChoiceNamed, Name: "a"}}},
 		{name: "named without a name", req: ChatRequest{Tools: tools, ToolChoice: ToolChoice{Mode: ToolChoiceNamed}}},
-		{name: "named tool not among the tools", req: ChatRequest{Tools: tools, ToolChoice: ToolChoice{Mode: ToolChoiceNamed, Name: "c"}}},
+		{
+			name: "named tool not among the tools",
+			req:  ChatRequest{Tools: tools, ToolChoice: ToolChoice{Mode: ToolChoiceNamed, Name: "c"}},
+		},
 		{name: "unknown tool choice mode", req: ChatRequest{Tools: tools, ToolChoice: ToolChoice{Mode: "any"}}},
 		{
 			name:    "sampling and output settings",
@@ -55,10 +62,19 @@ func TestChatRequest_Validate(t *testing.T) {
 		{name: "negative top p", req: ChatRequest{TopP: new(-1.0)}},
 		{name: "empty stop sequence", req: ChatRequest{Stop: []string{"END", ""}}},
 		{name: "output schema without a name", req: ChatRequest{OutputSchema: &OutputSchema{Schema: schema}}},
-		{name: "output schema name with a space", req: ChatRequest{OutputSchema: &OutputSchema{Name: "an answer", Schema: schema}}},
+		{
+			name: "output schema name with a space",
+			req:  ChatRequest{OutputSchema: &OutputSchema{Name: "an answer", Schema: schema}},
+		},
 		{name: "output schema without a schema", req: ChatRequest{OutputSchema: &OutputSchema{Name: "a"}}},
-		{name: "output schema that is not json", req: ChatRequest{OutputSchema: &OutputSchema{Name: "a", Schema: json.RawMessage(`{`)}}},
-		{name: "output schema that is not an object", req: ChatRequest{OutputSchema: &OutputSchema{Name: "a", Schema: json.RawMessage(`true`)}}},
+		{
+			name: "output schema that is not json",
+			req:  ChatRequest{OutputSchema: &OutputSchema{Name: "a", Schema: json.RawMessage(`{`)}},
+		},
+		{
+			name: "output schema that is not an object",
+			req:  ChatRequest{OutputSchema: &OutputSchema{Name: "a", Schema: json.RawMessage(`true`)}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

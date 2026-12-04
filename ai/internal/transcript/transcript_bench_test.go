@@ -23,10 +23,18 @@ func benchHistory(turns int) []ai.Message {
 				Content: []ai.Part{
 					{Type: ai.PartThinking, Text: "The lexer drops a token.", Signature: "sig"},
 					ai.TextPart("Let me look."),
-					{Type: ai.PartToolCall, ToolCall: &ai.ToolCall{ID: id, Name: "read", Args: json.RawMessage(`{"path":"lexer.go"}`)}},
+					{
+						Type:     ai.PartToolCall,
+						ToolCall: &ai.ToolCall{ID: id, Name: "read", Args: json.RawMessage(`{"path":"lexer.go"}`)},
+					},
 				},
 			},
-			ai.Message{Role: ai.RoleTool, ToolCallID: id, ToolName: "read", Content: []ai.Part{ai.TextPart(strings.Repeat("x", 512))}},
+			ai.Message{
+				Role:       ai.RoleTool,
+				ToolCallID: id,
+				ToolName:   "read",
+				Content:    []ai.Part{ai.TextPart(strings.Repeat("x", 512))},
+			},
 		)
 	}
 	return msgs
