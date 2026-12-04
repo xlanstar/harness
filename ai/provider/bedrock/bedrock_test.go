@@ -13,7 +13,8 @@ func TestNew(t *testing.T) {
 		m.Compat.MaxImages != maxImages {
 		t.Fatalf("model = %+v", m)
 	}
-	if tr, ok := m.HTTPClient.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
+	if tr, ok := m.HTTPClient.Transport.(*http.Transport); !ok ||
+		tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
 		t.Fatalf("transport = %+v", tr)
 	}
 	if info := m.Info(); info.Provider != Provider || !info.Thinking || info.ContextWindow != 1_000_000 ||

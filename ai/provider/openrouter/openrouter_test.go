@@ -93,9 +93,22 @@ func TestAPIByModel(t *testing.T) {
 func TestCompletionsCompat(t *testing.T) {
 	for id, want := range map[string]openaicompletions.Compat{
 		// Developer messages and cache_control reach Anthropic models.
-		"anthropic/claude-sonnet-4.6":     {DeveloperRole: true, CacheControl: true, Thinking: openaicompletions.ThinkingFormatReasoning, ReportsCost: true},
-		"~anthropic/claude-sonnet-latest": {CacheControl: true, Thinking: openaicompletions.ThinkingFormatReasoning, ReportsCost: true},
-		"openai/gpt-5.5":                  {DeveloperRole: true, Thinking: openaicompletions.ThinkingFormatReasoning, ReportsCost: true},
+		"anthropic/claude-sonnet-4.6": {
+			DeveloperRole: true,
+			CacheControl:  true,
+			Thinking:      openaicompletions.ThinkingFormatReasoning,
+			ReportsCost:   true,
+		},
+		"~anthropic/claude-sonnet-latest": {
+			CacheControl: true,
+			Thinking:     openaicompletions.ThinkingFormatReasoning,
+			ReportsCost:  true,
+		},
+		"openai/gpt-5.5": {
+			DeveloperRole: true,
+			Thinking:      openaicompletions.ThinkingFormatReasoning,
+			ReportsCost:   true,
+		},
 		// Other models: system role, no cache markers.
 		"google/gemini-3-pro": {Thinking: openaicompletions.ThinkingFormatReasoning, ReportsCost: true},
 	} {
@@ -103,26 +116,31 @@ func TestCompletionsCompat(t *testing.T) {
 			t.Errorf("%s: compat = %+v, want %+v", id, got, want)
 		}
 	}
-	if c := New("k", "google/gemini-3-pro").CompletionsModel(); c.Compat != CompletionsCompat(c.ID) || !c.Reasoning || c.BaseURL != BaseURL {
+	if c := New("k", "google/gemini-3-pro").CompletionsModel(); c.Compat != CompletionsCompat(c.ID) ||
+		!c.Reasoning || c.BaseURL != BaseURL {
 		t.Errorf("completions = %+v", c)
 	}
-	if a := New("k", "anthropic/claude-sonnet-4.6").MessagesModel(); !a.Compat.ReportsCost || a.BaseURL != "https://openrouter.ai/api" {
+	if a := New("k", "anthropic/claude-sonnet-4.6").MessagesModel(); !a.Compat.ReportsCost ||
+		a.BaseURL != "https://openrouter.ai/api" {
 		t.Errorf("messages = %+v", a)
 	}
 }
 
 func TestNew_catalog(t *testing.T) {
 	m := New("k", "anthropic/claude-sonnet-4.6")
-	if tr, ok := m.HTTPClient.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
+	if tr, ok := m.HTTPClient.Transport.(*http.Transport); !ok ||
+		tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
 		t.Fatalf("transport = %+v", tr)
 	}
 	info := m.Info()
-	if info.ContextWindow != 1_000_000 || info.MaxOutput != 128_000 || info.Pricing.Input != 3 || !info.Images || !info.Documents {
+	if info.ContextWindow != 1_000_000 || info.MaxOutput != 128_000 || info.Pricing.Input != 3 ||
+		!info.Images || !info.Documents {
 		t.Fatalf("info = %+v", info)
 	}
 	// o3-mini takes no images: they are replaced with a note. OpenRouter
 	// parses its documents.
-	if m := New("k", "openai/o3-mini"); !m.TextOnly || m.Info().Images || !m.Info().Documents || m.ContextWindow != 200_000 {
+	if m := New("k", "openai/o3-mini"); !m.TextOnly || m.Info().Images || !m.Info().Documents ||
+		m.ContextWindow != 200_000 {
 		t.Fatalf("model = %+v", m)
 	}
 	if m := New("k", "google/gemini-3-pro"); m.ContextWindow != 0 || m.TextOnly || m.Pricing != (ai.Pricing{}) {

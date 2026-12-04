@@ -109,9 +109,15 @@ func TestNew(t *testing.T) {
 	}{
 		{name: provider.Anthropic, id: "claude-x", path: "/v1/messages", header: "X-Api-Key", key: "k"},
 		{name: provider.OpenAI, id: "qwen", path: "/chat/completions", header: "Authorization", key: "Bearer k"},
-		{name: provider.OpenRouter, id: "google/gemini-x", path: "/chat/completions", header: "Authorization", key: "Bearer k"},
+		{
+			name: provider.OpenRouter, id: "google/gemini-x",
+			path: "/chat/completions", header: "Authorization", key: "Bearer k",
+		},
 		{name: provider.Azure, id: "prod", path: "/responses", header: "api-key", key: "k"},
-		{name: provider.Google, id: "gemini-x", path: "/v1beta/models/gemini-x:streamGenerateContent", header: "x-goog-api-key", key: "k"},
+		{
+			name: provider.Google, id: "gemini-x",
+			path: "/v1beta/models/gemini-x:streamGenerateContent", header: "x-goog-api-key", key: "k",
+		},
 		{
 			name: provider.Bedrock, id: "amazon.nova-x",
 			opts: []provider.Option{provider.WithRegion("us-east-1"), provider.WithBaseURL(tlsSrv.URL)},
@@ -129,7 +135,8 @@ func TestNew(t *testing.T) {
 				checkHeaderTimeout(t, b.HTTPClient, provider.ResponseHeaderTimeout)
 				b.HTTPClient = tlsSrv.Client()
 			}
-			if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}})); err == nil {
+			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}
+			if _, err := ai.Collect(m.Stream(t.Context(), req)); err == nil {
 				t.Fatal("no error from a failing server")
 			}
 			if got == nil {
@@ -155,8 +162,8 @@ func TestNew_defaultEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := m.(*anthropicmessages.Model); a.BaseURL != "https://api.anthropic.com" || a.APIKey != "k" || a.AuthToken != "" ||
-		a.ID != provider.DefaultAnthropicModel {
+	if a := m.(*anthropicmessages.Model); a.BaseURL != "https://api.anthropic.com" || a.APIKey != "k" ||
+		a.AuthToken != "" || a.ID != provider.DefaultAnthropicModel {
 		t.Fatalf("anthropic = %+v", a)
 	}
 	checkHeaderTimeout(t, m.(*anthropicmessages.Model).HTTPClient, provider.ResponseHeaderTimeout)
@@ -279,7 +286,12 @@ func TestFromEnvNoKey(t *testing.T) {
 }
 
 func TestFromEnvExplicit(t *testing.T) {
-	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o", "OPENAI_BASE_URL", "http://localhost:1234/v1", "AWS_REGION", "eu-west-1")
+	env(t,
+		"ANTHROPIC_API_KEY", "a",
+		"OPENAI_API_KEY", "o",
+		"OPENAI_BASE_URL", "http://localhost:1234/v1",
+		"AWS_REGION", "eu-west-1",
+	)
 
 	m, err := provider.FromEnv(provider.Anthropic, "")
 	if err != nil {
@@ -390,17 +402,22 @@ func TestFromEnvErrors(t *testing.T) {
 // Options for New are not mixed with the environment's keys.
 func TestFromEnvRejectsNewOptions(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o")
-	for _, opt := range []provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL("http://x"), provider.WithRegion("r")} {
-		if m, err := provider.FromEnv(provider.Anthropic, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+	newOptions := []provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL("http://x"), provider.WithRegion("r")}
+	for _, opt := range newOptions {
+		if m, err := provider.FromEnv(provider.Anthropic, "", opt); err == nil ||
+			!strings.Contains(err.Error(), "for New") {
 			t.Errorf("FromEnv = %v, %v; want an error", m, err)
 		}
-		if m, err := provider.ClassifierFromEnv(provider.OpenAI, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+		if m, err := provider.ClassifierFromEnv(provider.OpenAI, "", opt); err == nil ||
+			!strings.Contains(err.Error(), "for New") {
 			t.Errorf("ClassifierFromEnv = %v, %v; want an error", m, err)
 		}
-		if m, err := provider.ImageFromEnv(provider.OpenAI, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+		if m, err := provider.ImageFromEnv(provider.OpenAI, "", opt); err == nil ||
+			!strings.Contains(err.Error(), "for New") {
 			t.Errorf("ImageFromEnv = %v, %v; want an error", m, err)
 		}
-		if m, err := provider.EmbeddingFromEnv(provider.OpenAI, "", opt); err == nil || !strings.Contains(err.Error(), "for New") {
+		if m, err := provider.EmbeddingFromEnv(provider.OpenAI, "", opt); err == nil ||
+			!strings.Contains(err.Error(), "for New") {
 			t.Errorf("EmbeddingFromEnv = %v, %v; want an error", m, err)
 		}
 	}
@@ -444,7 +461,14 @@ func TestFromEnvMaxRetries(t *testing.T) {
 			t.Errorf("%s: MaxRetries = %v, want 0", name, n)
 		}
 	}
-	for _, name := range []string{provider.Anthropic, provider.OpenAI, provider.OpenRouter, provider.Azure, provider.Bedrock, provider.Google} {
+	for _, name := range []string{
+		provider.Anthropic,
+		provider.OpenAI,
+		provider.OpenRouter,
+		provider.Azure,
+		provider.Bedrock,
+		provider.Google,
+	} {
 		check(name)
 	}
 	t.Setenv("OPENAI_BASE_URL", "http://localhost:1234/v1") // Chat Completions
@@ -763,7 +787,8 @@ func TestWithRetry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}})); !errors.Is(err, ai.ErrTransient) {
+		req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}
+		if _, err := ai.Collect(m.Stream(t.Context(), req)); !errors.Is(err, ai.ErrTransient) {
 			t.Fatalf("err = %v, want a transient error", err)
 		}
 		if got := n.Load(); got != 2 {

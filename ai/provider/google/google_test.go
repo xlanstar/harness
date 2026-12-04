@@ -12,7 +12,8 @@ import (
 
 // sampleStream is a short text reply.
 const sampleStream = "data: " +
-	`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}` +
+	`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],` +
+	`"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}` +
 	"\r\n\r\n"
 
 // env clears the variables New reads, then sets kv.

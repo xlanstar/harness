@@ -498,7 +498,8 @@ func newConfig(opts []Option) config {
 // checkEnvOnly reports options that fn, a …FromEnv function, does not take.
 func (c config) checkEnvOnly(fn string) error {
 	if c.hasNewOnlyOption {
-		return fmt.Errorf("%s reads keys and endpoints from the environment: WithAPIKey, WithBaseURL and WithRegion are for New", fn)
+		return fmt.Errorf("%s reads keys and endpoints from the environment: "+
+			"WithAPIKey, WithBaseURL and WithRegion are for New", fn)
 	}
 	return nil
 }

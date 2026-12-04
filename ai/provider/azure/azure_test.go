@@ -15,7 +15,12 @@ import (
 // env clears the variables the package reads, then sets kv.
 func env(t *testing.T, kv ...string) {
 	t.Helper()
-	for _, k := range []string{"AZURE_OPENAI_API_KEY", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_VERSION"} {
+	for _, k := range []string{
+		"AZURE_OPENAI_API_KEY",
+		"AZURE_OPENAI_BASE_URL",
+		"AZURE_OPENAI_RESOURCE_NAME",
+		"AZURE_OPENAI_API_VERSION",
+	} {
 		t.Setenv(k, "")
 	}
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -25,13 +30,14 @@ func env(t *testing.T, kv ...string) {
 
 func TestBaseURL(t *testing.T) {
 	env(t)
+	const cognitiveServicesV1 = "https://res.cognitiveservices.azure.com/openai/v1"
 	for in, want := range map[string]string{
 		"res":                                  "https://res.openai.azure.com/openai/v1",
 		"https://res.openai.azure.com":         "https://res.openai.azure.com/openai/v1",
 		"https://res.openai.azure.com/openai/": "https://res.openai.azure.com/openai/v1",
-		"https://res.cognitiveservices.azure.com/openai/v1/responses?api-version=x": "https://res.cognitiveservices.azure.com/openai/v1",
-		"https://proxy.example/azure": "https://proxy.example/azure",
-		"":                            "",
+		cognitiveServicesV1 + "/responses?api-version=x": cognitiveServicesV1,
+		"https://proxy.example/azure":                    "https://proxy.example/azure",
+		"":                                               "",
 	} {
 		if got := BaseURL(in); got != want {
 			t.Errorf("BaseURL(%q) = %q, want %q", in, got, want)
@@ -53,7 +59,9 @@ func TestNew(t *testing.T) {
 		b, _ := io.ReadAll(req.Body)
 		_ = json.Unmarshal(b, &body)
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-5.5\",\"output\":[],\"usage\":{}}}\n\n")
+		_, _ = io.WriteString(w, "event: response.completed\n"+
+			`data: {"type":"response.completed",`+
+			`"response":{"status":"completed","model":"gpt-5.5","output":[],"usage":{}}}`+"\n\n")
 	}))
 	defer srv.Close()
 	m := New("", srv.URL+"/openai/v1", "prod")
@@ -71,11 +79,12 @@ func TestNew(t *testing.T) {
 	}
 	// Azure drops a developer message once reasoning_effort is set: the
 	// standard Compat.
-	if c := NewCompletions("k", "res", "deepseek"); c.Provider != Provider || c.BaseURL != "https://res.openai.azure.com/openai/v1" ||
-		c.Compat != (openaicompletions.Compat{}) || c.Reasoning {
+	if c := NewCompletions("k", "res", "deepseek"); c.Provider != Provider ||
+		c.BaseURL != "https://res.openai.azure.com/openai/v1" || c.Compat != (openaicompletions.Compat{}) || c.Reasoning {
 		t.Fatalf("completions = %+v", c)
 	}
-	for _, c := range []*http.Client{New("k", "res", "prod").HTTPClient, NewCompletions("k", "res", "deepseek").HTTPClient} {
+	clients := []*http.Client{New("k", "res", "prod").HTTPClient, NewCompletions("k", "res", "deepseek").HTTPClient}
+	for _, c := range clients {
 		if tr, ok := c.Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
 			t.Fatalf("transport = %+v", tr)
 		}

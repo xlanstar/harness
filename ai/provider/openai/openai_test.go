@@ -32,7 +32,8 @@ func serve(t *testing.T) (*httptest.Server, *request) {
 		_ = json.Unmarshal(b, &got.body)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if strings.HasSuffix(r.URL.Path, "/responses") {
-			_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[],\"usage\":{}}}\n\n")
+			_, _ = io.WriteString(w, "event: response.completed\n"+
+				`data: {"type":"response.completed","response":{"status":"completed","output":[],"usage":{}}}`+"\n\n")
 			return
 		}
 		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}`+"\n\n")
@@ -67,7 +68,12 @@ func history() []ai.Message {
 func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestNew(t *testing.T) {
-	env(t, "OPENAI_API_KEY", "env-key", "OPENAI_ORG_ID", "org", "OPENAI_PROJECT_ID", "proj", "OPENAI_BASE_URL", "http://ignored")
+	env(t,
+		"OPENAI_API_KEY", "env-key",
+		"OPENAI_ORG_ID", "org",
+		"OPENAI_PROJECT_ID", "proj",
+		"OPENAI_BASE_URL", "http://ignored",
+	)
 	srv, got := serve(t)
 	m := New("", "gpt-5.5")
 	if m.BaseURL != BaseURL || m.Provider != Provider || !m.Reasoning || New("", "gpt-4.1").Reasoning {
@@ -100,7 +106,8 @@ func TestNew_catalog(t *testing.T) {
 	if m := New("k", "gpt-5-chat-latest"); m.Reasoning || m.MaxOutput != 16_384 {
 		t.Fatalf("model = %+v", m)
 	}
-	if m := NewCompletions("k", "gpt-5-chat-latest"); m.Reasoning || m.TextOnly || !m.Documents || m.ContextWindow != 128_000 {
+	if m := NewCompletions("k", "gpt-5-chat-latest"); m.Reasoning || m.TextOnly || !m.Documents ||
+		m.ContextWindow != 128_000 {
 		t.Fatalf("completions = %+v", m)
 	}
 	// PDFs need vision: o3-mini reads neither.
@@ -168,7 +175,8 @@ func TestNewEmbeddings(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, header = r.URL.Path, r.Header.Clone()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"object":"list","model":"text-embedding-3-small","data":[{"index":0,"embedding":[0.5]}],"usage":{"prompt_tokens":1}}`)
+		_, _ = io.WriteString(w, `{"object":"list","model":"text-embedding-3-small",`+
+			`"data":[{"index":0,"embedding":[0.5]}],"usage":{"prompt_tokens":1}}`)
 	}))
 	defer srv.Close()
 	m := NewEmbeddings("", "text-embedding-3-small")
@@ -229,7 +237,8 @@ func TestNewClassifier(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, header = r.URL.Path, r.Header.Clone()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"q","probability":0.5}],"usage":{}}`)
+		_, _ = io.WriteString(w, `{"model":"gpt-6-luna",`+
+			`"answers":[{"type":"predicate","name":"q","probability":0.5}],"usage":{}}`)
 	}))
 	defer srv.Close()
 	m := NewClassifier("", "gpt-6-luna")
