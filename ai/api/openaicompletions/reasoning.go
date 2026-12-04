@@ -3,6 +3,7 @@ package openaicompletions
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	sdk "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/respjson"
@@ -121,6 +122,12 @@ func replayDetails(signatures []string) json.RawMessage {
 	isInvalid := func(d map[string]any) bool { return !validDetail(d) }
 	var all []map[string]any
 	for _, s := range signatures {
+		// Reasoning field names, resent with every request, are skipped
+		// before decoding: building the decode error cost more than the
+		// rest of the message.
+		if !strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "[") {
+			continue
+		}
 		var items []map[string]any
 		if json.Unmarshal([]byte(s), &items) != nil || len(items) == 0 || slices.ContainsFunc(items, isInvalid) {
 			continue
