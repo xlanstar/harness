@@ -1426,6 +1426,16 @@ func (l *lineReader) read(keys *bufio.Reader, prompt string) (string, error) {
 	return strings.TrimSuffix(line, "\n"), err
 }
 
+// Control characters a raw terminal sends for these keys.
+const (
+	keyCtrlC     = 0x03
+	keyCtrlD     = 0x04
+	keyCtrlU     = 0x15
+	keyCtrlW     = 0x17
+	keyEscape    = 0x1b
+	keyBackspace = 0x7f
+)
+
 // edit reads keys until Enter. Ctrl-D on an empty line and Ctrl-C end the
 // input as io.EOF.
 func (l *lineReader) edit(keys *bufio.Reader, prompt string) (string, error) {
@@ -1452,21 +1462,21 @@ func (l *lineReader) edit(keys *bufio.Reader, prompt string) (string, error) {
 			l.draw(prompt, line, row)
 			_, _ = io.WriteString(l.w, "\r\n") // raw mode does not turn "\n" into "\r\n"
 			return string(line), nil
-		case 0x7f, '\b': // Backspace
+		case keyBackspace, '\b':
 			line = line[:max(len(line)-1, 0)]
-		case 0x17: // Ctrl-W
+		case keyCtrlW:
 			line = []rune(strings.TrimRightFunc(strings.TrimRightFunc(string(line), unicode.IsSpace), isNotSpace))
-		case 0x15: // Ctrl-U
+		case keyCtrlU:
 			line = nil
-		case 0x03: // Ctrl-C
+		case keyCtrlC:
 			l.draw(prompt, line, row)
 			return "", io.EOF
-		case 0x04: // Ctrl-D
+		case keyCtrlD:
 			if len(line) == 0 {
 				l.draw(prompt, line, row)
 				return "", io.EOF
 			}
-		case 0x1b: // an escape sequence, such as an arrow key: ignored
+		case keyEscape: // an arrow key, for instance: ignored
 			skipEscape(keys)
 		default:
 			if unicode.IsPrint(key) {
