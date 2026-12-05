@@ -193,7 +193,7 @@ func quoted(s string) (string, error) {
 		switch {
 		case quote == '"' && s[i] == '\\':
 			i++
-		case quote == '\'' && s[i] == '\'' && i+1 < len(s) && s[i+1] == '\'':
+		case quote == '\'' && strings.HasPrefix(s[i:], "''"):
 			i++
 		case s[i] == quote:
 			end = i
