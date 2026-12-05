@@ -28,9 +28,9 @@ func Glob(pattern string) (func(p string) bool, error) {
 // directories, [...] is a character class ([!...] negated), and a
 // backslash escapes the next character. With braces, {a,b} matches either
 // alternative.
-func compileGlob(pattern string, braces bool) (func(string) bool, error) {
+func compileGlob(pattern string, allowBraces bool) (func(string) bool, error) {
 	meta := `*?[\`
-	if braces {
+	if allowBraces {
 		meta += "{"
 	}
 	if !strings.ContainsAny(pattern, meta) {
@@ -42,7 +42,7 @@ func compileGlob(pattern string, braces bool) (func(string) bool, error) {
 			return strings.HasSuffix(s, suffix) && !strings.Contains(s[:len(s)-len(suffix)], "/")
 		}, nil
 	}
-	re, err := regexp.Compile(globRegexp(pattern, braces))
+	re, err := regexp.Compile(globRegexp(pattern, allowBraces))
 	if err != nil {
 		return nil, err
 	}
@@ -50,22 +50,22 @@ func compileGlob(pattern string, braces bool) (func(string) bool, error) {
 }
 
 // globRegexp returns the regular expression of a glob (see compileGlob).
-func globRegexp(p string, braces bool) string {
+func globRegexp(p string, allowBraces bool) string {
 	var b strings.Builder
 	b.WriteString(`^`)
 	var depth int // open braces
 	for i := 0; i < len(p); i++ {
 		c := p[i]
-		opensBrace := braces && c == '{'
-		inBraces := braces && depth > 0
+		isOpeningBrace := allowBraces && c == '{'
+		isInBraces := allowBraces && depth > 0
 		switch {
 		case strings.HasPrefix(p[i:], "**"):
 			end := i + 2
-			whole := (i == 0 || p[i-1] == '/') && (end == len(p) || p[end] == '/')
+			isWholeElement := (i == 0 || p[i-1] == '/') && (end == len(p) || p[end] == '/')
 			switch {
-			case whole && end == len(p):
+			case isWholeElement && end == len(p):
 				b.WriteString(`.*`)
-			case whole:
+			case isWholeElement:
 				b.WriteString(`(?:.*/)?`)
 				end++ // the slash
 			default:
@@ -87,12 +87,12 @@ func globRegexp(p string, braces bool) string {
 			}
 			b.WriteString(class)
 			i += n - 1
-		case opensBrace && braceCloses(p[i:]):
+		case isOpeningBrace && braceCloses(p[i:]):
 			b.WriteString(`(?:`)
 			depth++
-		case inBraces && c == ',':
+		case isInBraces && c == ',':
 			b.WriteString(`|`)
-		case inBraces && c == '}':
+		case isInBraces && c == '}':
 			b.WriteString(`)`)
 			depth--
 		default:
@@ -115,10 +115,10 @@ func charClass(p string) (string, int) {
 		b.WriteString(`^/`)
 		i++
 	}
-	for first := true; i < len(p); first = false {
+	for isFirst := true; i < len(p); isFirst = false {
 		c := p[i]
 		switch {
-		case c == ']' && !first:
+		case c == ']' && !isFirst:
 			b.WriteString(`]`)
 			return b.String(), i + 1
 		case c == '\\' && i+1 < len(p):

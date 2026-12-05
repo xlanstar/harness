@@ -199,45 +199,45 @@ func TestTree_stops(t *testing.T) {
 func TestGlob(t *testing.T) {
 	tests := []struct {
 		pattern, path string
-		want          bool
+		shouldMatch   bool
 	}{
-		{pattern: "*.go", path: "a.go", want: true},
-		{pattern: "*.go", path: "x/y/a.go", want: true},
+		{pattern: "*.go", path: "a.go", shouldMatch: true},
+		{pattern: "*.go", path: "x/y/a.go", shouldMatch: true},
 		{pattern: "*.go", path: "a.golden"},
-		{pattern: "Makefile", path: "x/Makefile", want: true},
-		{pattern: "a?c", path: "abc", want: true},
+		{pattern: "Makefile", path: "x/Makefile", shouldMatch: true},
+		{pattern: "a?c", path: "abc", shouldMatch: true},
 		{pattern: "a?c", path: "a/c"},
-		{pattern: "*_test.go", path: "pkg/a_test.go", want: true},
-		{pattern: "src/*.ts", path: "src/a.ts", want: true},
+		{pattern: "*_test.go", path: "pkg/a_test.go", shouldMatch: true},
+		{pattern: "src/*.ts", path: "src/a.ts", shouldMatch: true},
 		{pattern: "src/*.ts", path: "src/x/a.ts"},
 		{pattern: "src/*.ts", path: "lib/src/a.ts"},
-		{pattern: "./src/*.ts", path: "src/a.ts", want: true},
-		{pattern: "/src/*.ts", path: "src/a.ts", want: true},
-		{pattern: "src/**/*.ts", path: "src/a.ts", want: true},
-		{pattern: "src/**/*.ts", path: "src/x/y/a.ts", want: true},
-		{pattern: "**/*.json", path: "a.json", want: true},
-		{pattern: "**/*.json", path: "x/a.json", want: true},
-		{pattern: "**/testdata", path: "a/testdata", want: true},
-		{pattern: "src/**", path: "src/a/b", want: true},
+		{pattern: "./src/*.ts", path: "src/a.ts", shouldMatch: true},
+		{pattern: "/src/*.ts", path: "src/a.ts", shouldMatch: true},
+		{pattern: "src/**/*.ts", path: "src/a.ts", shouldMatch: true},
+		{pattern: "src/**/*.ts", path: "src/x/y/a.ts", shouldMatch: true},
+		{pattern: "**/*.json", path: "a.json", shouldMatch: true},
+		{pattern: "**/*.json", path: "x/a.json", shouldMatch: true},
+		{pattern: "**/testdata", path: "a/testdata", shouldMatch: true},
+		{pattern: "src/**", path: "src/a/b", shouldMatch: true},
 		{pattern: "src/**", path: "src"},
-		{pattern: "a**b", path: "axxb", want: true},
+		{pattern: "a**b", path: "axxb", shouldMatch: true},
 		{pattern: "a**b", path: "ax/xb"},
-		{pattern: "*.{ts,tsx}", path: "a.tsx", want: true},
+		{pattern: "*.{ts,tsx}", path: "a.tsx", shouldMatch: true},
 		{pattern: "*.{ts,tsx}", path: "a.js"},
-		{pattern: "{src,lib}/*.go", path: "lib/a.go", want: true},
-		{pattern: "{a,{b,c}}.go", path: "c.go", want: true},
-		{pattern: "{a.go", path: "{a.go", want: true},
-		{pattern: "[abc].go", path: "b.go", want: true},
-		{pattern: "[!abc].go", path: "d.go", want: true},
+		{pattern: "{src,lib}/*.go", path: "lib/a.go", shouldMatch: true},
+		{pattern: "{a,{b,c}}.go", path: "c.go", shouldMatch: true},
+		{pattern: "{a.go", path: "{a.go", shouldMatch: true},
+		{pattern: "[abc].go", path: "b.go", shouldMatch: true},
+		{pattern: "[!abc].go", path: "d.go", shouldMatch: true},
 		{pattern: "[!abc].go", path: "a.go"},
-		{pattern: "[a-c]x", path: "bx", want: true},
-		{pattern: "[]]", path: "]", want: true},
-		{pattern: "[a", path: "[a", want: true},
-		{pattern: `\*.go`, path: "*.go", want: true},
+		{pattern: "[a-c]x", path: "bx", shouldMatch: true},
+		{pattern: "[]]", path: "]", shouldMatch: true},
+		{pattern: "[a", path: "[a", shouldMatch: true},
+		{pattern: `\*.go`, path: "*.go", shouldMatch: true},
 		{pattern: `\*.go`, path: "a.go"},
 		{pattern: "a.b", path: "axb"},
-		{pattern: "(x)+", path: "(x)+", want: true},
-		{pattern: "é*", path: "été", want: true},
+		{pattern: "(x)+", path: "(x)+", shouldMatch: true},
+		{pattern: "é*", path: "été", shouldMatch: true},
 	}
 	for _, tt := range tests {
 		m, err := Glob(tt.pattern)
@@ -245,8 +245,8 @@ func TestGlob(t *testing.T) {
 			t.Errorf("Glob(%q): %v", tt.pattern, err)
 			continue
 		}
-		if got := m(tt.path); got != tt.want {
-			t.Errorf("Glob(%q)(%q) = %v, want %v", tt.pattern, tt.path, got, tt.want)
+		if got := m(tt.path); got != tt.shouldMatch {
+			t.Errorf("Glob(%q)(%q) = %v, want %v", tt.pattern, tt.path, got, tt.shouldMatch)
 		}
 	}
 }

@@ -80,7 +80,7 @@ func walkDir(ctx context.Context, abs, rel string, stack []*ruleSet, yield func(
 		if rel != "" {
 			entryPath = rel + "/" + name
 		}
-		if ignored(stack, entryPath, d.IsDir()) {
+		if isIgnored(stack, entryPath, d.IsDir()) {
 			continue
 		}
 		if !yield(Entry{Path: entryPath, DirEntry: d}, nil) {
@@ -105,29 +105,29 @@ type ruleSet struct {
 }
 
 type rule struct {
-	match     func(string) bool
-	matchName bool // the pattern has no slash: it matches names at any depth
-	dirOnly   bool
-	negate    bool
+	match      func(string) bool
+	isNameOnly bool // the pattern has no slash: it matches names at any depth
+	isDirOnly  bool
+	isNegated  bool
 }
 
-// ignored reports whether the entry at p, relative to the root, is
+// isIgnored reports whether the entry at p, relative to the root, is
 // excluded. As in git, deeper files take precedence, and within a file the
 // last matching pattern decides.
-func ignored(stack []*ruleSet, p string, isDir bool) bool {
+func isIgnored(stack []*ruleSet, p string, isDir bool) bool {
 	name := path.Base(p)
 	for _, set := range slices.Backward(stack) {
 		rel := set.addPrefix + strings.TrimPrefix(p, set.stripPrefix)
 		for _, r := range slices.Backward(set.rules) {
-			if r.dirOnly && !isDir {
+			if r.isDirOnly && !isDir {
 				continue
 			}
 			target := rel
-			if r.matchName {
+			if r.isNameOnly {
 				target = name
 			}
 			if r.match(target) {
-				return !r.negate
+				return !r.isNegated
 			}
 		}
 	}
@@ -242,10 +242,10 @@ func parseLine(line string) (rule, bool) {
 	}
 	var r rule
 	if line[0] == '!' {
-		r.negate, line = true, line[1:]
+		r.isNegated, line = true, line[1:]
 	}
-	line, r.dirOnly = strings.CutSuffix(line, "/")
-	r.matchName = !strings.Contains(line, "/")
+	line, r.isDirOnly = strings.CutSuffix(line, "/")
+	r.isNameOnly = !strings.Contains(line, "/")
 	line = strings.TrimPrefix(line, "/")
 	if line == "" {
 		return rule{}, false
