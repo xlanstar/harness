@@ -108,31 +108,31 @@ func Dir(path string) FS {
 }
 
 // Load implements Source. ctx is checked between directories.
-func (s FS) Load(ctx context.Context) (Skills, error) {
-	out, err := s.load(ctx)
+func (f FS) Load(ctx context.Context) (Skills, error) {
+	out, err := f.load(ctx)
 	if err != nil {
-		where := s.Mount
+		where := f.Mount
 		if where == "" {
-			where = s.root()
+			where = f.root()
 		}
 		err = fmt.Errorf("load %s: %w", where, err)
 	}
 	return out, err
 }
 
-func (s FS) root() string {
-	if s.Root == "" {
+func (f FS) root() string {
+	if f.Root == "" {
 		return "."
 	}
-	return s.Root
+	return f.Root
 }
 
-func (s FS) load(ctx context.Context) (Skills, error) {
-	if s.FS == nil {
+func (f FS) load(ctx context.Context) (Skills, error) {
+	if f.FS == nil {
 		return nil, errors.New("nil FS")
 	}
-	root := s.root()
-	if _, err := fs.Stat(s.FS, root); errors.Is(err, fs.ErrNotExist) {
+	root := f.root()
+	if _, err := fs.Stat(f.FS, root); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var (
@@ -140,7 +140,7 @@ func (s FS) load(ctx context.Context) (Skills, error) {
 		errs []error
 	)
 	seen := map[string]bool{}
-	walkErr := fs.WalkDir(s.FS, root, func(dir string, d fs.DirEntry, err error) error {
+	walkErr := fs.WalkDir(f.FS, root, func(dir string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -157,7 +157,7 @@ func (s FS) load(ctx context.Context) (Skills, error) {
 		if dir != root && isSkippedDir(d.Name()) {
 			return fs.SkipDir
 		}
-		sk, isSkill, err := s.readSkill(root, dir)
+		sk, isSkill, err := f.readSkill(root, dir)
 		switch {
 		case !isSkill:
 			return nil // search inside
@@ -183,13 +183,13 @@ func isSkippedDir(name string) bool {
 
 // readSkill reads the skill in dir; isSkill is false when dir holds no
 // SKILL.md.
-func (s FS) readSkill(root, dir string) (sk Skill, isSkill bool, err error) {
-	parse := s.Parse
+func (f FS) readSkill(root, dir string) (sk Skill, isSkill bool, err error) {
+	parse := f.Parse
 	if parse == nil {
 		parse = Parse
 	}
 	file := path.Join(dir, FileName)
-	data, err := fs.ReadFile(s.FS, file)
+	data, err := fs.ReadFile(f.FS, file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Skill{}, false, nil
 	}
@@ -197,7 +197,7 @@ func (s FS) readSkill(root, dir string) (sk Skill, isSkill bool, err error) {
 		sk, err = parse(data)
 	}
 	if err == nil {
-		err = s.complete(&sk, root, dir)
+		err = f.complete(&sk, root, dir)
 	}
 	if err != nil {
 		return Skill{}, true, fmt.Errorf("%s: %w", file, err)
@@ -207,7 +207,7 @@ func (s FS) readSkill(root, dir string) (sk Skill, isSkill bool, err error) {
 
 // complete fills in what parsing the SKILL.md in dir left empty (Name and
 // Dir) and gives the body the skill's files.
-func (s FS) complete(sk *Skill, root, dir string) error {
+func (f FS) complete(sk *Skill, root, dir string) error {
 	if sk.Body == nil {
 		return errors.New("no body")
 	}
@@ -218,8 +218,8 @@ func (s FS) complete(sk *Skill, root, dir string) error {
 			rel = dir
 		}
 	}
-	if sk.Dir == "" && s.Mount != "" {
-		sk.Dir = filepath.Join(s.Mount, filepath.FromSlash(rel))
+	if sk.Dir == "" && f.Mount != "" {
+		sk.Dir = filepath.Join(f.Mount, filepath.FromSlash(rel))
 	}
 	if sk.Name == "" {
 		sk.Name = path.Base(dir)
@@ -231,7 +231,7 @@ func (s FS) complete(sk *Skill, root, dir string) error {
 		}
 	}
 	if _, ok := sk.Body.(FileReader); !ok {
-		files, err := fs.Sub(s.FS, dir)
+		files, err := fs.Sub(f.FS, dir)
 		if err != nil {
 			return err
 		}
