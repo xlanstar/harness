@@ -126,14 +126,14 @@ import (
 )
 
 type options struct {
-	root, sessionsDir      string
-	continueLast, listOnly bool
-	resumeRef              string
-	cmdTimeout             time.Duration
-	toolTimeout            time.Duration
-	maxSteps               int
-	providerName, modelID  string
-	analyzeAddr            string
+	root, sessionsDir                  string
+	shouldContinueLast, shouldListOnly bool
+	resumeRef                          string
+	cmdTimeout                         time.Duration
+	toolTimeout                        time.Duration
+	maxSteps                           int
+	providerName, modelID              string
+	analyzeAddr                        string
 }
 
 func main() {
@@ -141,10 +141,10 @@ func main() {
 	flag.StringVar(&o.root, "root", ".", "project directory the agent works in")
 	flag.StringVar(&o.sessionsDir, "sessions", "",
 		"directory where the sessions of the project are stored (default: $TMPDIR/harness/coder/sessions/<project>)")
-	flag.BoolVar(&o.continueLast, "c", false, "continue the most recently updated session of the project")
+	flag.BoolVar(&o.shouldContinueLast, "c", false, "continue the most recently updated session of the project")
 	flag.StringVar(&o.resumeRef, "r", "",
 		"resume the session with this ID, or the one whose ID starts or ends with it")
-	flag.BoolVar(&o.listOnly, "l", false, "list the sessions of the project and exit")
+	flag.BoolVar(&o.shouldListOnly, "l", false, "list the sessions of the project and exit")
 	flag.DurationVar(&o.cmdTimeout, "cmd-timeout", 5*time.Minute, "time limit of a command when the model sets none")
 	flag.DurationVar(&o.toolTimeout, "tool-timeout", 30*time.Minute,
 		"time limit of any tool call, commands and scripts included")
@@ -166,7 +166,7 @@ func main() {
 }
 
 func run(ctx context.Context, o options) (err error) {
-	if o.continueLast && o.resumeRef != "" {
+	if o.shouldContinueLast && o.resumeRef != "" {
 		return errors.New("use -c or -r, not both")
 	}
 	root, err := filepath.Abs(o.root)
@@ -184,7 +184,7 @@ func run(ctx context.Context, o options) (err error) {
 	if err != nil {
 		return err
 	}
-	if o.listOnly {
+	if o.shouldListOnly {
 		return listSessions(ctx, os.Stdout, sessionsDir, "")
 	}
 	// Find the session before anything slower, so a wrong ID fails at once.
@@ -329,7 +329,7 @@ func sessionToOpen(sessionsDir string, o options) (string, error) {
 	switch {
 	case o.resumeRef != "":
 		return findSession(sessionsDir, o.resumeRef)
-	case o.continueLast:
+	case o.shouldContinueLast:
 		id, err := latestSession(sessionsDir)
 		if err == nil && id == "" {
 			fmt.Println("no session to continue; starting a new one")
@@ -829,8 +829,9 @@ func (t *term) turn(ctx context.Context, sess *session.Session) error {
 			lastEvent = ev
 		}
 		st := sess.State()
-		waitsForUser := lastEvent.Reason == session.ReasonSuspended && len(approval.Waiting(st))+len(askuser.Waiting(st)) > 0
-		if !waitsForUser {
+		isWaitingForUser := lastEvent.Reason == session.ReasonSuspended &&
+			len(approval.Waiting(st))+len(askuser.Waiting(st)) > 0
+		if !isWaitingForUser {
 			if u := st.Usage; u.Output > before.Output {
 				t.printf("  %s\n", turnUsage(before, u))
 			}
