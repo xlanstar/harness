@@ -698,14 +698,14 @@ func (r *Recorder) analyze(rec Record, sections []SectionStat) Analysis {
 		m := r.messages[h].v
 		msgTokens[i] = m.Tokens
 		a.EstimatedTokens += m.Tokens
-		parts := 0
+		var parts int
 		for _, p := range m.Parts {
 			a.Composition[p.Category] += p.Tokens
 			parts += p.Tokens
 		}
 		a.Composition[roleCategory(m.Role)] += m.Tokens - parts // per-message overhead
 	}
-	toolTokens := 0
+	var toolTokens int
 	for _, h := range rec.Tools {
 		toolTokens += r.tools[h].v.Tokens
 	}
@@ -757,7 +757,7 @@ func (r *Recorder) predictCache(rec *Record, msgTokens []int, toolTokens int) Ca
 		ttl = DefaultCacheTTL
 	}
 	var p CachePrediction
-	kept := 0
+	var kept int
 	// Newest first: of equal prefixes, the latest is the likeliest cached.
 	for i := len(r.records) - 1; i >= 0; i-- {
 		src := &r.records[i]
@@ -842,7 +842,7 @@ func (r *Recorder) comparePrefix(prev lastRequest, rec Record, msgTokens []int, 
 }
 
 func commonPrefixLen(a, b []string) int {
-	n := 0
+	var n int
 	for n < len(a) && n < len(b) && a[n] == b[n] {
 		n++
 	}

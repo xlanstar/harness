@@ -87,7 +87,7 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 			t.Errorf("composition[%s] = 0: %v", c, a.Composition)
 		}
 	}
-	sum := 0
+	var sum int
 	for _, n := range a.Composition {
 		sum += n
 	}
@@ -576,7 +576,7 @@ func TestCachePrediction(t *testing.T) {
 		return r[len(r)-1].Analysis.Cache
 	}
 	prefixTokens := func(tools []ai.ToolDecl, msgs ...ai.Message) int {
-		n := 0
+		var n int
 		if len(tools) > 0 {
 			n = ai.EstimateTokens(ai.ChatRequest{Tools: tools})
 		}

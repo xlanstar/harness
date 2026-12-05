@@ -57,7 +57,7 @@ func BenchmarkRecorder(b *testing.B) {
 					rec.Log = io.Discard
 				}
 				m := auxModel(b, rec, "agent", replyModel{reply: ai.AssistantText("Done.")})
-				call := 0
+				var call int
 				b.ReportAllocs()
 				for b.Loop() {
 					size := n/2 + call%(n/2) + 1

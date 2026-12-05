@@ -143,7 +143,7 @@ func (r *Recorder) observe(
 			Start:         time.Now(),
 		}
 		var acc ai.Accumulator
-		gotChunk := false
+		var gotChunk bool
 		defer func() {
 			rec.DurationMS = time.Since(rec.Start).Milliseconds()
 			resp := acc.Message()
