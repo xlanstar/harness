@@ -252,7 +252,8 @@ func duckDuckGoTarget(href string, endpoint *url.URL) string {
 // appendHit appends hit when it links to a web page.
 func appendHit(hits []Hit, hit Hit) []Hit {
 	u, err := url.Parse(hit.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+	isWebURL := err == nil && (u.Scheme == "http" || u.Scheme == "https")
+	if !isWebURL {
 		return hits
 	}
 	hit.Title = cmp.Or(strings.TrimSpace(hit.Title), hit.URL)

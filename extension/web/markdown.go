@@ -229,7 +229,8 @@ func (w *markdownWriter) cell(n *html.Node) {
 
 func hasCellBefore(n *html.Node) bool {
 	for s := n.PrevSibling; s != nil; s = s.PrevSibling {
-		if s.Type == html.ElementNode && (s.DataAtom == atom.Td || s.DataAtom == atom.Th) {
+		isCell := s.DataAtom == atom.Td || s.DataAtom == atom.Th
+		if s.Type == html.ElementNode && isCell {
 			return true
 		}
 	}
