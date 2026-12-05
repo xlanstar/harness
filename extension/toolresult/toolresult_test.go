@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/agenttest"
 	"github.com/xlanstar/harness/ai"
 	. "github.com/xlanstar/harness/ai/aitest"
 	"github.com/xlanstar/harness/extension/toolresult"
@@ -134,6 +135,66 @@ func TestTruncator_Middleware_textParts(t *testing.T) {
 		"[output truncated: showing the first 10 of 12 lines (20 of 24 bytes)]"
 	if len(got) != 2 || got[0].Text != wantText || got[1].Type != ai.PartImage {
 		t.Fatalf("content = %+v, want the text %q and the image", got, wantText)
+	}
+}
+
+// executorHooks are the agent.Hooks of a turn executor that only calls its
+// model, without package session.
+type executorHooks struct{ model agent.ModelFunc }
+
+func (h executorHooks) PrepareModel(context.Context, error) (agent.Prepared, error) {
+	return agent.Prepared{Model: h.model}, nil
+}
+
+func (executorHooks) AfterIteration(context.Context, agent.Iteration) (agent.Control, error) {
+	return agent.Control{}, nil
+}
+
+func (executorHooks) BeforeSettle(context.Context) (agent.Control, error) {
+	return agent.Control{}, nil
+}
+
+// TestTruncator_Middleware_turnExecutor runs a turn through agent.Loop with
+// Middleware, without package session: the recorded result is the
+// truncated one.
+func TestTruncator_Middleware_turnExecutor(t *testing.T) {
+	big := Tool{ToolSpec: agent.ToolSpec{Name: "big"}, Fn: func(context.Context, json.RawMessage) agent.Result {
+		return agent.TextResult(strings.Repeat("line\n", 99) + "last\n")
+	}}
+	var saved string
+	tr := toolresult.Truncator{MaxLines: 10, KeepTail: true, Save: func(_ context.Context, call agent.Call, full string) (string, error) {
+		saved = full
+		return "/tmp/" + call.ID, nil
+	}}
+	exec, err := agent.NewExecutor([]agent.Tool{big}, nil, []agent.ToolMiddleware{tr.Middleware()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Script(Calls("", Call("c1", "big", `{}`)), Reply("ok"))
+	m.ByCall = true // the hooks send an empty request every time
+	rec := &agenttest.Recorder{}
+	loop := agent.Loop{
+		Exec:   exec,
+		Hooks:  executorHooks{model: m.Stream},
+		Commit: rec.Commit,
+		Emit:   func(agent.Event) {},
+	}
+	outcome, err := loop.Run(t.Context(), agent.Start{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Status != agent.StatusSettled {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var out string
+	for _, f := range rec.Facts() {
+		if f.Kind == agent.FactToolResult && f.CallID == "c1" {
+			out = ai.PartsText(f.Message.Content)
+		}
+	}
+	wantNote := "[output truncated: showing the last 10 of 100 lines (50 of 500 bytes); full output: /tmp/c1]"
+	if !strings.HasPrefix(out, wantNote+"\n") || !strings.HasSuffix(out, "line\nlast") || len(saved) != 500 {
+		t.Fatalf("recorded result = %q, saved %d bytes", out, len(saved))
 	}
 }
 

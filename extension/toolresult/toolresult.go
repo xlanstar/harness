@@ -1,5 +1,14 @@
 // Package toolresult limits large tool results and tells the model where the
 // full output is.
+//
+// # Without session
+//
+// A turn executor, which runs agent.Loop itself (design doc chapter 3),
+// installs the tool middleware Truncator installs; its fields are the
+// options.
+//
+//	truncate := toolresult.Truncator{MaxBytes: 32 << 10, KeepTail: true}.Middleware()
+//	exec, err := agent.NewExecutor(tools, gates, []agent.ToolMiddleware{truncate})
 package toolresult
 
 import (
@@ -32,15 +41,16 @@ type Truncator struct {
 // Name implements the optional extension name.
 func (Truncator) Name() string { return "toolresult" }
 
-// Install implements session.Extension.
+// Install implements session.Extension: it installs Middleware with
+// WrapTool.
 func (t Truncator) Install(b *session.Builder) error {
 	b.WrapTool(t.Middleware())
 	return nil
 }
 
-// Middleware returns the truncation without installing the extension.
-// Suspended results pass through; non-text parts are kept after the
-// truncated text.
+// Middleware returns the truncation without installing the extension; it
+// needs no session. Suspended results pass through; non-text parts are kept
+// after the truncated text.
 func (t Truncator) Middleware() agent.ToolMiddleware {
 	return func(next agent.ToolFunc) agent.ToolFunc {
 		return func(ctx context.Context, call agent.Call) agent.Result {

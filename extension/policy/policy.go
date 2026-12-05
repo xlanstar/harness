@@ -20,6 +20,19 @@
 // decides them when it opens the session, like the tools themselves.
 // Denied tools are still declared to the model; to keep them out of its
 // tool list, do not register them (Allows tells which ones).
+//
+// # Without session
+//
+// A turn executor, which runs agent.Loop itself (design doc chapter 3),
+// registers the gate Install registers: Func checks the patterns and
+// returns it, and Name is the gate name. The gate never suspends a call,
+// so the name only has to differ from the executor's other gates.
+//
+//	fn, err := gate.Func()
+//	if err != nil {
+//		return err
+//	}
+//	exec, err := agent.NewExecutor(tools, []agent.NamedGate{{Name: policy.Name, Fn: fn}}, nil)
 package policy
 
 import (
@@ -58,7 +71,7 @@ type Rule struct {
 
 func (r Rule) matches(spec agent.ToolSpec) bool {
 	if r.Tool != "" && r.Tool != spec.Name {
-		// Install checked the pattern, so the error is always nil.
+		// Func checked the pattern, so the error is always nil.
 		if ok, _ := path.Match(r.Tool, spec.Name); !ok {
 			return false
 		}
@@ -91,14 +104,17 @@ func (g Gate) Allows(spec agent.ToolSpec) bool {
 	return g.Fallback == DecisionAllow
 }
 
-// Install implements session.Extension. It fails on a malformed pattern.
-func (g Gate) Install(b *session.Builder) error {
+// Func returns the gate Install registers: it blocks the calls Allows
+// rejects, telling the model not to call the tool again, and allows the
+// others. It fails on a malformed pattern. The gate reads only the call's
+// spec, so it needs no session.
+func (g Gate) Func() (agent.GateFunc, error) {
 	for i, r := range g.Rules {
 		if _, err := path.Match(r.Tool, ""); err != nil {
-			return fmt.Errorf("policy: rule %d: pattern %q: %w", i, r.Tool, err)
+			return nil, fmt.Errorf("policy: rule %d: pattern %q: %w", i, r.Tool, err)
 		}
 	}
-	b.ToolGate(func(_ context.Context, call agent.Call) agent.Verdict {
+	return func(_ context.Context, call agent.Call) agent.Verdict {
 		if g.Allows(call.Spec) {
 			return agent.Allow()
 		}
@@ -106,6 +122,16 @@ func (g Gate) Install(b *session.Builder) error {
 			"the tool %s is not allowed in this conversation. Do not call it again; use another tool or tell the user.",
 			call.Name,
 		))
-	})
+	}, nil
+}
+
+// Install implements session.Extension: it registers the gate of Func,
+// under Name. It fails on a malformed pattern.
+func (g Gate) Install(b *session.Builder) error {
+	fn, err := g.Func()
+	if err != nil {
+		return err
+	}
+	b.ToolGate(fn)
 	return nil
 }
