@@ -55,7 +55,7 @@ go get github.com/xlanstar/harness/ai@latest
 - **工具執行**：參數依 JSON Schema 驗證；唯讀工具自動並行；ToolGate 可以阻擋、改寫參數或暫停；middleware 可以疊加。`agent/tool` 從 Go 函式的參數型別推斷 schema。
 - **巢狀呼叫與子 Agent**：工具可以呼叫其他工具（`agent.ExecuteTool`），也可以開子 Session（`session.Sub`），兩者都同樣經過父 Session 的 Gate 與 middleware。
 - **Store**：內建 `memstore`（記憶體）與 `filestore`（append-only JSON Lines、每筆 fsync），也可以自己實作 `session.Store`。
-- **兩個入口**：自己持有對話歷史的應用程式用 `session`（紀錄在別處時實作自己的 Store）。歷史由上游持有、每個請求跑一個 Turn 的服務可以直接用 `agent.Loop`，以自己的 `Commit` 記錄每個事實（例如等外部 ACK 再前進），但沒有 State、Command、壓縮、分支與恢復。可以依賴的行為見 [design doc 10.1](docs/design.md#101-loop-合約)。測試時以 `agent/agenttest` 的 `Recorder` 當 `Commit`，依序檢查記錄的事實。
+- **兩個入口**：自己持有對話歷史的應用程式用 `session`（紀錄在別處時實作自己的 Store）。歷史由上游持有、每個請求跑一個 Turn 的服務可以直接用 `agent.Loop`，以自己的 `Commit` 記錄每個事實（例如等外部 ACK 再前進），但沒有 State、Command、壓縮、分支與恢復。可以依賴的行為見 [design doc 10.1](docs/design.md#101-loop-合約)。測試時以 `agent/agenttest` 的 `Recorder` 當 `Commit`，依序檢查記錄的事實。完整的 turn executor 見 [`examples/servicehost`](examples/servicehost/)。
 
 ### 官方 Extension
 
