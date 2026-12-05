@@ -77,7 +77,7 @@ type Line struct {
 // over SSH, for example with ripgrep.
 type Env interface {
 	// Grep yields the lines matching q, file by file, each file's lines in
-	// order, with q.Context lines around them; a line is yielded once even
+	// order, with q.ContextLines lines around them; a line is yielded once even
 	// when it is near several matches. It should skip what the local Env
 	// skips. An error ends the sequence.
 	Grep(ctx context.Context, q Query) iter.Seq2[Line, error]
