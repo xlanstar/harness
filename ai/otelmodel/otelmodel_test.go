@@ -51,15 +51,15 @@ func (t tracer) Start(ctx context.Context, name string, opts ...trace.SpanStartO
 type span struct {
 	noop.Span
 
-	p      *provider
-	parent *span
-	name   string
-	kind   trace.SpanKind
-	attrs  map[string]attribute.Value
-	events []string
-	status codes.Code
-	desc   string
-	ended  bool
+	p       *provider
+	parent  *span
+	name    string
+	kind    trace.SpanKind
+	attrs   map[string]attribute.Value
+	events  []string
+	status  codes.Code
+	desc    string
+	isEnded bool
 }
 
 func (s *span) IsRecording() bool { return true }
@@ -89,14 +89,14 @@ func (s *span) SetStatus(c codes.Code, desc string) {
 func (s *span) End(...trace.SpanEndOption) {
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
-	s.ended = true
+	s.isEnded = true
 }
 
 func (p *provider) only(t *testing.T) *span {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.spans) != 1 || !p.spans[0].ended {
+	if len(p.spans) != 1 || !p.spans[0].isEnded {
 		t.Fatalf("spans = %d, want 1 ended", len(p.spans))
 	}
 	return p.spans[0]

@@ -74,16 +74,16 @@ func BenchmarkWrap_Stream(b *testing.B) {
 	})
 	inner := model{info: info, chunks: chunks}
 	for _, tc := range []struct {
-		name    string
-		record  bool
-		history int
+		name         string
+		shouldRecord bool
+		history      int
 	}{
 		{name: "content=off/turns=100", history: 100},
-		{name: "content=on/turns=5", record: true, history: 5},
-		{name: "content=on/turns=100", record: true, history: 100},
+		{name: "content=on/turns=5", shouldRecord: true, history: 5},
+		{name: "content=on/turns=100", shouldRecord: true, history: 100},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			m := otelmodel.Wrap(inner, otelmodel.Config{TracerProvider: recordingProvider{}, RecordContent: tc.record})
+			m := otelmodel.Wrap(inner, otelmodel.Config{TracerProvider: recordingProvider{}, RecordContent: tc.shouldRecord})
 			req := ai.ChatRequest{MaxTokens: 1000, Messages: benchHistory(tc.history)}
 			b.ReportAllocs()
 			for b.Loop() {
