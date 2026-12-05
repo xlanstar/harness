@@ -355,7 +355,11 @@ func parseCommand(text string) (name, arg string) {
 // current one. A mistake the user can correct is reported and returns a nil
 // conversation; only a failure to close the current session is an error.
 func (t *term) switchTo(
-	ctx context.Context, sessionsDir string, current *conversation, name, arg string, cfg conversationConfig,
+	ctx context.Context,
+	sessionsDir string,
+	current *conversation,
+	name, arg string,
+	cfg conversationConfig,
 ) (*conversation, error) {
 	var id string
 	if name == "/resume" {

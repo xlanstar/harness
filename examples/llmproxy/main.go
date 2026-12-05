@@ -755,7 +755,10 @@ type result interface {
 // chat call. The result is recorded before it is sent, and a failed call
 // that was billed is recorded too, so that the quota counts it.
 func serveResult[Req interface{ Validate() error }, Res result](
-	s *server, w http.ResponseWriter, r *http.Request, calls resultCalls[Req, Res],
+	s *server,
+	w http.ResponseWriter,
+	r *http.Request,
+	calls resultCalls[Req, Res],
 ) {
 	var req Req
 	c, ok := s.begin(w, r, calls.kind, &req, calls.model(&req))
