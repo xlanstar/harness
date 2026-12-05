@@ -480,7 +480,7 @@ type part struct {
 	Arguments any    `json:"arguments,omitempty"`
 	Response  string `json:"response,omitempty"`
 	Modality  string `json:"modality,omitempty"`
-	MimeType  string `json:"mime_type,omitempty"`
+	MIMEType  string `json:"mime_type,omitempty"`
 	URI       string `json:"uri,omitempty"`
 }
 
@@ -513,19 +513,19 @@ func parts(ps []ai.Part, limit int) []part {
 				Arguments: arguments(p.ToolCall.Args, limit),
 			})
 		case p.Type == ai.PartImage && p.URL != "":
-			out = append(out, part{Type: "uri", Modality: "image", MimeType: p.MediaType, URI: truncate(p.URL, limit)})
+			out = append(out, part{Type: "uri", Modality: "image", MIMEType: p.MediaType, URI: truncate(p.URL, limit)})
 		case p.Type == ai.PartImage:
-			out = append(out, part{Type: "image", MimeType: p.MediaType}) // the data is left out
+			out = append(out, part{Type: "image", MIMEType: p.MediaType}) // the data is left out
 		case p.Type == ai.PartDocument && p.URL != "":
 			out = append(out, part{
 				Type:     "uri",
 				Modality: "document",
-				MimeType: p.MediaType,
+				MIMEType: p.MediaType,
 				Name:     p.Name,
 				URI:      truncate(p.URL, limit),
 			})
 		case p.Type == ai.PartDocument:
-			out = append(out, part{Type: "document", MimeType: p.MediaType, Name: p.Name}) // the data is left out
+			out = append(out, part{Type: "document", MIMEType: p.MediaType, Name: p.Name}) // the data is left out
 		}
 	}
 	return out
