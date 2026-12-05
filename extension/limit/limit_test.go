@@ -434,6 +434,28 @@ func TestFinalCallWithoutTools(t *testing.T) {
 	}
 }
 
+func TestLastCallRemoveTools(t *testing.T) {
+	m := Script(Calls("", echo("c1")), Calls("", echo("c2")))
+	var runs atomic.Int32
+	sess := open(t, exts(m, limit.Limit{MaxModelCalls: 2, LastCall: limit.LastCallRemoveTools}, &runs))
+	done, err := turn(t, sess, "u")
+	if err != nil || done.Reason != limit.ReasonModelCalls {
+		t.Fatalf("reason %q, err %v", done.Reason, err)
+	}
+	reqs := m.Requests()
+	if first := reqs[0]; len(first.Tools) == 0 || first.ToolChoice != (ai.ToolChoice{}) {
+		t.Fatalf("first call: %d tools, tool choice %q", len(first.Tools), first.ToolChoice.Mode)
+	}
+	last := reqs[1]
+	isPrompted := last.Messages[len(last.Messages)-1].Text() == limit.DefaultFinalPrompt
+	if len(last.Tools) != 0 || last.ToolChoice != (ai.ToolChoice{}) || !isPrompted {
+		t.Fatalf("last call: %d tools, tool choice %q, final prompt %v", len(last.Tools), last.ToolChoice.Mode, isPrompted)
+	}
+	if runs.Load() != 1 || blocked(sess.State()) != 1 {
+		t.Fatalf("tool ran %d times, %d calls blocked", runs.Load(), blocked(sess.State()))
+	}
+}
+
 func TestToolTimeout(t *testing.T) {
 	waits := func(ctx context.Context, _ json.RawMessage) agent.Result {
 		<-ctx.Done()
@@ -487,6 +509,14 @@ func TestToolTimeout(t *testing.T) {
 	}
 }
 
+func TestUnknownLastCall(t *testing.T) {
+	var runs atomic.Int32
+	_, err := session.Open(t.Context(), memstore.New(), "", exts(Script(), limit.Limit{LastCall: 7}, &runs)...)
+	if err == nil {
+		t.Fatal("Open accepted an unknown last call")
+	}
+}
+
 func TestNegativeLimit(t *testing.T) {
 	var runs atomic.Int32
 	_, err := session.Open(t.Context(), memstore.New(), "", exts(Script(), limit.Limit{MaxToolCalls: -1}, &runs)...)
@@ -536,4 +566,20 @@ func TestRecoveryEquivalence(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRecoveryEquivalence_lastCallRemoveTools(t *testing.T) {
+	CheckRecovery(t, Scenario{
+		Extensions: func() []session.Extension {
+			m := Script(Calls("", echo("c1")), Calls("", echo("c2")), Calls("", echo("c3")))
+			m.Usage = ai.Usage{Input: 100}
+			var runs atomic.Int32
+			return []session.Extension{ext(func(b *session.Builder) error {
+				b.AddModel("m", m)
+				b.AddTool(counted("echo", &runs, false))
+				return nil
+			}), limit.Limit{MaxModelCalls: 3, LastCall: limit.LastCallRemoveTools}}
+		},
+		Inputs: []session.Command{session.Send{ID: "u", Msg: ai.UserText("go")}},
+	})
 }

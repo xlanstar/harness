@@ -17,6 +17,34 @@
 // Every count is read from the Path (State.Turn and State.Usage), never
 // kept in memory, so the limits hold across restarts and the decisions are
 // the same when a crashed turn is recovered.
+//
+// # Without session
+//
+// A turn executor, which runs agent.Loop itself (design doc chapter 3),
+// uses a Budget instead: it counts the facts the executor's Commit records,
+// and provides the model middleware, the gate and the AfterIteration
+// decision Limit installs; Limit.ToolMiddleware bounds the tool calls.
+//
+//	l := limit.Limit{MaxModelCalls: 20, MaxTurnUSD: 1, ToolTimeout: time.Minute}
+//	budget, err := limit.NewBudget(l, usageBeforeTurn) // one per turn
+//	exec, err := agent.NewExecutor(tools,
+//		[]agent.NamedGate{{Name: limit.Name, Fn: budget.Gate}}, // before gates that ask the user
+//		[]agent.ToolMiddleware{l.ToolMiddleware()})
+//
+//	// in its Commit, once the fact is recorded:
+//	budget.Record(fact)
+//
+//	// in its agent.Hooks:
+//	func (h *hooks) PrepareModel(ctx context.Context, _ error) (agent.Prepared, error) {
+//		return agent.Prepared{Request: req, Model: agent.ChainModel(model.Stream, h.budget.ModelMiddleware())}, nil
+//	}
+//	func (h *hooks) AfterIteration(ctx context.Context, it agent.Iteration) (agent.Control, error) {
+//		return h.budget.Decide(), nil
+//	}
+//
+// The turn ends with Outcome.Reason set to the limit's Reason; a turn whose
+// conversation budget was spent before it fails (agent.StatusFailed) with
+// an Outcome.Err wrapping ErrExhausted.
 package limit
 
 import (
@@ -54,16 +82,36 @@ var ErrExhausted = errors.New("limit: conversation budget exhausted")
 const DefaultFinalPrompt = "You have reached the limit of this turn and can no longer use tools. " +
 	"Answer now with what you have found so far, and say what is left undone."
 
+// LastCall is how the last model call of a turn is kept from using tools.
+// The zero value is LastCallToolChoiceNone.
+type LastCall int
+
+// Ways of making the last call.
+const (
+	// LastCallToolChoiceNone keeps the tool declarations, so the prompt
+	// cache stays valid (design doc 7.1), and asks for no tool call
+	// (ai.ToolChoiceNone).
+	LastCallToolChoiceNone LastCall = iota
+	// LastCallRemoveTools sends the call without tools and without a tool
+	// choice, for a model or an upstream that ignores or rejects
+	// ai.ToolChoiceNone. The cached prefix that includes the tool
+	// declarations is lost for that call, and the model or upstream must
+	// accept a history with tool calls and results but no tool
+	// declarations: the Bedrock adapter renders them as text, other
+	// adapters send them as they are, which some APIs reject.
+	LastCallRemoveTools
+)
+
 // Limit is the extension that bounds every turn. A zero field sets no
 // limit.
 //
 // A model call is the last one when it would be the MaxModelCalls-th of
 // the turn, or when the tool calls, tokens or cost have reached their
-// limit. That call keeps the tool declarations, so the prompt cache stays
-// valid (design doc 7.1), but asks for no tool call (ai.ToolChoiceNone);
-// tool calls it makes anyway (Bedrock cannot forbid them) are blocked, and
-// the turn ends with the reason of the limit, even if a later hook asks to
-// continue.
+// limit. LastCall says how that call is kept from using tools: by default
+// it keeps the tool declarations, so the prompt cache stays valid (design
+// doc 7.1), but asks for no tool call (ai.ToolChoiceNone). Tool calls it
+// makes anyway (Bedrock cannot forbid them) are blocked, and the turn ends
+// with the reason of the limit, even if a later hook asks to continue.
 //
 // The budget may be exceeded by the last call: a turn that spent its
 // budget still gets one answer without tools, since ending it without one
@@ -116,6 +164,8 @@ type Limit struct {
 	// FinalPrompt is added, transiently, to the last model call. Default:
 	// DefaultFinalPrompt.
 	FinalPrompt string
+	// LastCall is how the last model call is kept from using tools.
+	LastCall LastCall
 }
 
 var _ session.Extension = Limit{}
@@ -123,19 +173,32 @@ var _ session.Extension = Limit{}
 // Name implements the optional extension name.
 func (Limit) Name() string { return Name }
 
-// Install implements session.Extension.
+// Install implements session.Extension. It fails on a negative limit or
+// an unknown LastCall.
 func (l Limit) Install(b *session.Builder) error {
+	if err := l.validate(); err != nil {
+		return err
+	}
+	b.WrapModel(l.modelMiddleware(func(ctx context.Context) spent {
+		return spentNow(session.StateFrom(ctx))
+	}))
+	b.ToolGate(l.gate)
+	b.AfterIteration(l.endIfReached)
+	if l.ToolTimeout > 0 {
+		b.WrapTool(l.ToolMiddleware())
+	}
+	return nil
+}
+
+func (l Limit) validate() error {
 	hasNegativeCount := l.MaxModelCalls < 0 || l.MaxToolCalls < 0 || l.MaxTurnTokens < 0 || l.MaxTokens < 0
 	hasNegativeCost := l.MaxTurnUSD < 0 || l.MaxUSD < 0
 	hasNegativeTimeout := l.ToolTimeout < 0
 	if hasNegativeCount || hasNegativeCost || hasNegativeTimeout {
 		return errors.New("limit: negative limit")
 	}
-	b.WrapModel(l.wrapModel)
-	b.ToolGate(l.gate)
-	b.AfterIteration(l.endIfReached)
-	if l.ToolTimeout > 0 {
-		b.WrapTool(l.wrapToolTimeout)
+	if l.LastCall != LastCallToolChoiceNone && l.LastCall != LastCallRemoveTools {
+		return fmt.Errorf("limit: unknown last call %d", l.LastCall)
 	}
 	return nil
 }
@@ -151,21 +214,32 @@ func (l Limit) endIfReached(ctx context.Context, it session.Iteration) []session
 	return nil
 }
 
-func (l Limit) wrapModel(next agent.ModelFunc) agent.ModelFunc {
-	return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
-		st := session.StateFrom(ctx)
-		if reason := l.exhaustedBeforeTurn(st); reason != "" {
-			return agent.ModelError(fmt.Errorf("%w (%s)", ErrExhausted, reason))
+// modelMiddleware decides from what spentFrom says the turn has spent when
+// a call starts: the State for session, the counts for a Budget.
+func (l Limit) modelMiddleware(spentFrom func(context.Context) spent) agent.ModelMiddleware {
+	return func(next agent.ModelFunc) agent.ModelFunc {
+		return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+			s := spentFrom(ctx)
+			if reason := l.exhaustedBeforeTurn(s); reason != "" {
+				return agent.ModelError(fmt.Errorf("%w (%s)", ErrExhausted, reason))
+			}
+			isAuxiliary := agent.StepFrom(ctx).Purpose != ""
+			if isAuxiliary || l.reached(s) == "" {
+				return next(ctx, req)
+			}
+			return next(ctx, l.lastCallRequest(req))
 		}
-		isAuxiliary := agent.StepFrom(ctx).Purpose != ""
-		if isAuxiliary || l.reached(spentNow(st)) == "" {
-			return next(ctx, req)
-		}
-		if len(req.Tools) > 0 { // some APIs reject a tool choice without tools
-			req.ToolChoice = ai.ToolChoice{Mode: ai.ToolChoiceNone}
-		}
-		return next(ctx, req.AppendContext(cmp.Or(l.FinalPrompt, DefaultFinalPrompt)))
 	}
+}
+
+func (l Limit) lastCallRequest(req ai.ChatRequest) ai.ChatRequest {
+	switch {
+	case l.LastCall == LastCallRemoveTools:
+		req.Tools, req.ToolChoice = nil, ai.ToolChoice{}
+	case len(req.Tools) > 0: // some APIs reject a tool choice without tools
+		req.ToolChoice = ai.ToolChoice{Mode: ai.ToolChoiceNone}
+	}
+	return req.AppendContext(cmp.Or(l.FinalPrompt, DefaultFinalPrompt))
 }
 
 func (l Limit) gate(ctx context.Context, call agent.Call) agent.Verdict {
@@ -176,15 +250,23 @@ func (l Limit) gate(ctx context.Context, call agent.Call) agent.Verdict {
 	}
 	if st.Turn.ModelCalls > 0 { // the call was made in this turn
 		if reason := l.reached(spentBeforeCall(st, msg)); reason != "" {
-			return agent.Block("Tool call blocked: this turn has reached its limit (" + reason + "). " +
-				"Answer with what you have.")
+			return blockLastCall(reason)
 		}
 	}
 	if l.MaxToolCalls > 0 && callsBefore(st, msg, at, call.ID) >= l.MaxToolCalls {
-		return agent.Block(fmt.Sprintf("Tool call blocked: the limit of %d tool calls in this turn is reached. "+
-			"Answer with what you have.", l.MaxToolCalls))
+		return l.blockToolCalls()
 	}
 	return agent.Allow()
+}
+
+func blockLastCall(reason string) agent.Verdict {
+	return agent.Block("Tool call blocked: this turn has reached its limit (" + reason + "). " +
+		"Answer with what you have.")
+}
+
+func (l Limit) blockToolCalls() agent.Verdict {
+	return agent.Block(fmt.Sprintf("Tool call blocked: the limit of %d tool calls in this turn is reached. "+
+		"Answer with what you have.", l.MaxToolCalls))
 }
 
 // callsBefore returns how many tool calls of the turn come before the call
@@ -208,6 +290,17 @@ func callsBefore(st session.State, msg ai.Message, at int, id string) int {
 }
 
 var errToolTimeout = errors.New("limit: tool call timed out")
+
+// ToolMiddleware is the tool middleware Install registers: it bounds each
+// tool call, nested calls included, by ToolTimeout, as that field
+// describes. With a zero ToolTimeout it passes calls unchanged. It needs no
+// session.
+func (l Limit) ToolMiddleware() agent.ToolMiddleware {
+	if l.ToolTimeout <= 0 {
+		return func(next agent.ToolFunc) agent.ToolFunc { return next }
+	}
+	return l.wrapToolTimeout
+}
 
 func (l Limit) wrapToolTimeout(next agent.ToolFunc) agent.ToolFunc {
 	return func(ctx context.Context, call agent.Call) agent.Result {
@@ -233,6 +326,7 @@ func (l Limit) wrapToolTimeout(next agent.ToolFunc) agent.ToolFunc {
 type spent struct {
 	modelCalls, toolCalls int
 	turn, total           ai.Usage
+	earlier               ai.Usage // the conversation's before the turn
 }
 
 func spentNow(st session.State) spent {
@@ -241,6 +335,7 @@ func spentNow(st session.State) spent {
 		toolCalls:  st.Turn.ToolCalls,
 		turn:       st.Turn.Usage,
 		total:      st.Usage,
+		earlier:    subtractUsage(st.Usage, st.Turn.Usage),
 	}
 }
 
@@ -289,12 +384,11 @@ func (l Limit) reached(s spent) string {
 
 // exhaustedBeforeTurn returns the reason the conversation's budget was
 // spent before the current turn started, or "".
-func (l Limit) exhaustedBeforeTurn(st session.State) string {
-	earlier := subtractUsage(st.Usage, st.Turn.Usage)
+func (l Limit) exhaustedBeforeTurn(s spent) string {
 	switch {
-	case l.MaxTokens > 0 && earlier.ContextTokens() >= l.MaxTokens:
+	case l.MaxTokens > 0 && s.earlier.ContextTokens() >= l.MaxTokens:
 		return ReasonTokens
-	case l.MaxUSD > 0 && earlier.CostUSD >= l.MaxUSD:
+	case l.MaxUSD > 0 && s.earlier.CostUSD >= l.MaxUSD:
 		return ReasonCost
 	}
 	return ""
