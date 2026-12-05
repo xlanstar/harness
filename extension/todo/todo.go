@@ -43,13 +43,13 @@ const (
 // Status is the state of an item.
 type Status string
 
-// Statuses. Cancelled lets the model drop an item the plan no longer needs
-// without claiming it was done.
+// Statuses. StatusCancelled lets the model drop an item the plan no
+// longer needs without claiming it was done.
 const (
-	Pending    Status = "pending"
-	InProgress Status = "in_progress"
-	Completed  Status = "completed"
-	Cancelled  Status = "cancelled"
+	StatusPending    Status = "pending"
+	StatusInProgress Status = "in_progress"
+	StatusCompleted  Status = "completed"
+	StatusCancelled  Status = "cancelled"
 )
 
 // Item is one entry of the list.
@@ -59,7 +59,7 @@ type Item struct {
 }
 
 // IsDone reports whether the item needs no more work: completed or cancelled.
-func (i Item) IsDone() bool { return i.Status == Completed || i.Status == Cancelled }
+func (i Item) IsDone() bool { return i.Status == StatusCompleted || i.Status == StatusCancelled }
 
 // listDetail is the Result.Detail of todo_write; its JSON is persisted on
 // the Path.
@@ -150,7 +150,7 @@ func write(_ context.Context, in writeArgs) (agent.Result, error) {
 		switch {
 		case item.IsDone():
 			done++
-		case item.Status == InProgress:
+		case item.Status == StatusInProgress:
 			active++
 		}
 		items = append(items, item)

@@ -231,7 +231,12 @@ func showPlan(shown, plan []todo.Item) []todo.Item {
 	if slices.Equal(shown, plan) {
 		return shown
 	}
-	marks := map[todo.Status]string{todo.Pending: " ", todo.InProgress: ">", todo.Completed: "x", todo.Cancelled: "-"}
+	marks := map[todo.Status]string{
+		todo.StatusPending:    " ",
+		todo.StatusInProgress: ">",
+		todo.StatusCompleted:  "x",
+		todo.StatusCancelled:  "-",
+	}
 	logf("  plan:\n")
 	for _, item := range plan {
 		logf("    [%s] %s\n", marks[item.Status], item.Content)

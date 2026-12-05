@@ -79,9 +79,9 @@ func TestWriteReplacesTheList(t *testing.T) {
 	turn(t, sess, "u")
 
 	want := []todo.Item{
-		{Content: "plan", Status: todo.Completed},
-		{Content: "build", Status: todo.InProgress},
-		{Content: "polish", Status: todo.Cancelled},
+		{Content: "plan", Status: todo.StatusCompleted},
+		{Content: "build", Status: todo.StatusInProgress},
+		{Content: "polish", Status: todo.StatusCancelled},
 	}
 	if got := todo.List(sess.State()); !slices.Equal(got, want) {
 		t.Fatalf("List = %+v, want %+v", got, want)
@@ -123,7 +123,7 @@ func TestInvalidListIsNotRecorded(t *testing.T) {
 			t.Fatalf("%s: not an error: %q", r.ToolCallID, r.Text())
 		}
 	}
-	if got := todo.List(sess.State()); !slices.Equal(got, []todo.Item{{Content: "a", Status: todo.Pending}}) {
+	if got := todo.List(sess.State()); !slices.Equal(got, []todo.Item{{Content: "a", Status: todo.StatusPending}}) {
 		t.Fatalf("List = %+v", got)
 	}
 }

@@ -854,7 +854,12 @@ func (t *term) showPlan(shown, plan []todo.Item) []todo.Item {
 		return shown
 	}
 	t.endLine()
-	marks := map[todo.Status]string{todo.Pending: " ", todo.InProgress: ">", todo.Completed: "x", todo.Cancelled: "-"}
+	marks := map[todo.Status]string{
+		todo.StatusPending:    " ",
+		todo.StatusInProgress: ">",
+		todo.StatusCompleted:  "x",
+		todo.StatusCancelled:  "-",
+	}
 	for _, item := range plan {
 		t.printf("  [%s] %s\n", marks[item.Status], item.Content)
 	}
