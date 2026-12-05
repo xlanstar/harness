@@ -58,8 +58,8 @@ type Item struct {
 	Status  Status `json:"status"`
 }
 
-// Done reports whether the item needs no more work: completed or cancelled.
-func (i Item) Done() bool { return i.Status == Completed || i.Status == Cancelled }
+// IsDone reports whether the item needs no more work: completed or cancelled.
+func (i Item) IsDone() bool { return i.Status == Completed || i.Status == Cancelled }
 
 // listDetail is the Result.Detail of todo_write; its JSON is persisted on
 // the Path.
@@ -148,7 +148,7 @@ func write(_ context.Context, in writeArgs) (agent.Result, error) {
 			return agent.Result{}, errors.New("every item needs a content")
 		}
 		switch {
-		case item.Done():
+		case item.IsDone():
 			done++
 		case item.Status == InProgress:
 			active++
@@ -194,7 +194,7 @@ func (g Guard) Install(b *session.Builder) error {
 		maxReminders = DefaultMaxReminders
 	}
 	b.BeforeSettle(func(_ context.Context, st session.State) []session.Command {
-		open := slices.DeleteFunc(List(st), Item.Done)
+		open := slices.DeleteFunc(List(st), Item.IsDone)
 		if len(open) == 0 {
 			return nil
 		}
