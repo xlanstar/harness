@@ -16,7 +16,13 @@ func called(id, name string, args map[string]string) ai.Message {
 
 func result(call ai.Message, text string, isError bool) ai.Message {
 	c := call.ToolCalls()[0]
-	return ai.Message{Role: ai.RoleTool, ToolCallID: c.ID, ToolName: c.Name, Content: []ai.Part{ai.TextPart(text)}, IsError: isError}
+	return ai.Message{
+		Role:       ai.RoleTool,
+		ToolCallID: c.ID,
+		ToolName:   c.Name,
+		Content:    []ai.Part{ai.TextPart(text)},
+		IsError:    isError,
+	}
 }
 
 // conversation is a short coding session touching every default section.
@@ -92,7 +98,8 @@ func TestDefault(t *testing.T) {
 func TestErrors_retryElsewhereDoesNotResolve(t *testing.T) {
 	failed := called("c1", "edit", map[string]string{"path": "a.go"})
 	other := called("c2", "edit", map[string]string{"path": "b.go"})
-	got := structural.Errors().Extract([]ai.Message{failed, result(failed, "no match", true), other, result(other, "ok", false)})
+	msgs := []ai.Message{failed, result(failed, "no match", true), other, result(other, "ok", false)}
+	got := structural.Errors().Extract(msgs)
 	if !slices.Equal(got, []string{"edit a.go: no match"}) {
 		t.Errorf("Errors = %q", got)
 	}

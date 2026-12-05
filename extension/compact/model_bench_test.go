@@ -17,7 +17,10 @@ func BenchmarkTranscript(b *testing.B) {
 	for i := range 100 {
 		call := ai.ToolCall{ID: fmt.Sprintf("c%d", i), Name: "bash", Args: []byte(`{"command":"go test ./..."}`)}
 		msgs = append(msgs,
-			ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{ai.TextPart("Running the tests."), {Type: ai.PartToolCall, ToolCall: &call}}},
+			ai.Message{
+				Role:    ai.RoleAssistant,
+				Content: []ai.Part{ai.TextPart("Running the tests."), {Type: ai.PartToolCall, ToolCall: &call}},
+			},
 			ai.Message{Role: ai.RoleTool, ToolCallID: call.ID, ToolName: call.Name, Content: []ai.Part{ai.TextPart(output)}},
 		)
 	}

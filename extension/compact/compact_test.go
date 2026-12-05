@@ -133,7 +133,8 @@ func TestModel(t *testing.T) {
 		}
 	}
 	// A nil model is reported by Open, not at the first compaction.
-	if _, err := session.Open(t.Context(), memstore.New(), "", model(m), compact.Compactor{Compact: compact.Model(nil)}); err == nil {
+	nilModel := compact.Compactor{Compact: compact.Model(nil)}
+	if _, err := session.Open(t.Context(), memstore.New(), "", model(m), nilModel); err == nil {
 		t.Fatal("Model(nil) accepted")
 	}
 
@@ -204,7 +205,11 @@ func TestAutoCompactionFailureUsage(t *testing.T) {
 		summarizer ai.ChatModel
 		expected   string
 	}{
-		{name: "failed model call", summarizer: billedFailure{usage: ai.Usage{Input: 50, Output: 7}}, expected: "connection reset"},
+		{
+			name:       "failed model call",
+			summarizer: billedFailure{usage: ai.Usage{Input: 50, Output: 7}},
+			expected:   "connection reset",
+		},
 		{name: "empty summary", summarizer: emptySummarizer, expected: "empty summary"},
 	}
 	for _, tt := range tests {
@@ -225,7 +230,8 @@ func TestAutoCompactionFailureUsage(t *testing.T) {
 				t.Fatal("compacted with a failed summary")
 			}
 			s := sess.State()
-			if failures := s.Custom(compact.FailedType); len(failures) != 1 || !strings.Contains(string(failures[0]), tt.expected) {
+			if failures := s.Custom(compact.FailedType); len(failures) != 1 ||
+				!strings.Contains(string(failures[0]), tt.expected) {
 				t.Fatalf("failures = %s", failures)
 			}
 			if s.Usage.Output != 27 || s.Turn.Usage.Output != 17 { // two answers (10 each) and the failed summary (7)
@@ -479,7 +485,8 @@ func TestAutoCompactionThatCannotHelp(t *testing.T) {
 		t.Fatalf("summaries = %d, compacted = %d, failures = %v", len(f.reqs), countCompacted(evs), failures)
 	}
 	st := sess.State()
-	if recorded := st.Custom(compact.FailedType); len(recorded) != 1 || !strings.Contains(string(recorded[0]), st.Turn.StartID) {
+	if recorded := st.Custom(compact.FailedType); len(recorded) != 1 ||
+		!strings.Contains(string(recorded[0]), st.Turn.StartID) {
 		t.Fatalf("recorded failures = %s", recorded)
 	}
 	if st.LastAnswer() != "done" {
@@ -488,7 +495,8 @@ func TestAutoCompactionThatCannotHelp(t *testing.T) {
 
 	// Keeping less fits: compaction still runs.
 	f = &fakeCompact{}
-	sess = open(t, memstore.New(), futileCompaction(f.compactor(compact.Policy{ReserveTokens: 200, KeepRecentTokens: 300}), true)...)
+	keepingLess := f.compactor(compact.Policy{ReserveTokens: 200, KeepRecentTokens: 300})
+	sess = open(t, memstore.New(), futileCompaction(keepingLess, true)...)
 	do(t, sess, send("u", "go"))
 	drain(t, sess)
 	if len(f.reqs) == 0 || len(sess.State().Custom(compact.FailedType)) != 0 {
@@ -567,7 +575,10 @@ func TestRecoveryEquivalenceWithPolicyRatios(t *testing.T) {
 			// The summary depends only on its input, so it is the same after recovery.
 			c := compact.Compactor{
 				Compact: func(_ context.Context, req compact.Request) (compact.Summary, error) {
-					return compact.Summary{Text: fmt.Sprintf("%s+%d", req.Previous, len(req.Messages)), Usage: ai.Usage{Output: 3}}, nil
+					return compact.Summary{
+						Text:  fmt.Sprintf("%s+%d", req.Previous, len(req.Messages)),
+						Usage: ai.Usage{Output: 3},
+					}, nil
 				},
 				Policy: compact.Policy{ReserveTokens: 200, KeepRecentTokens: 700, KeepRecentRatio: 0.3},
 			}

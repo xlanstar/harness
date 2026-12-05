@@ -127,8 +127,8 @@ type Failure struct {
 var (
 	errNoFunc           = errors.New("compact: Compactor.Compact is nil")
 	errNothingToCompact = errors.New("compact: nothing to compact")
-	errCannotHelp       = errors.New("compact: compaction would not bring the context under ContextWindow − ReserveTokens: " +
-		"the kept KeepRecentTokens and the prefix exceed it")
+	errCannotHelp       = errors.New("compact: compaction would not bring the context under " +
+		"ContextWindow − ReserveTokens: the kept KeepRecentTokens and the prefix exceed it")
 )
 
 // Compactor is an extension that compacts the context before a model call
