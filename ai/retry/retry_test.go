@@ -223,7 +223,7 @@ func TestConsumerStops(t *testing.T) {
 	}
 }
 
-func TestInfo(t *testing.T) {
+func TestWrap_info(t *testing.T) {
 	f := &fake{}
 	if got := retry.Wrap(f, retry.Policy{}).Info(); got != f.Info() {
 		t.Fatalf("Info = %+v", got)

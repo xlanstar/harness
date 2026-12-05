@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func TestDelay(t *testing.T) {
+func TestPolicy_delay(t *testing.T) {
 	for _, tc := range []struct {
 		p    Policy
 		n    int
