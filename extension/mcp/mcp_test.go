@@ -120,7 +120,7 @@ func result(t *testing.T, sess *session.Session, callID string) ai.Message {
 	return ai.Message{}
 }
 
-func TestSpecs(t *testing.T) {
+func TestTools_Specs(t *testing.T) {
 	tools := mcp.Tools{Servers: []*mcp.Server{connect(t)}}
 	specs := map[string]agent.ToolSpec{}
 	for _, s := range tools.Specs() {
@@ -142,7 +142,7 @@ func TestSpecs(t *testing.T) {
 	}
 }
 
-func TestSpecs_Schema(t *testing.T) {
+func TestTools_Specs_schema(t *testing.T) {
 	srv := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	schemas := map[string]string{
 		"nested": `{"type":"object","properties":{"q":{"type":"string","description":"<a> & \"b\" \u00e9\u2028",` +
@@ -249,7 +249,7 @@ func TestDirectCalls(t *testing.T) {
 	}
 }
 
-func TestTimeout(t *testing.T) {
+func TestTools_timeout(t *testing.T) {
 	m := Script(Calls("", Call("c1", "mcp__test_srv__slow", `{}`)), Reply("done"))
 	sess := open(t, m, mcp.Tools{Servers: []*mcp.Server{connect(t)}, Timeout: 10 * time.Millisecond})
 	evs, err := Drain(t.Context(), sess)
