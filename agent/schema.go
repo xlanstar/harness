@@ -71,6 +71,13 @@ func (a *argsSchema) validateArgs(args json.RawMessage) error {
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage("{}")
 	}
+	if a.root == nil && a.err == nil && json.Valid(args) {
+		// Validity alone decides an empty schema, and json.Valid does not
+		// allocate. Anything it rejects still goes through decodeJSON, which
+		// owns the error text and accepts a few inputs json.Valid does not
+		// ("{}}").
+		return nil
+	}
 	value, err := decodeJSON(args)
 	if err != nil {
 		return fmt.Errorf("arguments are not valid json: %w", err)

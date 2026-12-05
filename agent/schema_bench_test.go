@@ -28,3 +28,16 @@ func BenchmarkValidateArgs(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkValidateArgs_emptySchema validates one call of a tool without
+// parameters, whose empty schema accepts any JSON value.
+func BenchmarkValidateArgs_emptySchema(b *testing.B) {
+	args := json.RawMessage(`{"path":"src/main/app.go","mode":"patch","offset":10,"limit":200,` +
+		`"content":"hello world","tags":["c","d"]}`)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := agent.ValidateArgs(nil, args); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

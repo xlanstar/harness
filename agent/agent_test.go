@@ -81,6 +81,63 @@ func TestValidateArgs_enumAndConst(t *testing.T) {
 	}
 }
 
+func TestValidateArgs_emptySchema(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     string
+		expected string
+	}{
+		{name: "empty args", args: ``},
+		{name: "whitespace args", args: " \n\t"},
+		{name: "object", args: `{}`},
+		{name: "surrounding whitespace", args: " {} \n"},
+		{name: "null", args: `null`},
+		{name: "number", args: `-0.5e3`},
+		{name: "string", args: `"s"`},
+		{name: "nested", args: `[1,{"a":null}]`},
+		{name: "closing bracket after value", args: `{}}`},
+		{name: "closing square bracket after value", args: `{}]`},
+		{name: "truncated", args: `{`, expected: "arguments are not valid json: unexpected EOF"},
+		{name: "second value", args: `{} {}`, expected: "arguments are not valid json: trailing data"},
+		{name: "second number", args: `1 2`, expected: "arguments are not valid json: trailing data"},
+		{name: "leading zero", args: `01`, expected: "arguments are not valid json: trailing data"},
+		{name: "garbage after value", args: `{} x`, expected: "arguments are not valid json: trailing data"},
+		{
+			name:     "bare word",
+			args:     `x`,
+			expected: "arguments are not valid json: invalid character 'x' looking for beginning of value",
+		},
+		{
+			name:     "unquoted key",
+			args:     `{bad json}`,
+			expected: "arguments are not valid json: invalid character 'b' looking for beginning of object key string",
+		},
+		{
+			name:     "trailing comma",
+			args:     `[1,]`,
+			expected: "arguments are not valid json: invalid character ']' looking for beginning of value",
+		},
+		{
+			name:     "invalid escape",
+			args:     `"\x"`,
+			expected: "arguments are not valid json: invalid escape sequence `\\x` in string",
+		},
+		{name: "truncated literal", args: `nul`, expected: "arguments are not valid json: unexpected EOF"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateArgs(nil, json.RawMessage(tt.args))
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tt.expected {
+				t.Errorf("ValidateArgs(nil, %q) = %q, want %q", tt.args, got, tt.expected)
+			}
+		})
+	}
+}
+
 // TestExecutor_RunBatch_validation runs batches on one Executor, which
 // keeps each tool's decoded schema between calls.
 func TestExecutor_RunBatch_validation(t *testing.T) {
