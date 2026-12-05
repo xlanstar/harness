@@ -96,7 +96,7 @@ func finals(t *testing.T, m *Model) []bool {
 }
 
 func blocked(st session.State) int {
-	n := 0
+	var n int
 	for _, r := range st.ToolResults() {
 		if r.Result.IsError && strings.HasPrefix(r.Result.Text(), "Tool call blocked") {
 			n++
