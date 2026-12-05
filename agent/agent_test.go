@@ -688,6 +688,105 @@ func TestLoop_Run_cancelledAtFinalChunk(t *testing.T) {
 	}
 }
 
+// failingAtCancel streams some text, then cancels the run and ends the
+// stream with err, or without an error when err is nil.
+func failingAtCancel(err error) func(context.CancelFunc) ModelFunc {
+	return func(cancel context.CancelFunc) ModelFunc {
+		return func(context.Context, ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+			return func(yield func(ai.Chunk, error) bool) {
+				if !yield(ai.Chunk{Type: ai.PartText, Text: "partial"}, nil) {
+					return
+				}
+				cancel()
+				if err != nil {
+					yield(ai.Chunk{}, err)
+				}
+			}
+		}
+	}
+}
+
+func TestLoop_Run_abortedErr(t *testing.T) {
+	reset := errors.New("connection reset")
+	tests := []struct {
+		name                 string
+		isCancelledBeforeRun bool
+		model                func(cancel context.CancelFunc) ModelFunc
+		// expected
+		err error
+	}{
+		{name: "model error at cancel", model: failingAtCancel(reset), err: reset},
+		{name: "provider returns context canceled", model: failingAtCancel(context.Canceled), err: context.Canceled},
+		{name: "stream stops at cancel", model: failingAtCancel(nil), err: ai.ErrIncomplete},
+		{
+			name: "reply completed before cancel",
+			model: func(cancel context.CancelFunc) ModelFunc {
+				return cancellingModel(ai.AssistantText("done"), cancel, true)
+			},
+		},
+		{
+			name: "cancelled during a tool",
+			model: func(context.CancelFunc) ModelFunc {
+				m := aitest.Script(aitest.Calls("", aitest.Call("c1", "cancel", `{}`)))
+				m.ByCall = true
+				return m.Stream
+			},
+		},
+		{
+			name:                 "cancelled before the model call",
+			isCancelledBeforeRun: true,
+			model: func(context.CancelFunc) ModelFunc {
+				return aitest.Script(aitest.Reply("never")).Stream
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.isCancelledBeforeRun {
+				cancel()
+			}
+			cancelTool := funcTool{spec: ToolSpec{Name: "cancel"}, fn: func(context.Context, json.RawMessage) Result {
+				cancel()
+				return TextResult("cancelled")
+			}}
+			exec, err := NewExecutor([]Tool{cancelTool}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var facts []Fact
+			loop := Loop{
+				Exec:  exec,
+				Hooks: &hooks{model: tt.model(cancel)},
+				Commit: func(_ context.Context, f Fact) (string, error) {
+					facts = append(facts, f)
+					return fmt.Sprint("s", len(facts)), nil
+				},
+				Emit: func(Event) {},
+			}
+
+			out, err := loop.Run(ctx, Start{})
+
+			if err != nil || out.Status != StatusAborted {
+				t.Fatalf("Run = %+v, %v; want StatusAborted", out, err)
+			}
+			if !errors.Is(out.Err, tt.err) {
+				t.Errorf("Outcome.Err = %v, want %v", out.Err, tt.err)
+			}
+			// The Path records the cancellation, not the model error.
+			for _, f := range facts {
+				if f.Err != nil {
+					t.Errorf("fact %+v recorded error %v", f, f.Err)
+				}
+				if f.Kind == FactAssistant && f.Message.Text() == "partial" && f.Message.StopReason != ai.StopAborted {
+					t.Errorf("partial reply recorded with stop %q, want %q", f.Message.StopReason, ai.StopAborted)
+				}
+			}
+		})
+	}
+}
+
 func TestIsAmbiguous(t *testing.T) {
 	tests := []struct {
 		name     string

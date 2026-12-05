@@ -1,6 +1,7 @@
 package session_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,8 +143,11 @@ func TestStepAppendedRole(t *testing.T) {
 }
 
 // blockingModel streams one text delta, then blocks until its call is
-// cancelled.
-type blockingModel struct{ streaming chan struct{} }
+// cancelled and fails with failure, or ctx.Err() when it is nil.
+type blockingModel struct {
+	streaming chan struct{}
+	failure   error
+}
 
 func (blockingModel) Info() ai.ModelInfo { return ai.ModelInfo{ID: "blocking"} }
 
@@ -154,7 +158,7 @@ func (m blockingModel) Stream(ctx context.Context, _ ai.ChatRequest) iter.Seq2[a
 		}
 		close(m.streaming)
 		<-ctx.Done()
-		yield(ai.Chunk{}, ctx.Err())
+		yield(ai.Chunk{}, cmp.Or(m.failure, ctx.Err()))
 	}
 }
 
@@ -212,6 +216,47 @@ func TestAbortCauseIsAbort(t *testing.T) {
 	}
 	if doState != causeState {
 		t.Fatalf("states differ\n  via Do: %s\nvia cause: %s", doState, causeState)
+	}
+}
+
+// TestAbortWithModelError: the error the model call ends with when it is
+// cancelled does not change how the abort is recorded or reported.
+func TestAbortWithModelError(t *testing.T) {
+	tests := []struct {
+		name    string
+		failure error
+	}{
+		{name: "provider returns context canceled", failure: context.Canceled},
+		{name: "provider fails otherwise", failure: errors.New("connection reset")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := blockingModel{streaming: make(chan struct{}), failure: tt.failure}
+			st := memstore.New()
+			sess := open(t, st, model(m))
+			do(t, sess, send("u", "go"))
+			go func() {
+				<-m.streaming
+				if err := sess.Do(context.Background(), session.Abort{Reason: "user"}); err != nil {
+					t.Errorf("Do(Abort): %v", err)
+				}
+			}()
+
+			evs := drain(t, sess)
+
+			if e := last(evs); e.Kind != agent.EventDone || e.Reason != session.ReasonAborted || e.Err != nil {
+				t.Fatalf("done = %+v, want aborted without Err", e)
+			}
+			want := session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}
+			if got := lastSettled(t, st); got != want {
+				t.Fatalf("Settled = %+v, want %+v", got, want)
+			}
+			steps := stepsOf(t, st)
+			reply, ok := steps[len(steps)-2].Message()
+			if !ok || reply.Msg.StopReason != ai.StopAborted || reply.Msg.Text() != "partial" || reply.Error != "" {
+				t.Fatalf("reply step = %+v, want the aborted partial reply without an error", reply)
+			}
+		})
 	}
 }
 

@@ -58,12 +58,18 @@ const (
 	StatusFailed
 )
 
-// Outcome is how Loop.Run ended; each field after Status belongs to one status.
+// Outcome is how Loop.Run ended; each field after Status is set only for the
+// statuses noted on it.
 type Outcome struct {
 	Status  Status
 	Reason  string   // StatusSettled
 	Pending []string // StatusSuspended
-	Err     error    // StatusFailed: the model error that ended the turn
+	// Err is, for StatusFailed, the error that ended the turn. For
+	// StatusAborted it is the model error observed when cancelled, if any:
+	// the error the interrupted model call ended with, as is (often the
+	// provider's context.Canceled, or ai.ErrIncomplete when the stream just
+	// stopped). It is nil when the cancellation came at any other point.
+	Err error
 }
 
 type failTurnError struct{ err error }
@@ -158,7 +164,7 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 			msg, err := l.stream(ctx, prepared, emit)
 			if err != nil {
 				if ctx.Err() != nil {
-					return l.abortModel(ctx, msg)
+					return l.abortModel(ctx, msg, err)
 				}
 				if errors.Is(err, ai.ErrContextOverflow) && !hasRetriedOverflow {
 					hasRetriedOverflow, overflow = true, err
@@ -347,10 +353,12 @@ func partialReply(msg ai.Message) (ai.Message, bool) {
 }
 
 // abortModel records what the model produced before the cancellation and
-// gives each of its tool calls an aborted result.
-func (l *Loop) abortModel(ctx context.Context, msg ai.Message) (Outcome, error) {
+// gives each of its tool calls an aborted result. modelErr is reported in the
+// Outcome only: the Path records a cancellation, not a model failure.
+func (l *Loop) abortModel(ctx context.Context, msg ai.Message, modelErr error) (Outcome, error) {
+	aborted := Outcome{Status: StatusAborted, Err: modelErr}
 	if len(msg.Content) == 0 {
-		return Outcome{Status: StatusAborted}, nil
+		return aborted, nil
 	}
 	msg.StopReason = ai.StopAborted
 	if _, err := l.Commit(ctx, Fact{Kind: FactAssistant, Message: msg}); err != nil {
@@ -361,5 +369,5 @@ func (l *Loop) abortModel(ctx context.Context, msg ai.Message) (Outcome, error) 
 			return Outcome{}, err
 		}
 	}
-	return Outcome{Status: StatusAborted}, nil
+	return aborted, nil
 }

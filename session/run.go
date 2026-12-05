@@ -290,6 +290,8 @@ func (r *runner) finish(outcome agent.Outcome) error {
 	case agent.StatusFailed:
 		return r.settle(ctx, SettledBody{Reason: ReasonError, Error: failureText(outcome.Err)}, outcome.Err)
 	default: // agent.StatusAborted
+		// outcome.Err is not recorded: the cause explains an abort, and a
+		// model error seen at the cancellation is mostly its echo.
 		if err := r.abortUnfinishedCalls(ctx); err != nil {
 			return err
 		}
