@@ -59,7 +59,7 @@ func (s ToolSpec) Decl() ai.ToolDecl {
 //
 // A completely zero Annotations value means "not annotated" and is treated
 // with MCP defaults (not read-only, possibly destructive, open world). Use
-// MayDestroy and OpenWorldHint to read them with defaults applied.
+// MayDestroy and IsOpenWorld to read them with defaults applied.
 type Annotations struct {
 	ReadOnly    bool
 	Destructive bool
@@ -72,8 +72,8 @@ func (a Annotations) isUnset() bool { return a == Annotations{} }
 // MayDestroy reports whether the tool may have destructive effects.
 func (a Annotations) MayDestroy() bool { return !a.ReadOnly && (a.Destructive || a.isUnset()) }
 
-// OpenWorldHint reports whether the tool may touch the outside world.
-func (a Annotations) OpenWorldHint() bool { return a.OpenWorld || a.isUnset() }
+// IsOpenWorld reports whether the tool may touch the outside world.
+func (a Annotations) IsOpenWorld() bool { return a.OpenWorld || a.isUnset() }
 
 // Replay tells whether a call that started but whose result is unknown may
 // be run again on recovery.

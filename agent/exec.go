@@ -150,13 +150,13 @@ type Iteration struct {
 	Pending     []string     // calls still suspended
 }
 
-// Called reports whether the model called the named tool.
-func (it Iteration) Called(name string) bool {
+// HasCalled reports whether the model called the named tool.
+func (it Iteration) HasCalled(name string) bool {
 	return slices.ContainsFunc(it.Assistant.ToolCalls(), func(c ai.ToolCall) bool { return c.Name == name })
 }
 
-// Terminated reports whether there are results and all of them terminate.
-func (it Iteration) Terminated() bool {
+// IsTerminated reports whether there are results and all of them terminate.
+func (it Iteration) IsTerminated() bool {
 	return len(it.Results) > 0 &&
 		!slices.ContainsFunc(it.Results, func(r ToolResult) bool { return !r.Result.Terminate })
 }

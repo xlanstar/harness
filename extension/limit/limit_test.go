@@ -308,7 +308,7 @@ func TestCustomUsage(t *testing.T) {
 	m.Usage = ai.Usage{Input: 90, Output: 10} // 100 tokens
 	bill := ext(func(b *session.Builder) error {
 		b.AfterIteration(func(_ context.Context, it session.Iteration) []session.Command {
-			if !it.Called("echo") {
+			if !it.HasCalled("echo") {
 				return nil
 			}
 			return []session.Command{session.AppendCustom{Type: "bill", Usage: ai.Usage{Input: 100}}}

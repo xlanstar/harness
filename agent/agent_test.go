@@ -169,7 +169,7 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 }
 
 func TestAnnotations(t *testing.T) {
-	if !(Annotations{}).MayDestroy() || !(Annotations{}).OpenWorldHint() {
+	if !(Annotations{}).MayDestroy() || !(Annotations{}).IsOpenWorld() {
 		t.Error("unannotated tools must default to MCP hints")
 	}
 	if (Annotations{ReadOnly: true}).MayDestroy() || (Annotations{Idempotent: true}).MayDestroy() {

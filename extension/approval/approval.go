@@ -65,7 +65,7 @@ type Decision struct {
 // outside: what its annotations allow, with the MCP defaults when it has
 // none. It is the default of Gate.Needs.
 func MayChange(spec agent.ToolSpec) bool {
-	return spec.Annotations.MayDestroy() || spec.Annotations.OpenWorldHint()
+	return spec.Annotations.MayDestroy() || spec.Annotations.IsOpenWorld()
 }
 
 // Gate is the extension that pauses calls for approval. Register it before

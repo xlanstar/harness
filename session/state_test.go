@@ -451,7 +451,7 @@ func TestRecoveryEquivalence(t *testing.T) {
 			lint := ext(func(b *session.Builder) error {
 				b.AddSection("persona", "be brief")
 				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
-					if it.Called("write") {
+					if it.HasCalled("write") {
 						return []session.Command{session.AppendCustom{Type: "lint", Content: agent.Text("lint ok")}}
 					}
 					return nil
@@ -475,7 +475,7 @@ func TestRecoveryEquivalenceWithDisabledTool(t *testing.T) {
 			)
 			once := ext(func(b *session.Builder) error {
 				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
-					if it.Called("echo") && session.StateFrom(ctx).Loadout().IsCallable("echo") {
+					if it.HasCalled("echo") && session.StateFrom(ctx).Loadout().IsCallable("echo") {
 						return []session.Command{session.SetTools{Disable: []string{"echo"}}}
 					}
 					return nil
@@ -496,7 +496,7 @@ func TestRecoveryEquivalenceWithCustomUsage(t *testing.T) {
 			m.Usage = ai.Usage{Input: 10, Output: 5}
 			bill := ext(func(b *session.Builder) error {
 				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
-					if !it.Called("echo") {
+					if !it.HasCalled("echo") {
 						return nil
 					}
 					billed := ai.Usage{Output: 3, CostUSD: 0.01}
