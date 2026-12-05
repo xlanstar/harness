@@ -72,7 +72,8 @@ func TestTool(t *testing.T) {
 		Call("1", "find", `{"pattern":"*.go"}`),
 		Call("2", "find", `{"pattern":"*","path":"missing"}`))
 	spec := specs[0]
-	if spec.Name != "find" || !spec.Annotations.ReadOnly || !spec.Annotations.Idempotent || spec.Replay != agent.ReplaySafe {
+	if spec.Name != "find" || !spec.Annotations.ReadOnly || !spec.Annotations.Idempotent ||
+		spec.Replay != agent.ReplaySafe {
 		t.Fatalf("spec = %+v", spec)
 	}
 	r := got["1"]
@@ -80,7 +81,8 @@ func TestTool(t *testing.T) {
 		t.Fatalf("find = %q", r.Text())
 	}
 	var out find.Output
-	if err := json.Unmarshal(r.Data, &out); err != nil || !slices.Equal(out.Paths, []string{"a.go", "sub/b.go"}) || out.Truncated {
+	if err := json.Unmarshal(r.Data, &out); err != nil ||
+		!slices.Equal(out.Paths, []string{"a.go", "sub/b.go"}) || out.Truncated {
 		t.Fatalf("data = %s, %v", r.Data, err)
 	}
 	if r := got["2"]; !r.IsError {

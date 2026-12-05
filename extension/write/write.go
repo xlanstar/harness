@@ -71,7 +71,8 @@ func (dir local) WriteFile(ctx context.Context, path string, data []byte) error 
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil { //nolint:gosec // G301: an ordinary project directory
+	//nolint:gosec // G301: an ordinary project directory
+	if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(resolved, data, 0o644) //nolint:gosec // G306: an ordinary project file

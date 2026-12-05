@@ -81,13 +81,15 @@ func TestBash(t *testing.T) {
 		}
 	})
 	t.Run("default timeout", func(t *testing.T) {
-		res, err := run(local{dir: dir, shell: "sh"}, Tool{Timeout: 100 * time.Millisecond})(t.Context(), args{Command: "sleep 5"})
+		timed := run(local{dir: dir, shell: "sh"}, Tool{Timeout: 100 * time.Millisecond})
+		res, err := timed(t.Context(), args{Command: "sleep 5"})
 		if err != nil || !strings.Contains(res.Text(), "timed out after 100ms") {
 			t.Fatalf("res = %q, err = %v", res.Text(), err)
 		}
 	})
 	t.Run("max timeout", func(t *testing.T) {
-		res, err := run(local{dir: dir, shell: "sh"}, Tool{MaxTimeout: 100 * time.Millisecond})(t.Context(), args{Command: "sleep 5", Timeout: 60})
+		timed := run(local{dir: dir, shell: "sh"}, Tool{MaxTimeout: 100 * time.Millisecond})
+		res, err := timed(t.Context(), args{Command: "sleep 5", Timeout: 60})
 		if err != nil || !strings.Contains(res.Text(), "timed out after 100ms") {
 			t.Fatalf("res = %q, err = %v", res.Text(), err)
 		}
@@ -101,15 +103,18 @@ func TestBash(t *testing.T) {
 		}
 	})
 	t.Run("splits the limit", func(t *testing.T) {
-		res, out := call(t, args{Command: fmt.Sprintf("i=1; while [ $i -le %d ]; do echo line $i; i=$((i+1)); done; echo bad >&2", MaxLines+5)})
+		command := fmt.Sprintf("i=1; while [ $i -le %d ]; do echo line $i; i=$((i+1)); done; echo bad >&2", MaxLines+5)
+		res, out := call(t, args{Command: command})
+		wantEnd := "line 2005\n[stderr]\nbad\n\n[Showing stdout lines 7-2005 of 2005. Earlier output was dropped; " +
+			"redirect the output to a file and read it to see everything.]"
 		if !out.Truncated || out.Stderr != "bad" || !strings.HasPrefix(out.Output, "line 7\n") ||
-			!strings.HasSuffix(res.Text(), "line 2005\n[stderr]\nbad\n\n[Showing stdout lines 7-2005 of 2005. Earlier output was dropped; "+
-				"redirect the output to a file and read it to see everything.]") {
+			!strings.HasSuffix(res.Text(), wantEnd) {
 			t.Fatalf("text = %q", ending(res.Text()))
 		}
 	})
 	t.Run("keeps the tail", func(t *testing.T) {
-		res, out := call(t, args{Command: fmt.Sprintf("i=1; while [ $i -le %d ]; do echo line $i; i=$((i+1)); done", MaxLines+5)})
+		command := fmt.Sprintf("i=1; while [ $i -le %d ]; do echo line $i; i=$((i+1)); done", MaxLines+5)
+		res, out := call(t, args{Command: command})
 		if !out.Truncated || !strings.HasPrefix(out.Output, "line 6\n") || !strings.HasSuffix(out.Output, "line 2005") ||
 			!strings.Contains(res.Text(), "[Showing stdout lines 6-2005 of 2005.") {
 			t.Fatalf("text = %q", ending(res.Text()))

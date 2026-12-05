@@ -21,7 +21,8 @@ func TestGrepFIFO(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	grep := run(local{dir: dir}, Tool{})
-	if _, err := grep(ctx, args{Pattern: "x", Path: "fifo"}); err == nil || !strings.Contains(err.Error(), "fifo is not a regular file") {
+	_, err := grep(ctx, args{Pattern: "x", Path: "fifo"})
+	if err == nil || !strings.Contains(err.Error(), "fifo is not a regular file") {
 		t.Fatalf("err = %v, want not a regular file", err)
 	}
 	if res, err := grep(ctx, args{Pattern: "x"}); err != nil || res.Text() != "No matches found" {

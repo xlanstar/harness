@@ -64,7 +64,8 @@ func TestTool(t *testing.T) {
 		Call("1", "grep", `{"pattern":"t.o"}`),
 		Call("2", "grep", `{"pattern":"x","path":"missing"}`))
 	spec := specs[0]
-	if spec.Name != "grep" || !spec.Annotations.ReadOnly || !spec.Annotations.Idempotent || spec.Replay != agent.ReplaySafe {
+	if spec.Name != "grep" || !spec.Annotations.ReadOnly || !spec.Annotations.Idempotent ||
+		spec.Replay != agent.ReplaySafe {
 		t.Fatalf("spec = %+v", spec)
 	}
 	if r := got["1"]; r.IsError || r.Text() != "a.txt:2: two" {
@@ -99,8 +100,8 @@ func TestEnv(t *testing.T) {
 		{Path: "/w/a.go", Num: 9, Text: "before the next", IsContext: true},
 		{Path: "/w/a.go", Num: 10, Text: "foo again"},
 	}}
-	got, _ := results(t, grep.Tool{Env: env},
-		Call("1", "grep", `{"pattern":"foo","path":"/w","glob":"*.go","ignoreCase":true,"literal":true,"context":1,"limit":1}`))
+	args := `{"pattern":"foo","path":"/w","glob":"*.go","ignoreCase":true,"literal":true,"context":1,"limit":1}`
+	got, _ := results(t, grep.Tool{Env: env}, Call("1", "grep", args))
 	want := "/w/a.go:1: foo\n/w/a.go-2- after\n\n" +
 		"[Reached limit=1; more lines match. Use limit=2 for more, or narrow the pattern, path or glob.]"
 	if r := got["1"]; r.IsError || r.Text() != want {

@@ -196,7 +196,12 @@ func (l local) ExecSplit(ctx context.Context, command string, stdout, stderr io.
 	if err != nil {
 		return 0, err
 	}
-	cmd := exec.CommandContext(ctx, l.shellPath(), "-c", command) //nolint:gosec // G204: running the model's command is this tool's purpose
+	cmd := exec.CommandContext( //nolint:gosec // G204: running the model's command is this tool's purpose
+		ctx,
+		l.shellPath(),
+		"-c",
+		command,
+	)
 	cmd.Dir = dir
 	cmd.Env = l.environ
 	cmd.Stdout, cmd.Stderr = stdout, stderr

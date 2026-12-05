@@ -115,7 +115,9 @@ func TestTool(t *testing.T) {
 	}
 	total := strings.Count(want, "\n") + 1
 	r := got["5"]
-	if wantText := ".env\nA.md\n\n[Reached limit=2; the directory has " + strconv.Itoa(total) + " entries. Use limit=" + strconv.Itoa(total) + " to see all.]"; r.Text() != wantText {
+	wantText := ".env\nA.md\n\n[Reached limit=2; the directory has " + strconv.Itoa(total) + " entries. " +
+		"Use limit=" + strconv.Itoa(total) + " to see all.]"
+	if r.Text() != wantText {
 		t.Fatalf("ls limit = %q, want %q", r.Text(), wantText)
 	}
 	var out ls.Output

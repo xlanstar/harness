@@ -142,9 +142,9 @@ func TestCombined(t *testing.T) {
 }
 
 func TestNote(t *testing.T) {
-	_, tools := results(t, bash.Tool{Env: bash.Combined(splitter{}), Note: "Commands run in a sandbox without network access."},
-		Call("1", "bash", `{"command":"x"}`))
-	if desc := tools[0].Description; !strings.HasSuffix(desc, "programs.\n\nCommands run in a sandbox without network access.") {
+	const note = "Commands run in a sandbox without network access."
+	_, tools := results(t, bash.Tool{Env: bash.Combined(splitter{}), Note: note}, Call("1", "bash", `{"command":"x"}`))
+	if desc := tools[0].Description; !strings.HasSuffix(desc, "programs.\n\n"+note) {
 		t.Fatalf("description = %q, want the note as its last paragraph", desc)
 	}
 }

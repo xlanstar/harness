@@ -58,12 +58,21 @@ func TestGrep(t *testing.T) {
 		err  string
 	}{
 		{name: "file", in: args{Pattern: "Foo", Path: "a.go"}, want: "a.go:3: func Foo() {}"},
-		{name: "ignore case", in: args{Pattern: "foo", Path: "a.go", IgnoreCase: true}, want: "a.go:3: func Foo() {}\na.go:4: func foo() {}"},
-		{name: "regexp", in: args{Pattern: `^func \w+\(`, Path: "a.go"}, want: "a.go:3: func Foo() {}\na.go:4: func foo() {}"},
+		{
+			name: "ignore case", in: args{Pattern: "foo", Path: "a.go", IgnoreCase: true},
+			want: "a.go:3: func Foo() {}\na.go:4: func foo() {}",
+		},
+		{
+			name: "regexp", in: args{Pattern: `^func \w+\(`, Path: "a.go"},
+			want: "a.go:3: func Foo() {}\na.go:4: func foo() {}",
+		},
 		{name: "literal", in: args{Pattern: "a.b(c)", Literal: true, Path: "special.txt"}, want: "special.txt:1: a.b(c)"},
 		{name: "glob", in: args{Pattern: "Foo", Glob: "*.go"}, want: "a.go:3: func Foo() {}\nsub/c.go:1: x := a.Foo()"},
 		{name: "glob with path", in: args{Pattern: "Foo", Glob: "sub/**/*.txt"}, want: "sub/deeper/nested.txt:1: Foo"},
-		{name: "directory", in: args{Pattern: "Foo", Path: "sub"}, want: "sub/c.go:1: x := a.Foo()\nsub/deeper/nested.txt:1: Foo"},
+		{
+			name: "directory", in: args{Pattern: "Foo", Path: "sub"},
+			want: "sub/c.go:1: x := a.Foo()\nsub/deeper/nested.txt:1: Foo",
+		},
 		{
 			name: "absolute path", in: args{Pattern: "Foo", Path: filepath.Join(dir, "sub", "c.go")},
 			want: filepath.ToSlash(filepath.Join(dir, "sub", "c.go")) + ":1: x := a.Foo()",
@@ -77,29 +86,36 @@ func TestGrep(t *testing.T) {
 			want: "many.txt-4- line 4\nmany.txt:5: line 5\nmany.txt-6- line 6\nmany.txt:7: line 7\nmany.txt-8- line 8",
 		},
 		{
-			name: "context before a match drops older lines", in: args{Pattern: "line (10|16)$", Path: "many.txt", ContextLines: 2},
+			name: "context before a match drops older lines",
+			in:   args{Pattern: "line (10|16)$", Path: "many.txt", ContextLines: 2},
 			want: "many.txt-8- line 8\nmany.txt-9- line 9\nmany.txt:10: line 10\nmany.txt-11- line 11\nmany.txt-12- line 12\n" +
 				"many.txt-14- line 14\nmany.txt-15- line 15\nmany.txt:16: line 16\nmany.txt-17- line 17\nmany.txt-18- line 18",
 		},
 		{
 			name: "limit", in: args{Pattern: "line", Path: "many.txt", Limit: 2},
-			want: "many.txt:1: line 1\nmany.txt:2: line 2\n\n[Reached limit=2; more lines match. Use limit=4 for more, or narrow the pattern, path or glob.]",
+			want: "many.txt:1: line 1\nmany.txt:2: line 2\n\n" +
+				"[Reached limit=2; more lines match. Use limit=4 for more, or narrow the pattern, path or glob.]",
 		},
 		{
-			name: "limit keeps the context of the last match", in: args{Pattern: "line (2|4)$", Path: "many.txt", Limit: 1, ContextLines: 1},
-			want: "many.txt-1- line 1\nmany.txt:2: line 2\nmany.txt-3- line 3\n\n[Reached limit=1; more lines match. Use limit=2 for more, or narrow the pattern, path or glob.]",
+			name: "limit keeps the context of the last match",
+			in:   args{Pattern: "line (2|4)$", Path: "many.txt", Limit: 1, ContextLines: 1},
+			want: "many.txt-1- line 1\nmany.txt:2: line 2\nmany.txt-3- line 3\n\n" +
+				"[Reached limit=1; more lines match. Use limit=2 for more, or narrow the pattern, path or glob.]",
 		},
 		{
 			name: "default limit", tool: Tool{Limit: 1}, in: args{Pattern: "line", Path: "many.txt"},
-			want: "many.txt:1: line 1\n\n[Reached limit=1; more lines match. Use limit=2 for more, or narrow the pattern, path or glob.]",
+			want: "many.txt:1: line 1\n\n" +
+				"[Reached limit=1; more lines match. Use limit=2 for more, or narrow the pattern, path or glob.]",
 		},
 		{
 			name: "max bytes", tool: Tool{MaxBytes: 40}, in: args{Pattern: "line", Path: "many.txt"},
-			want: "many.txt:1: line 1\nmany.txt:2: line 2\n\n[Reached the 40B output limit; more lines match. Narrow the pattern, path or glob, or use less context.]",
+			want: "many.txt:1: line 1\nmany.txt:2: line 2\n\n" +
+				"[Reached the 40B output limit; more lines match. Narrow the pattern, path or glob, or use less context.]",
 		},
 		{
 			name: "long line", in: args{Pattern: "Foo", Path: "long.txt"},
-			want: "long.txt:1: Foo" + long[:maxLineLength-3] + "... [truncated]\n\n[Some lines were cut at 500 characters; read the file to see them in full.]",
+			want: "long.txt:1: Foo" + long[:maxLineLength-3] + "... [truncated]\n\n" +
+				"[Some lines were cut at 500 characters; read the file to see them in full.]",
 		},
 		{name: "no match", in: args{Pattern: "nothing here"}, want: "No matches found"},
 		{name: "binary file", in: args{Pattern: "Foo", Path: "bin.dat"}, err: "bin.dat is a binary file"},

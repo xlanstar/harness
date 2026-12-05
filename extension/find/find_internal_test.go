@@ -38,7 +38,10 @@ func TestFind(t *testing.T) {
 		{name: "path", in: args{Pattern: "src/**/*.ts"}, want: "src/deep/z.ts\nsrc/x.ts"},
 		{name: "braces", in: args{Pattern: "*.{ts,tsx}", Path: "src"}, want: "src/deep/z.ts\nsrc/x.ts\nsrc/y.tsx"},
 		{name: "directories", in: args{Pattern: "*", Path: "src"}, want: "src/deep/\nsrc/deep/z.ts\nsrc/x.ts\nsrc/y.tsx"},
-		{name: "absolute path", in: args{Pattern: "z.ts", Path: filepath.Join(dir, "src")}, want: filepath.ToSlash(filepath.Join(dir, "src")) + "/deep/z.ts"},
+		{
+			name: "absolute path", in: args{Pattern: "z.ts", Path: filepath.Join(dir, "src")},
+			want: filepath.ToSlash(filepath.Join(dir, "src")) + "/deep/z.ts",
+		},
 		{name: "ignored", in: args{Pattern: "*.js"}, want: "No files found matching pattern"},
 		{name: "ignored path searched", in: args{Pattern: "*.js", Path: "node_modules"}, want: "node_modules/m/index.js"},
 		{name: "no ignore", tool: Tool{Ignore: []string{}}, in: args{Pattern: "*.js"}, want: "node_modules/m/index.js"},

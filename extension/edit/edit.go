@@ -62,10 +62,13 @@ func (t Tool) Install(b *session.Builder) error {
 	b.AddTool(tool.MustNew(agent.ToolSpec{
 		Name: "edit",
 		Description: "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, " +
-			"non-overlapping region of the original file. Each edit is matched against the original file, not after earlier edits are applied. " +
+			"non-overlapping region of the original file. " +
+			"Each edit is matched against the original file, not after earlier edits are applied. " +
 			"When changing multiple separate locations in one file, use one edit call with multiple entries in edits[]. " +
-			"If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. " +
-			"Keep oldText as small as possible while still being unique in the file; do not pad it with large unchanged regions.",
+			"If two changes affect the same block or nearby lines, " +
+			"merge them into one edit instead of emitting overlapping edits. " +
+			"Keep oldText as small as possible while still being unique in the file; " +
+			"do not pad it with large unchanged regions.",
 		Annotations: agent.Annotations{Destructive: true},
 		// ReplayNever (the default): an edit that may already be applied is
 		// reported as possibly run; running it again would fail confusingly.
@@ -239,20 +242,31 @@ func findMatches(base string, edits []replacement, path string) (string, []match
 	for i, o := range olds {
 		at := strings.Index(matched, o)
 		if o == "" || at < 0 {
-			return "", nil, fmt.Errorf("could not find %s in %s. The oldText must match exactly, including all whitespace and newlines",
-				editName(i, len(edits)), path)
+			return "", nil, fmt.Errorf(
+				"could not find %s in %s. The oldText must match exactly, including all whitespace and newlines",
+				editName(i, len(edits)),
+				path,
+			)
 		}
 		if n := strings.Count(matched, o); n > 1 {
-			return "", nil, fmt.Errorf("found %d occurrences of %s in %s. Each oldText must be unique; add more context to make it unique",
-				n, editName(i, len(edits)), path)
+			return "", nil, fmt.Errorf(
+				"found %d occurrences of %s in %s. Each oldText must be unique; add more context to make it unique",
+				n,
+				editName(i, len(edits)),
+				path,
+			)
 		}
 		matches[i] = match{edit: i, at: at, size: len(o), newText: toLF(edits[i].NewText)}
 	}
 	slices.SortFunc(matches, func(a, b match) int { return cmp.Compare(a.at, b.at) })
 	for i := 1; i < len(matches); i++ {
 		if prev, cur := matches[i-1], matches[i]; prev.at+prev.size > cur.at {
-			return "", nil, fmt.Errorf("edits[%d] and edits[%d] overlap in %s. Merge them into one edit or target disjoint regions",
-				prev.edit, cur.edit, path)
+			return "", nil, fmt.Errorf(
+				"edits[%d] and edits[%d] overlap in %s. Merge them into one edit or target disjoint regions",
+				prev.edit,
+				cur.edit,
+				path,
+			)
 		}
 	}
 	return matched, matches, nil
