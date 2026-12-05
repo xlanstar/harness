@@ -171,8 +171,8 @@ func page(in args, data []byte) (string, error) {
 	}
 
 	var b strings.Builder
-	shown := 0
-	overflowLen := 0 // only reported when the first line alone exceeds MaxBytes
+	var shown int
+	var overflowLen int // only reported when the first line alone exceeds MaxBytes
 	for i := start; i < end && shown < MaxLines; i++ {
 		line := next()
 		size := len(line)

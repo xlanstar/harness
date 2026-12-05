@@ -167,7 +167,7 @@ func TestWalkUnreadable(t *testing.T) {
 func TestWalkStops(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, map[string]string{"a/1": "", "a/2": "", "b": ""})
-	n := 0
+	var n int
 	for _, err := range Walk(t.Context(), dir, nil) {
 		if err != nil {
 			t.Fatal(err)

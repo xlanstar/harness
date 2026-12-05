@@ -66,7 +66,7 @@ func (t *tail) text(name string, w window) (body, shown string) {
 	if len(kept) > w.bytes {
 		kept = kept[len(kept)-w.bytes:]
 	}
-	partial := false
+	var partial bool
 	if len(kept) < t.total {
 		// Do not start in the middle of a line, unless the last line alone
 		// is too long.

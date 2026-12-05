@@ -19,7 +19,7 @@ func unifiedDiff(path, base string, changes []change) (diff string, firstChanged
 	lines := splitLines(base)
 	var b strings.Builder
 	fmt.Fprintf(&b, "--- %s\n+++ %s\n", path, path)
-	delta := 0
+	var delta int
 	for i := 0; i < len(tight); {
 		j := hunkEnd(tight, i)
 		delta = writeHunk(&b, lines, tight[i:j], delta)
@@ -49,7 +49,7 @@ func writeHunk(b *strings.Builder, lines []string, hunk []change, delta int) int
 	from := max(hunk[0].line-diffContext, 0)
 	to := min(last.line+len(last.old)+diffContext, len(lines))
 	var body strings.Builder
-	oldN, newN := 0, 0
+	var oldN, newN int
 	pos := from
 	for _, c := range hunk {
 		writeLines(&body, " ", lines[pos:c.line])

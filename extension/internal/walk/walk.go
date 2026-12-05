@@ -147,7 +147,7 @@ func dirRules(abs, rel string, entries []fs.DirEntry, stack []*ruleSet) []*ruleS
 			hasIgnore = d.Type().IsRegular() // git does not follow a linked .gitignore
 		}
 	}
-	strip := ""
+	var strip string
 	if rel != "" {
 		strip = rel + "/"
 	}

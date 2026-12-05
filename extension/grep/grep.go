@@ -251,7 +251,7 @@ func (c *collector) result() agent.Result {
 
 // cutLine cuts a line at maxLineLength characters and makes it valid UTF-8.
 func cutLine(s string) (string, bool) {
-	n := 0
+	var n int
 	for i := range s {
 		if n == maxLineLength {
 			return strings.ToValidUTF8(s[:i], "\uFFFD") + "... [truncated]", true

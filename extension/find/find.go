@@ -169,8 +169,8 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 		}
 		limit, maxBytes := cmp.Or(in.Limit, t.limit()), t.maxBytes()
 		out := Output{Paths: []string{}}
-		outputBytes := 0
-		hitMaxBytes := false
+		var outputBytes int
+		var hitMaxBytes bool
 		for p, err := range env.Find(ctx, in.Path, in.Pattern) {
 			if err != nil {
 				return agent.Result{}, err

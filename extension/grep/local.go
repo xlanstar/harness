@@ -164,7 +164,7 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 	}
 	before := &s.before // context lines kept for the next match
 	before.clear()
-	after := 0      // context lines still to yield after a match
+	var after int   // context lines still to yield after a match
 	var long []byte // a line longer than the reader's buffer
 	emit := func(l Line) error {
 		if !s.yield(l, nil) {

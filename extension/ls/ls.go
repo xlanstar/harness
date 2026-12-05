@@ -153,7 +153,8 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 		slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 		limit, maxBytes := cmp.Or(in.Limit, t.limit()), t.maxBytes()
 		var b strings.Builder
-		shown, hitMaxBytes := 0, false
+		var shown int
+		var hitMaxBytes bool
 		for _, e := range entries[:min(limit, len(entries))] {
 			name := e.Name
 			if e.IsDir {

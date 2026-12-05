@@ -264,7 +264,7 @@ func rewriteLines(base, matched string, matches []match) (string, []change) {
 	baseLines, matchedLines := lineSpans(base), lineSpans(matched)
 	var b strings.Builder
 	var changes []change
-	next := 0 // first base line not written yet
+	var next int // first base line not written yet
 	for i := 0; i < len(matches); {
 		first, end := lineRange(matchedLines, matches[i])
 		j := i + 1
@@ -308,7 +308,7 @@ type span struct{ start, end int }
 // last one may be empty), so s and fuzzy(s) have as many spans.
 func lineSpans(s string) []span {
 	var out []span
-	start := 0
+	var start int
 	for {
 		i := strings.IndexByte(s[start:], '\n')
 		if i < 0 {

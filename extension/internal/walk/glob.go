@@ -53,7 +53,7 @@ func compileGlob(pattern string, braces bool) (func(string) bool, error) {
 func globRegexp(p string, braces bool) string {
 	var b strings.Builder
 	b.WriteString(`^`)
-	depth := 0 // open braces
+	var depth int // open braces
 	for i := 0; i < len(p); i++ {
 		c := p[i]
 		opensBrace := braces && c == '{'
@@ -142,7 +142,7 @@ func isAlnum(c byte) bool {
 }
 
 func braceCloses(p string) bool {
-	depth := 0
+	var depth int
 	for i := 0; i < len(p); i++ {
 		switch p[i] {
 		case '\\':
