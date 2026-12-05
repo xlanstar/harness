@@ -89,7 +89,7 @@ func (m *Model) send(ctx context.Context, svc sdk.ImageService, req ai.ImageRequ
 	if len(images) == 0 {
 		res, err := svc.Generate(ctx, m.generateParams(req, prompt))
 		if err != nil {
-			return nil, m.apiError(err)
+			return nil, m.wrapError(err)
 		}
 		return res, nil
 	}
@@ -99,7 +99,7 @@ func (m *Model) send(ctx context.Context, svc sdk.ImageService, req ai.ImageRequ
 	}
 	res, err := svc.Edit(ctx, m.editParams(req, prompt, files))
 	if err != nil {
-		return nil, m.apiError(err)
+		return nil, m.wrapError(err)
 	}
 	return res, nil
 }
@@ -108,9 +108,9 @@ func (m *Model) send(ctx context.Context, svc sdk.ImageService, req ai.ImageRequ
 // blocked: gpt-image's, and DALL·E's.
 var refusalCodes = map[string]bool{"moderation_blocked": true, "content_policy_violation": true}
 
-// apiError wraps a request error, marking moderation blocks with
+// wrapError wraps a request error, marking moderation blocks with
 // ai.ErrRefused.
-func (m *Model) apiError(err error) error {
+func (m *Model) wrapError(err error) error {
 	wrapped := openaiwire.WrapError(m.Provider, err)
 	if apiErr, ok := errors.AsType[*sdk.Error](err); ok && refusalCodes[apiErr.Code] {
 		return fmt.Errorf("%w: %w", ai.ErrRefused, wrapped)
