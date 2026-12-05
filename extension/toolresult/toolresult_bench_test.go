@@ -19,11 +19,11 @@ func BenchmarkTruncator_Middleware(b *testing.B) {
 		output   string
 		keepTail bool
 	}{
-		{"untruncated", strings.Repeat(line, 1000), false},
-		{"lines", strings.Repeat("x\n", 50_000), false},
-		{"bytes", strings.Repeat(line, 1900), false},
-		{"bytes/tail", strings.Repeat(line, 1900), true},
-		{"one_line", strings.Repeat("x", 200_000), false},
+		{name: "untruncated", output: strings.Repeat(line, 1000), keepTail: false},
+		{name: "lines", output: strings.Repeat("x\n", 50_000), keepTail: false},
+		{name: "bytes", output: strings.Repeat(line, 1900), keepTail: false},
+		{name: "bytes/tail", output: strings.Repeat(line, 1900), keepTail: true},
+		{name: "one_line", output: strings.Repeat("x", 200_000), keepTail: false},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			result := agent.TextResult(tc.output)

@@ -99,10 +99,30 @@ func TestAnswer(t *testing.T) {
 		reply  askuser.Reply
 		result string
 	}{
-		{"option", databases, askuser.Reply{Answer: " postgres "}, "The user answered: Postgres"},
-		{"free text", databases, askuser.Reply{Answer: "SQLite"}, "The user answered: SQLite"},
-		{"no options", askuser.Question{Text: "Name?"}, askuser.Reply{Answer: "Ada"}, "The user answered: Ada"},
-		{"declined", databases, askuser.Reply{Declined: true}, "The user declined to answer."},
+		{
+			name:   "option",
+			q:      databases,
+			reply:  askuser.Reply{Answer: " postgres "},
+			result: "The user answered: Postgres",
+		},
+		{
+			name:   "free text",
+			q:      databases,
+			reply:  askuser.Reply{Answer: "SQLite"},
+			result: "The user answered: SQLite",
+		},
+		{
+			name:   "no options",
+			q:      askuser.Question{Text: "Name?"},
+			reply:  askuser.Reply{Answer: "Ada"},
+			result: "The user answered: Ada",
+		},
+		{
+			name:   "declined",
+			q:      databases,
+			reply:  askuser.Reply{Declined: true},
+			result: "The user declined to answer.",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -286,12 +306,12 @@ func TestMatch(t *testing.T) {
 		want   string
 		wantOK bool
 	}{
-		{databases, "MYSQL", "MySQL", true},
-		{databases, " other ", "other", true},
-		{databases, "", "", false},
-		{only, "Postgres", "Postgres", true},
-		{only, "other", "", false},
-		{askuser.Question{OptionsOnly: true}, "anything", "anything", true},
+		{q: databases, text: "MYSQL", want: "MySQL", wantOK: true},
+		{q: databases, text: " other ", want: "other", wantOK: true},
+		{q: databases, text: "", want: "", wantOK: false},
+		{q: only, text: "Postgres", want: "Postgres", wantOK: true},
+		{q: only, text: "other", want: "", wantOK: false},
+		{q: askuser.Question{OptionsOnly: true}, text: "anything", want: "anything", wantOK: true},
 	}
 	for _, tt := range tests {
 		if got, ok := tt.q.Match(tt.text); got != tt.want || ok != tt.wantOK {

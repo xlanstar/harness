@@ -175,12 +175,27 @@ func TestSources(t *testing.T) {
 		want    []string
 		errs    int
 	}{
-		{"in order in one message", []inject.Source{about("a"), about("b")}, []string{"a: go", "b: go"}, 0},
-		{"failure skipped", []inject.Source{failing(), about("b")}, []string{"b: go"}, 1},
-		{"all failed", []inject.Source{failing(), failing()}, nil, 2},
-		{"nothing to add", []inject.Source{inject.SourceFunc(func(context.Context, ai.Message) ([]ai.Part, error) {
-			return nil, nil
-		})}, nil, 0},
+		{
+			name:    "in order in one message",
+			sources: []inject.Source{about("a"), about("b")},
+			want:    []string{"a: go", "b: go"},
+			errs:    0,
+		},
+		{
+			name:    "failure skipped",
+			sources: []inject.Source{failing(), about("b")},
+			want:    []string{"b: go"},
+			errs:    1,
+		},
+		{name: "all failed", sources: []inject.Source{failing(), failing()}, want: nil, errs: 2},
+		{
+			name: "nothing to add",
+			sources: []inject.Source{inject.SourceFunc(func(context.Context, ai.Message) ([]ai.Part, error) {
+				return nil, nil
+			})},
+			want: nil,
+			errs: 0,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -235,8 +250,12 @@ func TestClock(t *testing.T) {
 		clock inject.Clock
 		want  string
 	}{
-		{"default", inject.Clock{Now: now}, "Current time: 2026-10-29T01:02:03Z"},
-		{"layout and zone", inject.Clock{Now: now, Layout: "Monday 2006-01-02 15:04 MST", Location: tokyo}, "Current time: Thursday 2026-10-29 10:02 JST"},
+		{name: "default", clock: inject.Clock{Now: now}, want: "Current time: 2026-10-29T01:02:03Z"},
+		{
+			name:  "layout and zone",
+			clock: inject.Clock{Now: now, Layout: "Monday 2006-01-02 15:04 MST", Location: tokyo},
+			want:  "Current time: Thursday 2026-10-29 10:02 JST",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

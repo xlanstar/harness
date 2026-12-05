@@ -74,8 +74,8 @@ func BenchmarkHasRecordedUncertain(b *testing.B) {
 			name string
 			st   session.State
 		}{
-			{"starting", starting},
-			{"recorded", recorded},
+			{name: "starting", st: starting},
+			{name: "recorded", st: recorded},
 		} {
 			b.Run(fmt.Sprintf("iterations=%d/%s", iterations, tc.name), func(b *testing.B) {
 				b.ReportAllocs()

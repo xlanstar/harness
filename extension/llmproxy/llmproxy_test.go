@@ -189,11 +189,31 @@ func TestModels_Install_errors(t *testing.T) {
 		ext      llmproxy.Models
 		contains string
 	}{
-		{"no client", llmproxy.Models{Models: []ai.ModelInfo{large}}, "no Client"},
-		{"no models", llmproxy.Models{Client: client}, "no Models"},
-		{"no chat models", llmproxy.Models{Client: client, Models: []ai.ModelInfo{judge, artist}}, "no chat Models"},
-		{"duplicate model", llmproxy.Models{Client: client, Models: []ai.ModelInfo{large, large}}, "duplicate model"},
-		{"model without id", llmproxy.Models{Client: client, Models: []ai.ModelInfo{{}}}, "empty ref"},
+		{
+			name:     "no client",
+			ext:      llmproxy.Models{Models: []ai.ModelInfo{large}},
+			contains: "no Client",
+		},
+		{
+			name:     "no models",
+			ext:      llmproxy.Models{Client: client},
+			contains: "no Models",
+		},
+		{
+			name:     "no chat models",
+			ext:      llmproxy.Models{Client: client, Models: []ai.ModelInfo{judge, artist}},
+			contains: "no chat Models",
+		},
+		{
+			name:     "duplicate model",
+			ext:      llmproxy.Models{Client: client, Models: []ai.ModelInfo{large, large}},
+			contains: "duplicate model",
+		},
+		{
+			name:     "model without id",
+			ext:      llmproxy.Models{Client: client, Models: []ai.ModelInfo{{}}},
+			contains: "empty ref",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -316,9 +336,13 @@ func TestModels_otherKinds(t *testing.T) {
 		ext      llmproxy.Models
 		expected string
 	}{
-		{"scope", llmproxy.Models{Scope: "conv-1"}, "conv-1/s1"},
-		{"no scope", llmproxy.Models{}, ""},
-		{"key func", llmproxy.Models{Scope: "ignored", Key: func(context.Context) string { return "custom" }}, "custom"},
+		{name: "scope", ext: llmproxy.Models{Scope: "conv-1"}, expected: "conv-1/s1"},
+		{name: "no scope", ext: llmproxy.Models{}, expected: ""},
+		{
+			name:     "key func",
+			ext:      llmproxy.Models{Scope: "ignored", Key: func(context.Context) string { return "custom" }},
+			expected: "custom",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -367,9 +391,24 @@ func TestModels_errors(t *testing.T) {
 		sentinel error
 		code     string
 	}{
-		{"context overflow", Fail(ai.ErrContextOverflow), ai.ErrContextOverflow, proxy.CodeContextOverflow},
-		{"transient", Fail(ai.ErrTransient), ai.ErrTransient, proxy.CodeTransient},
-		{"other", Fail(errors.New("bad key")), nil, proxy.CodeUpstream},
+		{
+			name:     "context overflow",
+			response: Fail(ai.ErrContextOverflow),
+			sentinel: ai.ErrContextOverflow,
+			code:     proxy.CodeContextOverflow,
+		},
+		{
+			name:     "transient",
+			response: Fail(ai.ErrTransient),
+			sentinel: ai.ErrTransient,
+			code:     proxy.CodeTransient,
+		},
+		{
+			name:     "other",
+			response: Fail(errors.New("bad key")),
+			sentinel: nil,
+			code:     proxy.CodeUpstream,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -397,11 +436,21 @@ func TestKey(t *testing.T) {
 		scope    string
 		expected string
 	}{
-		{"scope and step", inCall, "conv", "conv/s1"},
-		{"purpose", agent.WithStep(t.Context(), agent.StepInfo{StepID: "s1", Purpose: "compact"}), "conv", "conv/compact/s1"},
-		{"no scope", inCall, "", ""},
-		{"no step", t.Context(), "conv", ""},
-		{"purpose without step", agent.WithStep(t.Context(), agent.StepInfo{Purpose: "compact"}), "conv", ""},
+		{name: "scope and step", ctx: inCall, scope: "conv", expected: "conv/s1"},
+		{
+			name:     "purpose",
+			ctx:      agent.WithStep(t.Context(), agent.StepInfo{StepID: "s1", Purpose: "compact"}),
+			scope:    "conv",
+			expected: "conv/compact/s1",
+		},
+		{name: "no scope", ctx: inCall, scope: "", expected: ""},
+		{name: "no step", ctx: t.Context(), scope: "conv", expected: ""},
+		{
+			name:     "purpose without step",
+			ctx:      agent.WithStep(t.Context(), agent.StepInfo{Purpose: "compact"}),
+			scope:    "conv",
+			expected: "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

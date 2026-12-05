@@ -33,34 +33,67 @@ func TestAllows(t *testing.T) {
 		spec agent.ToolSpec
 		want bool
 	}{
-		{"zero value denies", policy.Gate{}, read, false},
-		{"fallback allows", policy.Gate{Fallback: policy.Allow}, write, true},
-		{"exact name", policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__write", Decision: policy.Allow}}}, write, true},
-		{"glob", policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__*", Decision: policy.Allow}}}, write, true},
-		{"glob does not match", policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__*", Decision: policy.Allow}}}, issue, false},
+		{name: "zero value denies", gate: policy.Gate{}, spec: read, want: false},
+		{name: "fallback allows", gate: policy.Gate{Fallback: policy.Allow}, spec: write, want: true},
 		{
-			"first match wins",
-			policy.Gate{Rules: []policy.Rule{
+			name: "exact name",
+			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__write", Decision: policy.Allow}}},
+			spec: write,
+			want: true,
+		},
+		{
+			name: "glob",
+			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__*", Decision: policy.Allow}}},
+			spec: write,
+			want: true,
+		},
+		{
+			name: "glob does not match",
+			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__*", Decision: policy.Allow}}},
+			spec: issue,
+			want: false,
+		},
+		{
+			name: "first match wins",
+			gate: policy.Gate{Rules: []policy.Rule{
 				{Tool: "mcp__github__delete_*", Decision: policy.Deny},
 				{Tool: "mcp__github__*", Decision: policy.Allow},
 			}},
-			del, false,
+			spec: del,
+			want: false,
 		},
 		{
-			"later rule when the first does not match",
-			policy.Gate{Rules: []policy.Rule{
+			name: "later rule when the first does not match",
+			gate: policy.Gate{Rules: []policy.Rule{
 				{Tool: "mcp__github__delete_*", Decision: policy.Deny},
 				{Tool: "mcp__github__*", Decision: policy.Allow},
 			}},
-			issue, true,
+			spec: issue,
+			want: true,
 		},
-		{"rule without decision denies", policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__write"}}, Fallback: policy.Allow}, write, false},
-		{"If matches", policy.Gate{Rules: []policy.Rule{{If: readOnly, Decision: policy.Allow}}}, read, true},
-		{"If does not match", policy.Gate{Rules: []policy.Rule{{If: readOnly, Decision: policy.Allow}}}, write, false},
 		{
-			"pattern and If both needed",
-			policy.Gate{Rules: []policy.Rule{{Tool: "mcp__github__*", If: readOnly, Decision: policy.Allow}}},
-			read, false,
+			name: "rule without decision denies",
+			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__fs__write"}}, Fallback: policy.Allow},
+			spec: write,
+			want: false,
+		},
+		{
+			name: "If matches",
+			gate: policy.Gate{Rules: []policy.Rule{{If: readOnly, Decision: policy.Allow}}},
+			spec: read,
+			want: true,
+		},
+		{
+			name: "If does not match",
+			gate: policy.Gate{Rules: []policy.Rule{{If: readOnly, Decision: policy.Allow}}},
+			spec: write,
+			want: false,
+		},
+		{
+			name: "pattern and If both needed",
+			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__github__*", If: readOnly, Decision: policy.Allow}}},
+			spec: read,
+			want: false,
 		},
 	}
 	for _, tt := range tests {

@@ -110,9 +110,27 @@ func TestCutReply(t *testing.T) {
 		reason    string
 		continues int
 	}{
-		{"ends", validate.Reply{}, []Response{cut("Once upon")}, validate.ReasonLength, 0},
-		{"continues", validate.Reply{MaxContinues: 2}, []Response{cut("Once upon"), Reply(" a time.")}, agent.ReasonStop, 1},
-		{"gives up", validate.Reply{MaxContinues: 2}, []Response{cut("a"), cut("b"), cut("c")}, validate.ReasonLength, 2},
+		{
+			name:      "ends",
+			v:         validate.Reply{},
+			responses: []Response{cut("Once upon")},
+			reason:    validate.ReasonLength,
+			continues: 0,
+		},
+		{
+			name:      "continues",
+			v:         validate.Reply{MaxContinues: 2},
+			responses: []Response{cut("Once upon"), Reply(" a time.")},
+			reason:    agent.ReasonStop,
+			continues: 1,
+		},
+		{
+			name:      "gives up",
+			v:         validate.Reply{MaxContinues: 2},
+			responses: []Response{cut("a"), cut("b"), cut("c")},
+			reason:    validate.ReasonLength,
+			continues: 2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,10 +165,16 @@ func TestEmptyReply(t *testing.T) {
 		reason  string
 		retries int
 	}{
-		{"retried", validate.Reply{}, 1, agent.ReasonStop, 1},
-		{"default limit", validate.Reply{}, 5, validate.ReasonEmpty, validate.DefaultMaxEmpty},
-		{"limit", validate.Reply{MaxEmpty: 3}, 3, agent.ReasonStop, 3},
-		{"no retries", validate.Reply{MaxEmpty: -1}, 1, validate.ReasonEmpty, 0},
+		{name: "retried", v: validate.Reply{}, empties: 1, reason: agent.ReasonStop, retries: 1},
+		{
+			name:    "default limit",
+			v:       validate.Reply{},
+			empties: 5,
+			reason:  validate.ReasonEmpty,
+			retries: validate.DefaultMaxEmpty,
+		},
+		{name: "limit", v: validate.Reply{MaxEmpty: 3}, empties: 3, reason: agent.ReasonStop, retries: 3},
+		{name: "no retries", v: validate.Reply{MaxEmpty: -1}, empties: 1, reason: validate.ReasonEmpty, retries: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

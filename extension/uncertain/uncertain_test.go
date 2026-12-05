@@ -340,9 +340,9 @@ func TestRecovery(t *testing.T) {
 		kind session.StepKind
 	}{
 		// The kernel records an uncertain result for the started call.
-		{"started, not replayable", send, session.KindToolStarted},
+		{name: "started, not replayable", send: send, kind: session.KindToolStarted},
 		// The uncertain result is on the Path before the batch goes on.
-		{"uncertain result recorded", unsure("send", false), session.KindMessage},
+		{name: "uncertain result recorded", send: unsure("send", false), kind: session.KindMessage},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
