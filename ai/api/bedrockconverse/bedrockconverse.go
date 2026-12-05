@@ -162,7 +162,7 @@ func (m *Model) awsConfig(ctx context.Context) (aws.Config, error) {
 	} else {
 		var err error
 		if cfg, err = config.LoadDefaultConfig(ctx); err != nil {
-			return aws.Config{}, fmt.Errorf("%s: load AWS config: %w", m.Provider, err)
+			return aws.Config{}, fmt.Errorf("%s: load aws config: %w", m.Provider, err)
 		}
 	}
 	switch arn := arnRegion.FindStringSubmatch(m.ID); {
