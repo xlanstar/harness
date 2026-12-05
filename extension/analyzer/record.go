@@ -132,18 +132,18 @@ type CacheVerdict string
 
 // Cache verdicts.
 const (
-	CacheHit CacheVerdict = "hit" // a prefix was available and the provider read from the cache
-	// CacheMissed: a prefix was available, yet the provider read nothing
+	CacheVerdictHit CacheVerdict = "hit" // a prefix was available and the provider read from the cache
+	// CacheVerdictMissed: a prefix was available, yet the provider read nothing
 	// from the cache. The prefix may have expired sooner than CacheTTL, be
 	// under the provider's minimum or lack a cache breakpoint, or the
 	// request reached another cache server.
-	CacheMissed   CacheVerdict = "missed"
-	CacheNoPrefix CacheVerdict = "no_prefix" // no prefix was available and the provider read none
-	// CacheUnpredicted: the provider read from the cache though no kept call
-	// shares a prefix. It may come from an evicted call, a call this
-	// Recorder did not see, or one cached for longer than CacheTTL.
-	CacheUnpredicted CacheVerdict = "unpredicted"
-	CacheUnknown     CacheVerdict = "unknown" // the provider reported no usage
+	CacheVerdictMissed   CacheVerdict = "missed"
+	CacheVerdictNoPrefix CacheVerdict = "no_prefix" // no prefix was available and the provider read none
+	// CacheVerdictUnpredicted: the provider read from the cache though no
+	// kept call shares a prefix. It may come from an evicted call, a call
+	// this Recorder did not see, or one cached for longer than CacheTTL.
+	CacheVerdictUnpredicted CacheVerdict = "unpredicted"
+	CacheVerdictUnknown     CacheVerdict = "unknown" // the provider reported no usage
 )
 
 // SectionLocation is where the text of a section is in the request.
@@ -151,14 +151,16 @@ type SectionLocation string
 
 // Section locations.
 const (
-	// SectionInPrefix: in the first system message, the full Loadout.
-	SectionInPrefix SectionLocation = "prefix"
-	// SectionAppended: in a later system message. The section was added or
-	// changed after the prefix was written; the prefix keeps the earlier
-	// text, so the prompt cache still holds.
-	SectionAppended SectionLocation = "appended"
-	// SectionMissing: in no system message, as when middleware rewrote it.
-	SectionMissing SectionLocation = "missing"
+	// SectionLocationInPrefix: in the first system message, the full
+	// Loadout.
+	SectionLocationInPrefix SectionLocation = "prefix"
+	// SectionLocationAppended: in a later system message. The section was
+	// added or changed after the prefix was written; the prefix keeps the
+	// earlier text, so the prompt cache still holds.
+	SectionLocationAppended SectionLocation = "appended"
+	// SectionLocationMissing: in no system message, as when middleware
+	// rewrote it.
+	SectionLocationMissing SectionLocation = "missing"
 )
 
 // SectionChange is how a section changed since the previous request of
@@ -168,8 +170,8 @@ type SectionChange string
 // Section changes. An unchanged section, or one of a first request, has
 // none.
 const (
-	SectionAdded   SectionChange = "added"
-	SectionChanged SectionChange = "changed"
+	SectionChangeAdded    SectionChange = "added"
+	SectionChangeModified SectionChange = "changed"
 )
 
 // SectionStat describes a section of a request.
@@ -724,7 +726,7 @@ func (r *Recorder) analyze(rec Record, sections []SectionStat) Analysis {
 
 	a.setUsage(rec.Usage, rec.ContextWindow)
 	a.Cache = r.predictCache(&rec, msgTokens, toolTokens)
-	a.Cache.Verdict = CacheUnknown
+	a.Cache.Verdict = CacheVerdictUnknown
 	if a.InputTokens > 0 {
 		a.Cache.Verdict = a.Cache.verdict(rec.Usage.CacheRead)
 	}
@@ -807,13 +809,13 @@ func (p CachePrediction) verdict(cacheRead int) CacheVerdict {
 	hasPrefix := p.Source != 0
 	switch {
 	case cacheRead > 0 && hasPrefix:
-		return CacheHit
+		return CacheVerdictHit
 	case cacheRead > 0:
-		return CacheUnpredicted
+		return CacheVerdictUnpredicted
 	case hasPrefix:
-		return CacheMissed
+		return CacheVerdictMissed
 	default:
-		return CacheNoPrefix
+		return CacheVerdictNoPrefix
 	}
 }
 
@@ -894,9 +896,9 @@ func (r *Recorder) diffSections(prev, cur []string, stats []SectionStat) (remove
 		inCur[name] = true
 		switch prevHash, ok := prevByName[name]; {
 		case !ok:
-			stats[i].Change = SectionAdded
+			stats[i].Change = SectionChangeAdded
 		case prevHash != h:
-			stats[i].Change = SectionChanged
+			stats[i].Change = SectionChangeModified
 		}
 	}
 	for _, name := range prevOrder {
@@ -944,14 +946,14 @@ func systemTexts(msgs []ai.Message) []systemText {
 func locateSection(systems []systemText, text string) (int, SectionLocation) {
 	opensWithSystem := len(systems) > 0 && systems[0].index == 0
 	if opensWithSystem && strings.Contains(systems[0].text, text) {
-		return 0, SectionInPrefix
+		return 0, SectionLocationInPrefix
 	}
 	for _, s := range slices.Backward(systems) {
 		if s.index > 0 && strings.Contains(s.text, text) {
-			return s.index, SectionAppended
+			return s.index, SectionLocationAppended
 		}
 	}
-	return -1, SectionMissing
+	return -1, SectionLocationMissing
 }
 
 // hasher identifies values by their JSON encoding, as json.Marshal writes
