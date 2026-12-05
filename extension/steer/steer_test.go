@@ -275,7 +275,7 @@ func TestFlushRedeliversAfterFailedWrite(t *testing.T) {
 	}
 }
 
-func TestPush(t *testing.T) {
+func TestQueuePush(t *testing.T) {
 	q := &steer.Queue{}
 	for _, bad := range []steer.Message{
 		{Msg: ai.UserText("no id")},

@@ -384,7 +384,7 @@ func TestModelCallsThroughMiddleware(t *testing.T) {
 			},
 		},
 		{
-			name: "Now",
+			name: "now",
 			compact: func(t *testing.T, c compact.Compactor, sess *session.Session) {
 				if err := c.Now(t.Context(), sess, ""); err != nil {
 					t.Fatal(err)

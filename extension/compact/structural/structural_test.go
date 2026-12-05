@@ -139,9 +139,9 @@ func TestLatest(t *testing.T) {
 	}
 }
 
-// TestWithCompactor compacts a session twice: the second summary merges
+// TestNew_withCompactor compacts a session twice: the second summary merges
 // the first one.
-func TestWithCompactor(t *testing.T) {
+func TestNew_withCompactor(t *testing.T) {
 	m := aitest.Script(aitest.Reply("a1"), aitest.Reply("a2"))
 	m.ByCall = true
 	c := compact.Compactor{Compact: structural.New(), Policy: compact.Policy{KeepRecentTokens: 1}}

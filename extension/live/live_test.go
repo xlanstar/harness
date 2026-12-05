@@ -267,7 +267,7 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-func TestDropped(t *testing.T) {
+func TestBridgeDropped(t *testing.T) {
 	r := &recorder{shouldReject: true}
 	b := &live.Bridge{Publish: r.publish}
 	emit, c := observe(b)
@@ -291,7 +291,7 @@ func TestChan(t *testing.T) {
 	}
 }
 
-func TestPublishRequired(t *testing.T) {
+func TestBridgePublishRequired(t *testing.T) {
 	if _, err := session.Open(t.Context(), memstore.New(), "", &live.Bridge{}); err == nil {
 		t.Fatal("Open succeeded without Publish")
 	}
