@@ -143,12 +143,12 @@ func adaptiveEfforts(major, minor int, hasVersion bool) []ai.Thinking {
 //     5.5, Fable and Mythos, which get the lowest effort instead.
 //
 // Unknown versions are treated as current models.
-func ThinkingFor(id string, t ai.Thinking, forcedTool bool) Thinking {
+func ThinkingFor(id string, t ai.Thinking, isToolForced bool) Thinking {
 	major, minor, family, hasVersion := parseVersion(id)
 	hasBudgetThinking := hasVersion && (major < 4 || major == 4 && minor < 6)
 	if hasBudgetThinking {
 		budget := budgetTokens(t)
-		if forcedTool || budget == 0 {
+		if isToolForced || budget == 0 {
 			return Thinking{Mode: ModeOmit}
 		}
 		return Thinking{Mode: ModeBudget, Budget: budget, Interleaved: major >= 4}

@@ -59,29 +59,29 @@ func TestParseVersion(t *testing.T) {
 
 func TestThinkingFor(t *testing.T) {
 	for _, tc := range []struct {
-		id     string
-		t      ai.Thinking
-		forced bool
-		want   Thinking
+		id           string
+		t            ai.Thinking
+		isToolForced bool
+		want         Thinking
 	}{
 		// Budgets before 4.6; no thinking with a forced tool call.
 		{id: "claude-sonnet-4-5", t: ai.ThinkingHigh, want: Thinking{Mode: ModeBudget, Budget: 24576, Interleaved: true}},
 		{id: "claude-3-7-sonnet", t: ai.ThinkingLow, want: Thinking{Mode: ModeBudget, Budget: 2048}},
 		{id: "claude-sonnet-4-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeOmit}},
-		{id: "claude-sonnet-4-5", t: ai.ThinkingHigh, forced: true, want: Thinking{Mode: ModeOmit}},
+		{id: "claude-sonnet-4-5", t: ai.ThinkingHigh, isToolForced: true, want: Thinking{Mode: ModeOmit}},
 		// 4.6 to 4.8: adaptive, off by default.
 		{id: "claude-sonnet-4-6", t: ai.ThinkingLow, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
 		{id: "claude-opus-4-8", t: ai.ThinkingOff, want: Thinking{Mode: ModeOmit}},
 		{id: "claude-opus-4-7", t: ai.ThinkingDefault, want: Thinking{Mode: ModeOmit}},
 		// Adaptive thinking accepts forced tool calls.
-		{id: "claude-opus-4-7", t: ai.ThinkingHigh, forced: true, want: Thinking{Mode: ModeAdaptive, Effort: "high"}},
+		{id: "claude-opus-4-7", t: ai.ThinkingHigh, isToolForced: true, want: Thinking{Mode: ModeAdaptive, Effort: "high"}},
 		// Claude 5 thinks by default: the default request sets the display.
 		{id: "claude-sonnet-5", t: ai.ThinkingDefault, want: Thinking{Mode: ModeAdaptive}},
 		// Turning thinking off differs by model.
 		{id: "claude-sonnet-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeDisabled}},
 		{id: "claude-opus-5-20260723", t: ai.ThinkingOff, want: Thinking{Mode: ModeDisabled}},
 		{id: "claude-haiku-5-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeDisabled}},
-		{id: "claude-sonnet-5-5", t: ai.ThinkingOff, forced: true, want: Thinking{Mode: ModeBetweenTools}},
+		{id: "claude-sonnet-5-5", t: ai.ThinkingOff, isToolForced: true, want: Thinking{Mode: ModeBetweenTools}},
 		{id: "claude-opus-5-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
 		{id: "claude-fable-5", t: ai.ThinkingOff, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
 		{id: "claude-mythos-preview", t: ai.ThinkingOff, want: Thinking{Mode: ModeAdaptive, Effort: "low"}},
@@ -99,8 +99,8 @@ func TestThinkingFor(t *testing.T) {
 		{id: "claude-fable-5", t: ai.ThinkingMax, want: Thinking{Mode: ModeAdaptive, Effort: "max"}},
 		{id: "claude-latest", t: ai.ThinkingXHigh, want: Thinking{Mode: ModeAdaptive, Effort: "xhigh"}},
 	} {
-		if got := ThinkingFor(tc.id, tc.t, tc.forced); got != tc.want {
-			t.Errorf("%s %q forced=%v: %+v, want %+v", tc.id, tc.t, tc.forced, got, tc.want)
+		if got := ThinkingFor(tc.id, tc.t, tc.isToolForced); got != tc.want {
+			t.Errorf("%s %q forced=%v: %+v, want %+v", tc.id, tc.t, tc.isToolForced, got, tc.want)
 		}
 	}
 }
