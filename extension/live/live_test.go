@@ -300,7 +300,11 @@ func TestPublishRequired(t *testing.T) {
 // progress is a read-only tool reporting n snapshots of its progress.
 func progress(n int) Tool {
 	return Tool{
-		ToolSpec: agent.ToolSpec{Name: "work", Schema: json.RawMessage(`{"type":"object"}`), Annotations: agent.Annotations{ReadOnly: true}},
+		ToolSpec: agent.ToolSpec{
+			Name:        "work",
+			Schema:      json.RawMessage(`{"type":"object"}`),
+			Annotations: agent.Annotations{ReadOnly: true},
+		},
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 			for i := range n {
 				agent.Progress(ctx, agent.TextResult(strconv.Itoa(i)))
