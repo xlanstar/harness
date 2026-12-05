@@ -14,7 +14,8 @@
 //
 // Usage:
 //
-//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
+//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
+//	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	go run ./examples/steer [-sleep 5] [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID]
 //
 // Try: "count to three", then while it sleeps "then in German" and "in
@@ -52,7 +53,8 @@ import (
 )
 
 func main() {
-	providerName := flag.String("provider", "", "anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
+	providerName := flag.String("provider", "",
+		"anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	seconds := flag.Int("sleep", 5, "seconds the agent sleeps before each answer (1-30)")
 	flag.Parse()

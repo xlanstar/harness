@@ -239,7 +239,8 @@ func serve(ctx context.Context, args []string) (err error) {
 	addr := flags.String("addr", ":8080", "address to listen on")
 	configPath := flags.String("config", "proxy.json", "models and clients")
 	// Outside the working directory, which is often a repository.
-	ledgerPath := flags.String("ledger", filepath.Join(os.TempDir(), "harness", "llmproxy", "ledger.jsonl"), "append-only record of every answered call")
+	ledgerPath := flags.String("ledger", filepath.Join(os.TempDir(), "harness", "llmproxy", "ledger.jsonl"),
+		"append-only record of every answered call")
 	drain := flags.Duration("drain", 5*time.Minute, "time given to running calls on shutdown")
 	_ = flags.Parse(args) // ExitOnError
 
@@ -411,7 +412,10 @@ func newRoute(name string, kind ai.ModelType, targets []target, log *slog.Logger
 
 // targetModels builds the models of targets with fromEnv, the provider
 // constructor of their kind.
-func targetModels[M any](targets []target, fromEnv func(name, id string, opts ...provider.Option) (M, error)) ([]M, error) {
+func targetModels[M any](
+	targets []target,
+	fromEnv func(name, id string, opts ...provider.Option) (M, error),
+) ([]M, error) {
 	models := make([]M, 0, len(targets))
 	for _, t := range targets {
 		m, err := fromEnv(t.Provider, t.Model)
@@ -496,7 +500,13 @@ type call struct {
 // begin accepts a call to a model of kind, decoding the body into req,
 // whose logical model field is model. It has replied when it returns
 // false; otherwise the caller must end the call.
-func (s *server) begin(w http.ResponseWriter, r *http.Request, kind ai.ModelType, req any, model *string) (*call, bool) {
+func (s *server) begin(
+	w http.ResponseWriter,
+	r *http.Request,
+	kind ai.ModelType,
+	req any,
+	model *string,
+) (*call, bool) {
 	cl := s.authenticate(w, r)
 	if cl == nil {
 		return nil, false
@@ -531,7 +541,12 @@ func (s *server) begin(w http.ResponseWriter, r *http.Request, kind ai.ModelType
 	// request is a new call.
 	c.requestHash = sha256Hex(body)
 	if !s.claim(c.clientKey()) {
-		proxy.WriteError(w, http.StatusConflict, proxy.CodeInProgress, "a call with this "+proxy.IdempotencyKeyHeader+" is running")
+		proxy.WriteError(
+			w,
+			http.StatusConflict,
+			proxy.CodeInProgress,
+			"a call with this "+proxy.IdempotencyKeyHeader+" is running",
+		)
 		return nil, false
 	}
 	return c, true
@@ -646,7 +661,12 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 // done and the request itself is not at fault (a context overflow would
 // overflow the next one too). A client that leaves cancels the provider
 // call, which is then not recorded: its usage is unknown.
-func forward(ctx context.Context, m ai.ChatModel, req ai.ChatRequest, out *proxy.StreamWriter) (ai.Message, ai.Chunk, error) {
+func forward(
+	ctx context.Context,
+	m ai.ChatModel,
+	req ai.ChatRequest,
+	out *proxy.StreamWriter,
+) (ai.Message, ai.Chunk, error) {
 	var (
 		acc   ai.Accumulator
 		final ai.Chunk
@@ -787,7 +807,8 @@ func serveResult[Req interface{ Validate() error }, Res result](
 	}
 	// As in handleStream: a call is answered only once it is counted.
 	if err := s.ledger.append(rec); err != nil {
-		proxy.WriteFailure(w, http.StatusInternalServerError, failure(&proxy.Error{Code: codeLedger, Message: "the call could not be recorded"}, rec))
+		notRecorded := &proxy.Error{Code: codeLedger, Message: "the call could not be recorded"}
+		proxy.WriteFailure(w, http.StatusInternalServerError, failure(notRecorded, rec))
 		s.log.Error("ledger", append(attrs, "err", err)...)
 		return
 	}
@@ -962,7 +983,8 @@ type ledger struct {
 }
 
 func openLedger(path string, now time.Time) (*ledger, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // G304: the path the operator chose
+	openFlags := os.O_RDWR | os.O_CREATE | os.O_APPEND
+	f, err := os.OpenFile(path, openFlags, 0o600) //nolint:gosec // G304: the path the operator chose
 	if err != nil {
 		return nil, err
 	}
@@ -1109,7 +1131,8 @@ func chat(ctx context.Context, args []string) (err error) {
 	url := flags.String("url", cmp.Or(os.Getenv("LLMPROXY_URL"), "http://localhost:8080"), "proxy URL")
 	modelName := flags.String("model", "", "logical model (default: the first the proxy offers)")
 	// Outside the working directory, which is often a repository.
-	dir := flags.String("dir", filepath.Join(os.TempDir(), "harness", "llmproxy", "chat"), "directory where the conversation is stored")
+	dir := flags.String("dir", filepath.Join(os.TempDir(), "harness", "llmproxy", "chat"),
+		"directory where the conversation is stored")
 	system := flags.String("system", "You are a concise, friendly assistant.", "system instructions")
 	_ = flags.Parse(args) // ExitOnError
 

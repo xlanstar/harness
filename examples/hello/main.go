@@ -2,7 +2,8 @@
 //
 // Usage:
 //
-//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
+//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
+//	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	go run ./examples/hello "Why is the sky blue?"
 package main
 

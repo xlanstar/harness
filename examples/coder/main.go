@@ -51,8 +51,11 @@
 //
 // Usage:
 //
-//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
-//	go run ./examples/coder [-root .] [-c | -r ID] [-sessions DIR] [-cmd-timeout 5m] [-tool-timeout 30m] [-max-steps 80] [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID] [-analyze localhost:9000]
+//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
+//	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
+//	go run ./examples/coder [-root .] [-c | -r ID] [-sessions DIR] \
+//	    [-cmd-timeout 5m] [-tool-timeout 30m] [-max-steps 80] \
+//	    [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID] [-analyze localhost:9000]
 //	go run ./examples/coder -l    # list the sessions of the project
 //
 // -c continues the most recently updated session of the project; -r
@@ -707,13 +710,16 @@ func needsApproval(spec agent.ToolSpec) bool {
 // add their own (see rules.Collect).
 var codingRules = []string{
 	"Use codemode to batch independent reads, chain calls or filter large output instead of making many separate calls.",
-	"A codemode script cannot wait for approval: its write, edit and bash calls are declined unless the user always allowed that tool, so make such calls directly.",
-	"Call todo_write and ask_user directly, not from a codemode script: a script cannot wait for an answer, and its calls do not update the todo list.",
+	"A codemode script cannot wait for approval: its write, edit and bash calls are declined " +
+		"unless the user always allowed that tool, so make such calls directly.",
+	"Call todo_write and ask_user directly, not from a codemode script: " +
+		"a script cannot wait for an answer, and its calls do not update the todo list.",
 	"Read a file before you edit it, and read enough of it to understand the code you change.",
 	"Use edit for changes to existing files and write only for new files or complete rewrites.",
 	"Keep changes focused on the task: do not reformat or refactor unrelated code.",
 	"After changing code, build it or run the relevant tests when the project has them, and fix what you broke.",
-	"Explore with ls, find and grep and look at files with read, not with their bash equivalents; use bash for git, builds and tests.",
+	"Explore with ls, find and grep and look at files with read, not with their bash equivalents; " +
+		"use bash for git, builds and tests.",
 	"Be concise. Mention file paths when you talk about files.",
 }
 

@@ -46,8 +46,11 @@
 //
 // Usage:
 //
-//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
-//	go run ./examples/mcp [-config mcp.json] [-dir $TMPDIR/harness/mcp] [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID] [-allow PATTERNS] [-deny PATTERNS]
+//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
+//	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
+//	go run ./examples/mcp [-config mcp.json] [-dir $TMPDIR/harness/mcp] \
+//	    [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID] \
+//	    [-allow PATTERNS] [-deny PATTERNS]
 //
 // Type /tools to list the tools. Enter sends a message and Ctrl-D quits.
 // Ctrl-C stops a reply in progress, records it as aborted, and quits. Use
@@ -102,10 +105,12 @@ import (
 func main() {
 	config := flag.String("config", "mcp.json", "file listing the MCP servers")
 	// Outside the working directory, which is often a repository.
-	dir := flag.String("dir", filepath.Join(os.TempDir(), "harness", "mcp"), "directory where the conversation and server logs are stored")
+	dir := flag.String("dir", filepath.Join(os.TempDir(), "harness", "mcp"),
+		"directory where the conversation and server logs are stored")
 	connectTimeout := flag.Duration("connect-timeout", 30*time.Second, "time limit for connecting to one server")
 	callTimeout := flag.Duration("call-timeout", mcp.DefaultTimeout, "time limit of a tool call without progress")
-	providerName := flag.String("provider", "", "anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
+	providerName := flag.String("provider", "",
+		"anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	allow := flag.String("allow", "", "comma-separated patterns of the server tools to allow (default: all)")
 	deny := flag.String("deny", "", "comma-separated patterns of the tools to block")
@@ -384,7 +389,8 @@ func connectStdio(ctx context.Context, name string, cfg serverConfig, logDir str
 		return nil, nil, err
 	}
 	logPath := filepath.Join(logDir, name+".log")
-	logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // G304: the name is checked by serverName
+	logFlags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	logFile, err := os.OpenFile(logPath, logFlags, 0o600) //nolint:gosec // G304: the name is checked by serverName
 	if err != nil {
 		return nil, nil, err
 	}

@@ -9,7 +9,8 @@
 //
 // Usage:
 //
-//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
+//	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
+//	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	export BRAVE_API_KEY=...       # optional: search with Brave
 //	export SEARXNG_URL=...         # optional: search with your SearXNG instance
 //	go run ./examples/research "What changed in the latest Go release?"
@@ -70,7 +71,8 @@ func main() {
 	allowPrivate := flag.Bool("allow-private", false, "allow fetching private and loopback addresses")
 	maxSteps := flag.Int("max-steps", 30, "maximum model calls per question")
 	maxUSD := flag.Float64("max-usd", 2, "maximum cost per question in US dollars (0: no limit)")
-	providerName := flag.String("provider", "", "anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
+	providerName := flag.String("provider", "",
+		"anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	flag.Usage = func() {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "usage: research [flags] [question]\n")
