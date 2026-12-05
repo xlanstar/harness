@@ -263,17 +263,17 @@ func (c *call) end(ctx context.Context) {
 // WrapClassifier returns m with each Classify call traced under c. Info is
 // m's.
 func WrapClassifier(m ai.ClassifierModel, c Config) ai.ClassifierModel {
-	return &classifier{next: m, tracer: c.tracer()}
+	return &classifierModel{next: m, tracer: c.tracer()}
 }
 
-type classifier struct {
+type classifierModel struct {
 	next   ai.ClassifierModel
 	tracer trace.Tracer
 }
 
-func (m *classifier) Info() ai.ModelInfo { return m.next.Info() }
+func (m *classifierModel) Info() ai.ModelInfo { return m.next.Info() }
 
-func (m *classifier) Classify(ctx context.Context, req ai.ClassifierRequest) (ai.ClassifierResult, error) {
+func (m *classifierModel) Classify(ctx context.Context, req ai.ClassifierRequest) (ai.ClassifierResult, error) {
 	start := spanStart{operation: operationClassify, info: m.next.Info(), model: req.Model}
 	return traceWhole(ctx, m.tracer, start, func(ctx context.Context) (ai.ClassifierResult, answerer, error) {
 		res, err := m.next.Classify(ctx, req)
