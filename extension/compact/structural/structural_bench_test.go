@@ -44,9 +44,9 @@ func BenchmarkNew(b *testing.B) {
 		name             string
 		calls, failEvery int
 	}{
-		{"calls=300/failures=0", 300, 0},
-		{"calls=300/failures=30", 300, 10},
-		{"calls=1000/failures=100", 1000, 10},
+		{name: "calls=300/failures=0", calls: 300, failEvery: 0},
+		{name: "calls=300/failures=30", calls: 300, failEvery: 10},
+		{name: "calls=1000/failures=100", calls: 1000, failEvery: 10},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			summarize := structural.New()

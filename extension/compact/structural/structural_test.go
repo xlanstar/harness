@@ -115,10 +115,13 @@ func TestNew_invalidSections(t *testing.T) {
 		name     string
 		sections []structural.Section
 	}{
-		{"no title", []structural.Section{{Extract: extract}}},
-		{"no extract", []structural.Section{{Title: "A"}}},
-		{"bracket in title", []structural.Section{{Title: "[A]", Extract: extract}}},
-		{"duplicate title", []structural.Section{{Title: "A", Extract: extract}, {Title: "A", Extract: extract}}},
+		{name: "no title", sections: []structural.Section{{Extract: extract}}},
+		{name: "no extract", sections: []structural.Section{{Title: "A"}}},
+		{name: "bracket in title", sections: []structural.Section{{Title: "[A]", Extract: extract}}},
+		{
+			name:     "duplicate title",
+			sections: []structural.Section{{Title: "A", Extract: extract}, {Title: "A", Extract: extract}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

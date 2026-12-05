@@ -14,12 +14,17 @@ func TestTranscript_toolResultCut(t *testing.T) {
 		maxToolChars int
 		expected     string
 	}{
-		{"shorter", "héllo", 6, "[bash result]: héllo\n"},
-		{"exactly the limit", "héllo", 5, "[bash result]: héllo\n"},
-		{"cut by runes", "héllo wörld", 5, "[bash result]: héllo …(truncated)\n"},
-		{"no limit", "héllo wörld", 0, "[bash result]: héllo wörld\n"},
-		{"invalid utf-8 kept when whole", "a\xffb", 3, "[bash result]: a\xffb\n"},
-		{"invalid utf-8 replaced when cut", "a\xffbc", 3, "[bash result]: a\uFFFDb …(truncated)\n"},
+		{name: "shorter", result: "héllo", maxToolChars: 6, expected: "[bash result]: héllo\n"},
+		{name: "exactly the limit", result: "héllo", maxToolChars: 5, expected: "[bash result]: héllo\n"},
+		{name: "cut by runes", result: "héllo wörld", maxToolChars: 5, expected: "[bash result]: héllo …(truncated)\n"},
+		{name: "no limit", result: "héllo wörld", maxToolChars: 0, expected: "[bash result]: héllo wörld\n"},
+		{name: "invalid utf-8 kept when whole", result: "a\xffb", maxToolChars: 3, expected: "[bash result]: a\xffb\n"},
+		{
+			name:         "invalid utf-8 replaced when cut",
+			result:       "a\xffbc",
+			maxToolChars: 3,
+			expected:     "[bash result]: a\uFFFDb …(truncated)\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -46,13 +46,19 @@ func TestDefault(t *testing.T) {
 		section  structural.Section
 		expected []string
 	}{
-		{structural.Goals(), []string{"Fix the login bug", "Always run the linter too.", "why do you always run the linter?"}},
-		{structural.Preferences(), []string{"Always run the linter too."}},
-		{structural.Files("Files Modified", "edit", "write"), []string{"auth/login.go"}},
-		{structural.Files("Files Read", "read"), []string{"auth/login.go"}},
-		{structural.Commits(), []string{"1a2b3c4 fix(auth): accept valid passwords"}},
-		{structural.Errors(), []string{"bash go test ./auth: FAIL auth TestLogin"}}, // the edit was retried
-		{structural.Transcript(), []string{
+		{
+			section:  structural.Goals(),
+			expected: []string{"Fix the login bug", "Always run the linter too.", "why do you always run the linter?"},
+		},
+		{section: structural.Preferences(), expected: []string{"Always run the linter too."}},
+		{section: structural.Files("Files Modified", "edit", "write"), expected: []string{"auth/login.go"}},
+		{section: structural.Files("Files Read", "read"), expected: []string{"auth/login.go"}},
+		{section: structural.Commits(), expected: []string{"1a2b3c4 fix(auth): accept valid passwords"}},
+		{
+			section:  structural.Errors(),
+			expected: []string{"bash go test ./auth: FAIL auth TestLogin"}, // the edit was retried
+		},
+		{section: structural.Transcript(), expected: []string{
 			"user: ok",
 			"user: Fix the login bug It rejects valid passwords.",
 			"→ read auth/login.go",

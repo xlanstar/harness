@@ -134,12 +134,12 @@ func Errors() Section {
 		for _, c := range slices.Backward(all[firstFailed:]) {
 			switch {
 			case c.isFailed():
-				if !passed[attempt{c.Name, c.target()}] {
+				if !passed[attempt{name: c.Name, target: c.target()}] {
 					label := strings.TrimSpace(c.Name + " " + clip(subject(c.Args), 80))
 					errs = append(errs, label+": "+clip(c.result.Text(), 200))
 				}
 			case c.result != nil:
-				passed[attempt{c.Name, c.target()}] = true
+				passed[attempt{name: c.Name, target: c.target()}] = true
 			}
 		}
 		slices.Reverse(errs)
