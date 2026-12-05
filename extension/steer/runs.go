@@ -252,7 +252,7 @@ func (rs *Runs[K]) start(
 	input func(context.Context, *session.Session) error,
 ) (err error) {
 	defer close(run.opened)
-	isOpened := false
+	var isOpened bool
 	defer func() {
 		if r := recover(); r != nil { // the key would stay taken by a run that never ends
 			err = fmt.Errorf("steer: panic while starting a run: %v", r)

@@ -257,7 +257,7 @@ func TestRunsPushConcurrent(t *testing.T) {
 		if f.openCount() != 1 {
 			t.Fatalf("%d runs opened, want 1", f.openCount())
 		}
-		sent := 0
+		var sent int
 		for _, m := range f.firstSession().State().Messages {
 			if m.Role == ai.RoleUser {
 				sent++

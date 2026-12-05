@@ -83,7 +83,7 @@ func TestDrivePushWhileStreaming(t *testing.T) {
 	m := Script(Gate(release, Reply("first")), Reply("second"))
 	sess := open(t, memstore.New(), agentExt(m), q)
 	push(t, q, msg("u", "go", session.Prompt))
-	pushed := false
+	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.TextDelta && !pushed {
 			pushed = true
@@ -114,7 +114,7 @@ func TestDriveLateMessage(t *testing.T) {
 	m := Script(Reply("first"), Reply("second"))
 	sess := open(t, memstore.New(), agentExt(m), q)
 	push(t, q, msg("u", "go", session.Prompt))
-	pushed := false
+	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.StepAppended && ev.StepKind == string(session.KindSettled) && !pushed {
 			pushed = true
@@ -331,7 +331,7 @@ func TestDriveMessageAfterEnd(t *testing.T) {
 	})
 	sess := open(t, memstore.New(), agentExt(m), ender, q)
 	push(t, q, msg("u", "go", session.Prompt))
-	pushed := false
+	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.TextDelta && !pushed {
 			pushed = true

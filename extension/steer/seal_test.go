@@ -66,7 +66,7 @@ func TestQueueSealIfEmptyConcurrent(t *testing.T) {
 			}
 		})
 	}
-	taken := 0
+	var taken int
 	for round := 0; ; round++ {
 		if round > 10 && q.SealIfEmpty() {
 			break
