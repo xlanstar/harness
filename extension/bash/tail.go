@@ -12,12 +12,12 @@ import (
 // tail keeps the end of a stream in bounded memory: at least the last max
 // bytes.
 type tail struct {
-	mu            sync.Mutex
-	max           int
-	buf           []byte
-	total         int // bytes written
-	newlines      int
-	endsInNewline bool
+	mu                 sync.Mutex
+	max                int
+	buf                []byte
+	total              int // bytes written
+	newlines           int
+	hasTrailingNewline bool
 }
 
 // window bounds the end of a stream that is shown.
@@ -31,7 +31,7 @@ func (t *tail) Write(p []byte) (int, error) {
 	}
 	t.total += len(p)
 	t.newlines += bytes.Count(p, []byte{'\n'})
-	t.endsInNewline = p[len(p)-1] == '\n'
+	t.hasTrailingNewline = p[len(p)-1] == '\n'
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > 2*t.max { // amortized: drop the head once it doubles
 		t.buf = t.buf[:copy(t.buf, t.buf[len(t.buf)-t.max:])]
@@ -46,7 +46,7 @@ func (t *tail) size() window {
 }
 
 func (t *tail) totalLines() int {
-	if t.total > 0 && !t.endsInNewline {
+	if t.total > 0 && !t.hasTrailingNewline {
 		return t.newlines + 1
 	}
 	return t.newlines
@@ -66,14 +66,14 @@ func (t *tail) text(name string, w window) (body, shown string) {
 	if len(kept) > w.bytes {
 		kept = kept[len(kept)-w.bytes:]
 	}
-	var partial bool
+	var isPartial bool
 	if len(kept) < t.total {
 		// Do not start in the middle of a line, unless the last line alone
 		// is too long.
 		if i := bytes.IndexByte(bytes.TrimSuffix(kept, []byte{'\n'}), '\n'); i >= 0 {
 			kept = kept[i+1:]
 		} else {
-			partial = true
+			isPartial = true
 			for len(kept) > 0 && !utf8.RuneStart(kept[0]) {
 				kept = kept[1:]
 			}
@@ -91,7 +91,7 @@ func (t *tail) text(name string, w window) (body, shown string) {
 	switch {
 	case len(kept) == t.total && lines == totalLines:
 		return body, ""
-	case partial:
+	case isPartial:
 		return body, fmt.Sprintf("the last %s of %sline %d", size.Format(len(kept)), name, totalLines)
 	}
 	return body, fmt.Sprintf("%slines %d-%d of %d", name, totalLines-lines+1, totalLines, totalLines)

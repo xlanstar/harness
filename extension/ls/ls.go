@@ -154,14 +154,14 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 		limit, maxBytes := cmp.Or(in.Limit, t.limit()), t.maxBytes()
 		var b strings.Builder
 		var shown int
-		var hitMaxBytes bool
+		var hasHitMaxBytes bool
 		for _, e := range entries[:min(limit, len(entries))] {
 			name := e.Name
 			if e.IsDir {
 				name += "/"
 			}
 			if b.Len()+len(name)+1 > maxBytes {
-				hitMaxBytes = true
+				hasHitMaxBytes = true
 				break
 			}
 			if shown > 0 {
@@ -172,7 +172,7 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 		}
 		total := len(entries)
 		switch {
-		case hitMaxBytes:
+		case hasHitMaxBytes:
 			fmt.Fprintf(&b, "\n\n[Reached the %s output limit; showing %d of %d. "+
 				"Search by name pattern to see the others.]", size.Format(maxBytes), shown, total)
 		case shown < total:

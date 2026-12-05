@@ -170,7 +170,7 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 		limit, maxBytes := cmp.Or(in.Limit, t.limit()), t.maxBytes()
 		out := Output{Paths: []string{}}
 		var outputBytes int
-		var hitMaxBytes bool
+		var hasHitMaxBytes bool
 		for p, err := range env.Find(ctx, in.Path, in.Pattern) {
 			if err != nil {
 				return agent.Result{}, err
@@ -180,7 +180,7 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 				break
 			}
 			if outputBytes+len(p)+1 > maxBytes {
-				out.Truncated, hitMaxBytes = true, true
+				out.Truncated, hasHitMaxBytes = true, true
 				break
 			}
 			out.Paths = append(out.Paths, p)
@@ -191,7 +191,7 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 		}
 		text := strings.Join(out.Paths, "\n")
 		switch {
-		case hitMaxBytes:
+		case hasHitMaxBytes:
 			text += fmt.Sprintf("\n\n[Reached the %s output limit; more paths match. "+
 				"Refine the pattern or search a subdirectory.]", size.Format(maxBytes))
 		case out.Truncated:

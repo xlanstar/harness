@@ -182,24 +182,24 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 type collector struct {
 	limit, maxBytes, context int
 
-	out         Output
-	text        strings.Builder
-	matches     int
-	lastMatch   Line
-	hitMaxBytes bool
-	hasCutLine  bool
+	out            Output
+	text           strings.Builder
+	matches        int
+	lastMatch      Line
+	hasHitMaxBytes bool
+	hasCutLine     bool
 }
 
 // add reports whether to take more lines.
 func (c *collector) add(l Line) bool {
-	atLimit := c.matches == c.limit
-	if !l.IsContext && atLimit {
+	isAtLimit := c.matches == c.limit
+	if !l.IsContext && isAtLimit {
 		c.out.Truncated = true
 		return false
 	}
 	// Past the limit, only the context after the last match is wanted.
-	afterLastMatch := l.Path == c.lastMatch.Path && l.Num <= c.lastMatch.Num+c.context
-	if l.IsContext && atLimit && !afterLastMatch {
+	isAfterLastMatch := l.Path == c.lastMatch.Path && l.Num <= c.lastMatch.Num+c.context
+	if l.IsContext && isAtLimit && !isAfterLastMatch {
 		return true
 	}
 	text, isCut := cutLine(l.Text)
@@ -209,7 +209,7 @@ func (c *collector) add(l Line) bool {
 	}
 	line := fmt.Sprintf("%s%s%d%s %s", l.Path, sep, l.Num, sep, text)
 	if c.text.Len()+len(line)+1 > c.maxBytes {
-		c.out.Truncated, c.hitMaxBytes = true, true
+		c.out.Truncated, c.hasHitMaxBytes = true, true
 		return false
 	}
 	if c.text.Len() > 0 {
@@ -235,7 +235,7 @@ func (c *collector) result() agent.Result {
 	}
 	text := c.text.String()
 	switch {
-	case c.hitMaxBytes:
+	case c.hasHitMaxBytes:
 		text += fmt.Sprintf("\n\n[Reached the %s output limit; more lines match. "+
 			"Narrow the pattern, path or glob, or use less context.]", size.Format(c.maxBytes))
 	case c.out.Truncated:
