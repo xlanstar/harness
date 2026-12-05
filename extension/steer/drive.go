@@ -10,7 +10,8 @@ import (
 
 // Drive answers the messages in q: it flushes q and runs sess, again while
 // messages are left waiting after a Run (pushed too late for its last safe
-// point) or a message was written after the turn settled, and yields the events of every Run, each Run's Done included.
+// point) or a message was written after the turn settled, and yields the
+// events of every Run, each Run's Done included.
 //
 // It stops after a Run that ends suspended, aborted or with a model error
 // (Done.Reason ReasonSuspended, ReasonAborted, ReasonError), since another

@@ -271,10 +271,9 @@ func (q *Queue) addLocked(m Message) error {
 
 // Restore puts back messages a Journal kept, after Open, as waiting
 // messages in the given order: the order the Journal recorded them in. It
-// does not record them again, and skips
-// those whose ID is already waiting or being delivered. A message that is
-// not valid fails Restore, which then adds none of them. A sealed Queue
-// takes them too.
+// does not record them again, and skips those whose ID is already waiting
+// or being delivered. A message that is not valid fails Restore, which
+// then adds none of them. A sealed Queue takes them too.
 func (q *Queue) Restore(msgs []Message) error {
 	normalized := make([]Message, len(msgs))
 	for i, m := range msgs {
