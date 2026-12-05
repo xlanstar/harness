@@ -155,7 +155,7 @@ func (r *Recorder) observe(
 			if len(resp.Content) > 0 {
 				response = &resp
 			}
-			r.add(rec, req.Messages, req.Tools, src.sections, response)
+			r.add(rec, &req, src.sections, response)
 		}()
 		for c, err := range next(ctx, req) {
 			switch {

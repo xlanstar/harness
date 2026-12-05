@@ -418,7 +418,8 @@ func (r *Recorder) Err() error {
 // add stores a finished call and derives its analysis. sections are the
 // session's instructions, or nil for auxiliary calls and calls outside the
 // session.
-func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, sections []session.Section, resp *ai.Message) {
+func (r *Recorder) add(rec Record, req *ai.ChatRequest, sections []session.Section, resp *ai.Message) {
+	msgs, decls := req.Messages, req.Tools
 	hs := newHasher()
 	msgHashes := make([]hashKey, len(msgs))
 	for i := range msgs {
