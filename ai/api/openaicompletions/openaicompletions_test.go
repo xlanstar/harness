@@ -62,7 +62,7 @@ type wire struct {
 	} `json:"stream_options"`
 }
 
-func TestStream(t *testing.T) {
+func TestModel_Stream(t *testing.T) {
 	var got wire
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer k" || r.URL.Path != "/chat/completions" {
@@ -191,7 +191,7 @@ data: [DONE]
 	}
 }
 
-func TestStreamErrors(t *testing.T) {
+func TestModel_Stream_errors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want error
@@ -292,7 +292,7 @@ func TestTransient(t *testing.T) {
 }
 
 // An invalid request fails before anything is sent.
-func TestStream_invalidRequest(t *testing.T) {
+func TestModel_Stream_invalidRequest(t *testing.T) {
 	var sent atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()

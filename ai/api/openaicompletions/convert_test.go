@@ -341,7 +341,7 @@ data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
 	}
 }
 
-func TestToolID(t *testing.T) {
+func TestModel_toolID(t *testing.T) {
 	m := &Model{ID: "x", Compat: Compat{MaxToolIDLength: 40}}
 	long := "call_" + strings.Repeat("a", 30) + "|fc_" + strings.Repeat("b+/", 150)
 	for id, want := range map[string]string{

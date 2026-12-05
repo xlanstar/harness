@@ -104,7 +104,7 @@ func serve(t *testing.T, body string, got *map[string]any, headers *http.Header)
 	return srv
 }
 
-func TestStream(t *testing.T) {
+func TestModel_Stream(t *testing.T) {
 	var got map[string]any
 	srv := serve(t, responseStream, &got, nil)
 	m := newModel("gpt-5.5")
@@ -355,7 +355,7 @@ func checkRateLimited(t *testing.T, err error) {
 	}
 }
 
-func TestStreamErrors(t *testing.T) {
+func TestModel_Stream_errors(t *testing.T) {
 	completed := func(status, reason string) string {
 		return sse(`{"type":"response.completed","response":{"status":"` + status +
 			`","incomplete_details":{"reason":"` + reason + `"},"output":[],"usage":{}}}`)
@@ -406,7 +406,7 @@ func TestStreamErrors(t *testing.T) {
 
 // A refusal is kept as the text of the reply, and fails the call with
 // ai.ErrRefused, whether it is streamed or comes only with the item.
-func TestStreamRefusal(t *testing.T) {
+func TestModel_Stream_refusal(t *testing.T) {
 	completed := `{"type":"response.completed","response":{"status":"completed","model":"gpt-5.5-2026",` +
 		`"output":[],"usage":{"input_tokens":3,"output_tokens":2}}}`
 	refused := `{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_1",` +
@@ -465,7 +465,7 @@ func TestOtherProvider(t *testing.T) {
 func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // An invalid request fails before anything is sent.
-func TestStream_invalidRequest(t *testing.T) {
+func TestModel_Stream_invalidRequest(t *testing.T) {
 	var sent atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()
@@ -531,7 +531,7 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 
 // The API has no stop sequences, and dropping them would return text the
 // caller asked to cut.
-func TestStream_stopSequences(t *testing.T) {
+func TestModel_Stream_stopSequences(t *testing.T) {
 	var sent atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()
