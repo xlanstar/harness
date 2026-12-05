@@ -308,10 +308,10 @@ func loadConfig(path string, log *slog.Logger) (map[string]*route, map[string]*c
 		typ    ai.ModelType
 		models map[string][]target
 	}{
-		{ai.ModelTypeChat, cfg.Models},
-		{ai.ModelTypeClassifier, cfg.ClassifierModels},
-		{ai.ModelTypeImage, cfg.ImageModels},
-		{ai.ModelTypeEmbedding, cfg.EmbeddingModels},
+		{typ: ai.ModelTypeChat, models: cfg.Models},
+		{typ: ai.ModelTypeClassifier, models: cfg.ClassifierModels},
+		{typ: ai.ModelTypeImage, models: cfg.ImageModels},
+		{typ: ai.ModelTypeEmbedding, models: cfg.EmbeddingModels},
 	} {
 		for _, name := range slices.Sorted(maps.Keys(kind.models)) {
 			if other := routes[name]; other != nil {
