@@ -131,7 +131,7 @@ return b;`)
 	if m.IsError || !strings.HasPrefix(m.Text(), "Script completed in ") || !strings.HasSuffix(m.Text(), want) {
 		t.Fatalf("result = %q", m.Text())
 	}
-	nested := 0
+	var nested int
 	for _, e := range evs {
 		if e.Kind == agent.ToolDone && e.ParentCallID == "c1" {
 			nested++

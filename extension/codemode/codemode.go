@@ -312,7 +312,7 @@ func formatResult(out outcome, elapsed time.Duration, maxTokens int) []ai.Part {
 	if hasValue {
 		items = append(slices.Clip(items), outputItem{text: out.valueText})
 	}
-	textCount := 0
+	var textCount int
 	for _, it := range items {
 		if !it.isConsole && it.image == nil {
 			textCount++
@@ -331,7 +331,7 @@ func formatResult(out outcome, elapsed time.Duration, maxTokens int) []ai.Part {
 			buf.Reset()
 		}
 	}
-	textIndex := 0
+	var textIndex int
 	var consoleLines []string
 	for _, it := range items {
 		switch {
@@ -366,7 +366,7 @@ func formatResult(out outcome, elapsed time.Duration, maxTokens int) []ai.Part {
 // ai.EstimateTextTokens: when the text parts are longer, they are joined
 // and cut in the middle; images are kept after the text.
 func limitText(parts []ai.Part, maxTokens int) []ai.Part {
-	total := 0
+	var total int
 	for _, p := range parts {
 		total += ai.EstimateTextTokens(p.Text)
 	}

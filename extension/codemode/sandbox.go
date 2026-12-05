@@ -666,7 +666,7 @@ func rankTools(tools []agent.ToolSpec, query string, limit int) []agent.ToolSpec
 	for _, t := range tools {
 		name := strings.ToLower(t.Name)
 		desc := tokenize(t.Description)
-		score := 0
+		var score int
 		for _, q := range terms {
 			if strings.Contains(name, q) {
 				score += 3
