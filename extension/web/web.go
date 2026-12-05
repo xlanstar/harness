@@ -171,7 +171,8 @@ func (t Tools) fetch(ctx context.Context, in fetchArgs) (agent.Result, error) {
 	if in.Offset < 0 {
 		return agent.Result{}, errors.New("offset must not be negative")
 	}
-	page, isRecorded := Page{}, false
+	var page Page
+	var isRecorded bool
 	if in.Offset > 0 || in.Find != "" {
 		page, isRecorded = RecordedPage(session.StateFrom(ctx), in.URL)
 	}

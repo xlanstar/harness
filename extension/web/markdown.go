@@ -140,7 +140,7 @@ func (w *markdownWriter) node(n *html.Node) {
 }
 
 func (w *markdownWriter) element(n *html.Node) {
-	newlines := 0
+	var newlines int
 	switch {
 	case paragraphElements[n.DataAtom]:
 		newlines = 2
@@ -190,7 +190,7 @@ func (w *markdownWriter) resolve(href string) string {
 }
 
 func (w *markdownWriter) list(n *html.Node) {
-	next := 0
+	var next int
 	if n.DataAtom == atom.Ol {
 		next = 1
 		if start, err := strconv.Atoi(attr(n, "start")); err == nil {
@@ -251,7 +251,7 @@ func (w *markdownWriter) oweNewlines(n int) {
 func (w *markdownWriter) text(s string) {
 	first, _ := utf8.DecodeRuneInString(s)
 	last, _ := utf8.DecodeLastRuneInString(s)
-	hasWords := false
+	var hasWords bool
 	for word := range strings.FieldsSeq(s) {
 		if hasWords {
 			w.b.WriteByte(' ')
