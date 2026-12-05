@@ -91,9 +91,9 @@ func TestSwitchesBeforeContent(t *testing.T) {
 		t.Fatalf("ShouldSwitch = %q", from)
 	}
 	for _, tc := range []struct {
-		m        *fake
-		thinking bool
-	}{{m: a}, {m: b}, {m: c, thinking: true}} {
+		m           *fake
+		hasThinking bool
+	}{{m: a}, {m: b}, {m: c, hasThinking: true}} {
 		if len(tc.m.reqs) != 1 {
 			t.Fatalf("%s: %d calls", tc.m.info.ID, len(tc.m.reqs))
 		}
@@ -102,7 +102,7 @@ func TestSwitchesBeforeContent(t *testing.T) {
 			t.Errorf("%s: req.Model = %q", tc.m.info.ID, req.Model)
 		}
 		// Thinking is replayed only to the provider that wrote it.
-		if got := req.Messages[1].Content[0].Type == ai.PartThinking; got != tc.thinking {
+		if got := req.Messages[1].Content[0].Type == ai.PartThinking; got != tc.hasThinking {
 			t.Errorf("%s: thinking kept = %v", tc.m.info.ID, got)
 		}
 	}
