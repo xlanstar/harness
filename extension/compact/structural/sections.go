@@ -116,8 +116,7 @@ func Commits() Section {
 
 // Errors lists failed tool calls, except those a later call of the same
 // tool on the same target (path, command…, or else all arguments) got
-// past. The
-// recent messages kept after the summary may resolve the rest.
+// past. The recent messages kept after the summary may resolve the rest.
 func Errors() Section {
 	return Section{Title: "Errors", Keep: Latest(5), Extract: func(msgs []ai.Message) []string {
 		all := calls(msgs)
