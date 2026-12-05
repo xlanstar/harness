@@ -19,7 +19,7 @@ func TestWatchAbort(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := &steer.Queue{}
 		sess := open(t, memstore.New(), agentExt(Script(Hang())), q)
-		push(t, q, msg("u", "go", session.Prompt))
+		push(t, q, msg("u", "go", session.ModePrompt))
 		var isRequested atomic.Bool // set by "another instance"
 		var checks atomic.Int64
 		ctx, stop := steer.WatchAbort(t.Context(), time.Second, func(context.Context) (string, bool) {

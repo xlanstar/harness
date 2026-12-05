@@ -51,7 +51,7 @@ go get github.com/xlanstar/harness/ai@latest
 - **暫停與恢復**：工具可以暫停（例如等人審批、等使用者回答），暫停本身也是紀錄。程式可以先結束，之後再 `Resume`。
 - **分支**：對話是一棵樹，`Checkout` 可以回到任何一步重問，新舊版本並存。
 - **操作就是值**：送訊息、中止、切模型、改系統提示、開關工具、壓縮、遮蔽歷史內容，都是 `Command`。應用程式與 Extension 用同一組 Command，並在固定的安全點套用。
-- **工作中插話**：`Steer` 在目前這批工具結束後插入，`FollowUp` 在 Agent 準備結束時插入。
+- **工作中插話**：`ModeSteer` 在目前這批工具結束後插入，`ModeFollowUp` 在 Agent 準備結束時插入。
 - **工具執行**：參數依 JSON Schema 驗證；唯讀工具自動並行；ToolGate 可以阻擋、改寫參數或暫停；middleware 可以疊加。`agent/tool` 從 Go 函式的參數型別推斷 schema。
 - **巢狀呼叫與子 Agent**：工具可以呼叫其他工具（`agent.ExecuteTool`），也可以開子 Session（`session.Sub`），兩者都同樣經過父 Session 的 Gate 與 middleware。
 - **Store**：內建 `memstore`（記憶體）與 `filestore`（append-only JSON Lines、每筆 fsync），也可以自己實作 `session.Store`。

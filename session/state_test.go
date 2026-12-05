@@ -614,7 +614,7 @@ func TestTurnStats(t *testing.T) {
 			if st.LastUserText() != "third" || st.IsSent("f") {
 				return nil
 			}
-			return []session.Command{session.Send{ID: "f", Msg: ai.UserText("more"), Mode: session.FollowUp}}
+			return []session.Command{session.Send{ID: "f", Msg: ai.UserText("more"), Mode: session.ModeFollowUp}}
 		})
 		return nil
 	})

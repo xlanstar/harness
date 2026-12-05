@@ -240,8 +240,8 @@ func TestHookEndWithLaterSend(t *testing.T) {
 		ToolSpec: agent.ToolSpec{Name: "work", Annotations: agent.Annotations{ReadOnly: true}},
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 			once.Do(func() {
-				_ = sess.Do(ctx, session.Send{ID: "s", Msg: ai.UserText("steer"), Mode: session.Steer})
-				_ = sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("follow"), Mode: session.FollowUp})
+				_ = sess.Do(ctx, session.Send{ID: "s", Msg: ai.UserText("steer"), Mode: session.ModeSteer})
+				_ = sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("follow"), Mode: session.ModeFollowUp})
 			})
 			return agent.TextResult("worked")
 		},

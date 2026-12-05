@@ -104,11 +104,11 @@ func transcript(st session.State) string {
 func TestSteerAndFollowUp(t *testing.T) {
 	q := &steer.Queue{}
 	tool := work(func() {
-		push(t, q, msg("f", "then summarize", session.FollowUp), msg("s", "also check X", session.Steer))
+		push(t, q, msg("f", "then summarize", session.ModeFollowUp), msg("s", "also check X", session.ModeSteer))
 	})
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("checked X"), Reply("summary"))
 	sess := open(t, memstore.New(), agentExt(m, tool), q)
-	push(t, q, msg("u", "start", session.Prompt))
+	push(t, q, msg("u", "start", session.ModePrompt))
 	if got := flush(t, q, sess); strings.Join(got, ",") != "u" {
 		t.Fatalf("flush = %v", got)
 	}
@@ -131,14 +131,14 @@ func TestSteerAndFollowUp(t *testing.T) {
 func TestEditAndWithdraw(t *testing.T) {
 	q := &steer.Queue{}
 	tool := work(func() {
-		push(t, q, msg("a", "a", session.FollowUp), msg("b", "b", session.FollowUp), msg("c", "c", session.FollowUp))
+		push(t, q, msg("a", "a", session.ModeFollowUp), msg("b", "b", session.ModeFollowUp), msg("c", "c", session.ModeFollowUp))
 		if !q.Withdraw("b") || q.Withdraw("b") {
 			t.Error("Withdraw")
 		}
-		if err := q.Edit(msg("c", "c2", session.Steer)); err != nil {
+		if err := q.Edit(msg("c", "c2", session.ModeSteer)); err != nil {
 			t.Error(err)
 		}
-		if err := q.Edit(msg("b", "b2", session.Steer)); !errors.Is(err, steer.ErrNotPending) {
+		if err := q.Edit(msg("b", "b2", session.ModeSteer)); !errors.Is(err, steer.ErrNotPending) {
 			t.Errorf("Edit withdrawn: %v", err)
 		}
 		if got := ids(q.Pending()); strings.Join(got, ",") != "a,c" {
@@ -147,7 +147,7 @@ func TestEditAndWithdraw(t *testing.T) {
 	})
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("r1"), Reply("r2"))
 	sess := open(t, memstore.New(), agentExt(m, tool), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	flush(t, q, sess)
 	run(t, sess)
 	// c became a Steer message: it passes a.
@@ -165,7 +165,7 @@ func TestQueueLenAndClear(t *testing.T) {
 	if q.Len() != 0 || q.Clear() != nil {
 		t.Fatal("empty queue")
 	}
-	push(t, q, msg("a", "a", session.FollowUp), msg("b", "b", session.Steer))
+	push(t, q, msg("a", "a", session.ModeFollowUp), msg("b", "b", session.ModeSteer))
 	if q.Len() != 2 {
 		t.Fatalf("Len = %d, want 2", q.Len())
 	}
@@ -175,7 +175,7 @@ func TestQueueLenAndClear(t *testing.T) {
 	if q.Len() != 0 || len(q.Pending()) != 0 {
 		t.Fatal("messages left after Clear")
 	}
-	push(t, q, msg("a", "again", session.Prompt)) // its ID is free again
+	push(t, q, msg("a", "again", session.ModePrompt)) // its ID is free again
 	if q.Len() != 1 {
 		t.Fatalf("Len = %d after a push, want 1", q.Len())
 	}
@@ -185,10 +185,10 @@ func TestQueueLenAndClear(t *testing.T) {
 // message: the taken one still enters the conversation and is delivered.
 func TestQueueClearKeepsTakenMessages(t *testing.T) {
 	q := &steer.Queue{}
-	tool := work(func() { push(t, q, msg("s", "steer", session.Steer), msg("f", "follow", session.FollowUp)) })
+	tool := work(func() { push(t, q, msg("s", "steer", session.ModeSteer), msg("f", "follow", session.ModeFollowUp)) })
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), agentExt(m, tool), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	flush(t, q, sess)
 	var cleared, delivered []string
 	for ev, err := range sess.Run(t.Context()) {
@@ -223,9 +223,9 @@ func TestHeldWhileSuspended(t *testing.T) {
 	tool := work(func() {})
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), agentExt(m, tool), gate, q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	flush(t, q, sess)
-	push(t, q, msg("s", "steer", session.Steer))
+	push(t, q, msg("s", "steer", session.ModeSteer))
 	if ev := run(t, sess); ev.Reason != session.ReasonSuspended {
 		t.Fatalf("last = %+v", ev)
 	}
@@ -247,7 +247,7 @@ func TestHeldWhileSuspended(t *testing.T) {
 
 func TestFlushRedeliversAfterFailedWrite(t *testing.T) {
 	q := &steer.Queue{}
-	tool := work(func() { push(t, q, msg("s", "steer", session.Steer)) })
+	tool := work(func() { push(t, q, msg("s", "steer", session.ModeSteer)) })
 	newExts := func() []session.Extension {
 		m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
 		return []session.Extension{agentExt(m, tool), q}
@@ -255,7 +255,7 @@ func TestFlushRedeliversAfterFailedWrite(t *testing.T) {
 	store := memstore.New()
 	// u, loadout, assistant, tool started, tool result: the steer write fails.
 	sess := open(t, &CrashStore{Store: store, Limit: 5}, newExts()...)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	flush(t, q, sess)
 	if _, err := Drain(t.Context(), sess); !errors.Is(err, ErrCrash) {
 		t.Fatalf("run err = %v", err)
@@ -292,9 +292,9 @@ func TestPush(t *testing.T) {
 		t.Fatal("ready without a message")
 	default:
 	}
-	push(t, q, msg("a", "x", session.Prompt), msg("a", "dup", session.Steer), msg("b", "y", session.Steer))
+	push(t, q, msg("a", "x", session.ModePrompt), msg("a", "dup", session.ModeSteer), msg("b", "y", session.ModeSteer))
 	got := q.Pending()
-	if len(got) != 2 || got[0].Msg.Text() != "x" || got[0].Mode != session.FollowUp {
+	if len(got) != 2 || got[0].Msg.Text() != "x" || got[0].Mode != session.ModeFollowUp {
 		t.Fatalf("pending = %+v", got)
 	}
 	select {
@@ -311,7 +311,7 @@ func TestRecoveryEquivalence(t *testing.T) {
 		Extensions: func() []session.Extension {
 			q := &steer.Queue{}
 			// The application pushes every message not marked done.
-			for _, m := range []steer.Message{msg("s", "steer", session.Steer), msg("f", "follow", session.FollowUp)} {
+			for _, m := range []steer.Message{msg("s", "steer", session.ModeSteer), msg("f", "follow", session.ModeFollowUp)} {
 				if err := q.Push(m); err != nil {
 					panic(err)
 				}

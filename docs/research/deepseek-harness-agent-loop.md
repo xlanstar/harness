@@ -352,7 +352,7 @@ Context 上**沒有**反向的 `ctx.agent`：那會讓「選哪個 Context 來�
 
 ## 對照本框架
 
-1. **術語對應與 Turn 邊界不同**：dsh 的 Step ≈ 本框架的 Iteration，dsh 的 session event ≈ 本框架的 Step。dsh 堅持「一則 follow-up 一個 Turn」，排隊的 follow-up 要等前一 Turn 的 `turn/end` 之後才開新 Turn；本框架的 `FollowUp` 在安全點 ③ 寫入，計入**同一個** Turn（4.5、4.6）。dsh 的做法讓「一次 send 一個 Turn」可預測，代價是更多 checkpoint；本框架以 `Settled` 與 `TurnStats` 投影，不需要這個限制。
+1. **術語對應與 Turn 邊界不同**：dsh 的 Step ≈ 本框架的 Iteration，dsh 的 session event ≈ 本框架的 Step。dsh 堅持「一則 follow-up 一個 Turn」，排隊的 follow-up 要等前一 Turn 的 `turn/end` 之後才開新 Turn；本框架的 `ModeFollowUp` 在安全點 ③ 寫入，計入**同一個** Turn（4.5、4.6）。dsh 的做法讓「一次 send 一個 Turn」可預測，代價是更多 checkpoint；本框架以 `Settled` 與 `TurnStats` 投影，不需要這個限制。
 2. **擴充點都固定且精簡，但形式不同**：dsh 以少數 `agent/*` Cordis waterfall／serial 事件攔截，回傳型別化決策；本框架是 9 個固定 hook 回傳封閉的 `Command`（4.7、第 10 章）。兩者都收斂到「資料決定」：dsh 的 `agent/turn-stopping` listener 以 durable steering 表達續行，本框架 `BeforeSettle` 回傳 `Continue`／`Send`。dsh 的 steering 是 durable inbox splice，crash 後不會遺失；本框架的 `Continue` 不是 Step（6.1），文件建議先寫 CustomMessage，等於手動達成 dsh 的性質。
 3. **重試放在不同層**：dsh 把重試放在 loop 的 `agent/request-error`，可以在 chunk 已送出後重試，每次失敗都留下 `assistant/attempt` 與 `llm/retry`，adapter 關閉 SDK 重試；本框架把暫時性重試放在 `ai/retry` model wrapper，只在第一個帶內容的 chunk 之前重來，Kernel 看不到（9.1），overflow 則由 `BeforeModel(Overflow)` 最多重試一次。dsh「adapter 只放事實、策略在外」的 `LlmFailure` 與本框架 `ErrTransient`／`ErrContextOverflow` 標記思路一致；本框架刻意保持 Kernel 不知道重試，換來的是中途失敗的 attempt 不會留下 durable 紀錄。
 4. **Inbox 的耐久性**：dsh 的 inbox 是 durable 投影（`agent/inbox/spliced`），可以用 `MessageId` 編輯或撤回，冷讀也拿得到；本框架排隊中的 Command 是 `State = fold(Path)` 的明文例外（原則 7），可撤回的佇列由 `extension/steer` 放在記憶體，耐久責任交給應用程式（9.11）。若之後要讓排隊訊息撐過重啟，dsh 的 splice 事件是可參考的設計，但會新增 Step 種類，依第 10 章需先修改設計文件。

@@ -375,7 +375,7 @@ func TestFollowUpLeftWhenRunSuspends(t *testing.T) {
 	ask.Fn = func(ctx context.Context, args json.RawMessage) agent.Result {
 		// Queued during the Run, the FollowUp waits for safe point ③,
 		// which a suspended turn never reaches.
-		if err := sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("also"), Mode: session.FollowUp}); err != nil {
+		if err := sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("also"), Mode: session.ModeFollowUp}); err != nil {
 			t.Errorf("Do(FollowUp): %v", err)
 		}
 		return agent.Result{Suspend: &agent.Suspend{Reason: "q"}}

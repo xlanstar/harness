@@ -22,9 +22,9 @@ func TestModeText(t *testing.T) {
 		mode session.Mode
 		text string
 	}{
-		{name: "prompt", mode: session.Prompt, text: "prompt"},
-		{name: "steer", mode: session.Steer, text: "steer"},
-		{name: "follow up", mode: session.FollowUp, text: "follow_up"},
+		{name: "prompt", mode: session.ModePrompt, text: "prompt"},
+		{name: "steer", mode: session.ModeSteer, text: "steer"},
+		{name: "follow up", mode: session.ModeFollowUp, text: "follow_up"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,9 +66,9 @@ func TestSteerAndFollowUp(t *testing.T) {
 		ToolSpec: agent.ToolSpec{Name: "work", Annotations: agent.Annotations{ReadOnly: true}},
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 			once.Do(func() {
-				followUp := session.Send{ID: "f", Msg: ai.UserText("after that, summarize"), Mode: session.FollowUp}
+				followUp := session.Send{ID: "f", Msg: ai.UserText("after that, summarize"), Mode: session.ModeFollowUp}
 				_ = sess.Do(ctx, followUp)
-				_ = sess.Do(ctx, session.Send{ID: "s", Msg: ai.UserText("also check X"), Mode: session.Steer})
+				_ = sess.Do(ctx, session.Send{ID: "s", Msg: ai.UserText("also check X"), Mode: session.ModeSteer})
 			})
 			return agent.TextResult("worked")
 		},
@@ -139,7 +139,7 @@ func TestOnInputInvalidCommand(t *testing.T) {
 			ToolSpec: agent.ToolSpec{Name: "work", Annotations: agent.Annotations{ReadOnly: true}},
 			Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 				once.Do(func() {
-					_ = sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("bad"), Mode: session.FollowUp})
+					_ = sess.Do(ctx, session.Send{ID: "f", Msg: ai.UserText("bad"), Mode: session.ModeFollowUp})
 				})
 				return agent.TextResult("worked")
 			},

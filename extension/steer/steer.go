@@ -15,7 +15,7 @@
 //	sess, err := session.Open(ctx, store, head, assistant, tools, q)
 //
 //	// Anywhere, any goroutine:
-//	err := q.Push(steer.Message{ID: req.ID, Msg: ai.UserText(req.Text), Mode: session.Steer})
+//	err := q.Push(steer.Message{ID: req.ID, Msg: ai.UserText(req.Text), Mode: session.ModeSteer})
 //
 //	// The driver:
 //	for {
@@ -55,7 +55,7 @@
 //	}
 //
 //	// The handler of a message:
-//	err := runs.Push(ctx, id, steer.Message{ID: req.ID, Msg: ai.UserText(req.Text), Mode: session.Steer})
+//	err := runs.Push(ctx, id, steer.Message{ID: req.ID, Msg: ai.UserText(req.Text), Mode: session.ModeSteer})
 //
 //	// The handler of a client following the conversation:
 //	if run := runs.Current(id); run != nil {
@@ -147,9 +147,9 @@ type Message struct {
 	// twice writes it once. Required.
 	ID  string
 	Msg ai.Message
-	// Mode is when the message enters a turn in progress: session.Steer
-	// after a batch of tools, session.FollowUp when the turn is about to
-	// end. session.Prompt is FollowUp.
+	// Mode is when the message enters a turn in progress: session.ModeSteer
+	// after a batch of tools, session.ModeFollowUp when the turn is about to
+	// end. session.ModePrompt is ModeFollowUp.
 	Mode session.Mode
 }
 
@@ -209,7 +209,7 @@ func (q *Queue) Install(b *session.Builder) error {
 		if len(it.Pending) > 0 || ctx.Err() != nil {
 			return nil // held until the calls are answered; nothing after an abort
 		}
-		return q.take(func(m Message) bool { return m.Mode == session.Steer })
+		return q.take(func(m Message) bool { return m.Mode == session.ModeSteer })
 	})
 	b.BeforeSettle(func(ctx context.Context, _ session.State) []session.Command {
 		if ctx.Err() != nil {
@@ -515,7 +515,7 @@ func indexByID(msgs []Message, id string) int {
 	return slices.IndexFunc(msgs, func(m Message) bool { return m.ID == id })
 }
 
-// normalize validates m and makes Prompt a FollowUp.
+// normalize validates m and makes ModePrompt a ModeFollowUp.
 func normalize(m Message) (Message, error) {
 	switch {
 	case m.ID == "":
@@ -526,9 +526,9 @@ func normalize(m Message) (Message, error) {
 		return m, errors.New("steer: empty message")
 	}
 	switch m.Mode {
-	case session.Prompt:
-		m.Mode = session.FollowUp
-	case session.Steer, session.FollowUp:
+	case session.ModePrompt:
+		m.Mode = session.ModeFollowUp
+	case session.ModeSteer, session.ModeFollowUp:
 	default:
 		return m, fmt.Errorf("steer: unknown mode %d", m.Mode)
 	}

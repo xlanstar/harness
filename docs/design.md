@@ -151,7 +151,7 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 
 | Command | 閒置時 `Do` | Run 中 `Do` | Hook 回傳 |
 |---|---|---|---|
-| `Send` | 寫入 user 訊息；有 call 等待 `Resume` 時回傳 `ErrPending` | `Steer`：下一個安全點 ② 或 ③；`FollowUp`：安全點 ③ | 於該點寫入 |
+| `Send` | 寫入 user 訊息；有 call 等待 `Resume` 時回傳 `ErrPending` | `ModeSteer`：下一個安全點 ② 或 ③；`ModeFollowUp`：安全點 ③ | 於該點寫入 |
 | `Abort` | 回傳 `ErrNotRunning` | 立即取消 | 立即取消（閒置時 `OnInput` 附帶的無作用） |
 | `Resume` | 寫入 `Resume` Step | 下一個安全點 | ✗ |
 | `SetModel` / `SetSection` / `SetTools` | 寫入 `Config` Step | 下一個安全點 | 於該點寫入 |
@@ -161,7 +161,7 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 
 三個安全點：① 呼叫模型前；② 一批工具結束後；③ 準備結束前。這張表就是 `session/command.go` 的 `ruleOf`；改表時兩邊一起改。
 
-- Run 中送來的 `Send{Mode: Prompt}` 視同 `FollowUp`。在 ② 寫入的 `Send` 會讓 Loop 再呼叫一次模型。
+- Run 中送來的 `Send{Mode: ModePrompt}` 視同 `ModeFollowUp`。在 ② 寫入的 `Send` 會讓 Loop 再呼叫一次模型。
 - 閒置時有 call 等待 `Resume`，應用程式的 `Send` 回傳 `ErrPending`：訊息寫入後只會停在 Path 上，下一次 Run 立即以 suspended 結束，應用程式以為送出了卻等不到回答。已記錄 `Resume`、只等重新執行的 call 不擋。`Send.ID` 已寫入時仍先視為無作用，恢復時重送的輸入照常成功。Hook 回傳的 `Send` 不受影響。
 - Run 結束時還沒遇到適用安全點的 Command，在 Run 結束後依閒置規則套用（Run 以 error 結束時也是）。唯一的例外是 `Send`：有 call 等待 `Resume` 時仍寫入。`Do` 已經接受它，這時拒絕沒有人收得到錯誤，等於默默遺失。
 - `AfterIteration` 回傳的 `End` 立即寫入 `Settled`（6.1），之後的 Command 與 hook 照常寫在它之後，但不再經過安全點 ②。同一次 `AfterIteration` 中 `End` 優先於 `Continue` 與寫入的 `Send`，多個 `End` 以第一個為準；有 call 等待 `Resume` 時 `End` 無作用。寫在 `Settled` 之後的 user 訊息開始新的 Turn，由下一次 Run 回答。
@@ -487,7 +487,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 
 - **`extension/todo`**：清單放在工具結果的 `Detail`，從 `State.ToolResults` 讀回（4.5）。
 - **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
-- **`extension/steer`**：`Do(Send{Steer | FollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
+- **`extension/steer`**：`Do(Send{ModeSteer | ModeFollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
   - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。`SealIfEmpty` 在同一個鎖內檢查並封住 Queue，之後 `Push` 回傳 `ErrSealed`；`PushReopen` 在同一個鎖內加入訊息並解封，回報解封前是否封住，同時送來的訊息只有一個得到 true、由它開始下一個驅動者。`Reopen` 同樣回報，給因其他原因（`Resume`、`Restore` 放回的訊息）開始的驅動者：得到 false 表示已有驅動者在跑。Queue 建立後就先封住，第一則訊息才會開始驅動者。伺服器用 `steer.Runs`（9.13），它把這些都做了。
   - **耐久**：選用的 `Journal` 依序記錄每個變動（加入、修改、移除），重啟後以 `Restore` 依加入順序放回，所以 Journal 要保存順序（例如序號欄位）。它在 Queue 的鎖內呼叫，安全點的 hook 等著同一個鎖，所以 `Add` 應是本機的附加寫入（WAL、同一個資料庫的 outbox），不是網路往返。訊息從加入一直保留到出現在對話中為止，重送的訊息以 Send ID 去重，不會寫入兩次。它只讓訊息耐久，不讓多個 process 共用同一個 Queue：在某個 instance 送出的訊息只經由那個 instance 的 Queue 進入 Run。
   - **跨 process 中止**：取消只透過 `ctx`（第 5 章不變量 3），Kernel 也不為此開 goroutine。`WatchAbort` 在 Kernel 外定期詢問應用程式（例如讀資料庫裡另一個 instance 設的旗標），要中止時以 `session.AbortError` 取消傳給 `Run` 或 `Drive` 的 ctx，結果與 `Abort` 相同。

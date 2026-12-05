@@ -82,12 +82,12 @@ func TestDrivePushWhileStreaming(t *testing.T) {
 	release := make(chan struct{})
 	m := Script(Gate(release, Reply("first")), Reply("second"))
 	sess := open(t, memstore.New(), agentExt(m), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.TextDelta && !pushed {
 			pushed = true
-			push(t, q, msg("f", "more", session.FollowUp))
+			push(t, q, msg("f", "more", session.ModeFollowUp))
 			close(release)
 		}
 		return true
@@ -113,12 +113,12 @@ func TestDriveLateMessage(t *testing.T) {
 	q := &steer.Queue{}
 	m := Script(Reply("first"), Reply("second"))
 	sess := open(t, memstore.New(), agentExt(m), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.StepAppended && ev.StepKind == string(session.KindSettled) && !pushed {
 			pushed = true
-			push(t, q, msg("late", "and then?", session.Steer))
+			push(t, q, msg("late", "and then?", session.ModeSteer))
 		}
 		return true
 	})
@@ -141,10 +141,10 @@ func TestDriveLateMessage(t *testing.T) {
 // as soon as its step is written, before the model answers it.
 func TestDriveDeliveredAtSafePoint(t *testing.T) {
 	q := &steer.Queue{}
-	tool := work(func() { push(t, q, msg("s", "steer", session.Steer)) })
+	tool := work(func() { push(t, q, msg("s", "steer", session.ModeSteer)) })
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), agentExt(m, tool), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, nil)
 	if d.err != nil {
 		t.Fatal(d.err)
@@ -169,10 +169,10 @@ func TestDriveStopsWhenSuspended(t *testing.T) {
 	q := &steer.Queue{}
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), agentExt(m, work(func() {})), suspendGate, q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.RunStart {
-			push(t, q, msg("s", "steer", session.Steer))
+			push(t, q, msg("s", "steer", session.ModeSteer))
 		}
 		return true
 	})
@@ -211,10 +211,10 @@ func TestDriveStopsWhenSuspended(t *testing.T) {
 func TestDriveStopsWhenAborted(t *testing.T) {
 	q := &steer.Queue{}
 	sess := open(t, memstore.New(), agentExt(Script(Hang(), Reply("unused"))), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.IterationStart {
-			push(t, q, msg("f", "more", session.FollowUp))
+			push(t, q, msg("f", "more", session.ModeFollowUp))
 			if err := sess.Do(t.Context(), session.Abort{}); err != nil {
 				t.Error(err)
 			}
@@ -238,7 +238,7 @@ func TestDriveStopsWhenAborted(t *testing.T) {
 func TestDriveAbortedBeforeFlush(t *testing.T) {
 	q := &steer.Queue{}
 	sess := open(t, memstore.New(), agentExt(Script(Reply("unused"))), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(session.AbortError{Reason: "stopped elsewhere"})
 	var dones []agent.Event
@@ -262,10 +262,10 @@ func TestDriveAbortedBeforeFlush(t *testing.T) {
 func TestDriveStopsOnModelError(t *testing.T) {
 	q := &steer.Queue{}
 	sess := open(t, memstore.New(), agentExt(Script(Fail(errors.New("boom")), Reply("unused"))), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.RunStart {
-			push(t, q, msg("f", "more", session.FollowUp))
+			push(t, q, msg("f", "more", session.ModeFollowUp))
 		}
 		return true
 	})
@@ -284,10 +284,10 @@ func TestDriveStopsOnError(t *testing.T) {
 	q := &steer.Queue{}
 	// Flush writes the Send; the Run fails to write its first step.
 	sess := open(t, &CrashStore{Store: memstore.New(), Limit: 1}, agentExt(Script(Reply("unused"))), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.RunStart {
-			push(t, q, msg("f", "more", session.FollowUp))
+			push(t, q, msg("f", "more", session.ModeFollowUp))
 		}
 		return true
 	})
@@ -302,7 +302,7 @@ func TestDriveStopsOnError(t *testing.T) {
 func TestDriveBreakAborts(t *testing.T) {
 	q := &steer.Queue{}
 	sess := open(t, memstore.New(), agentExt(Script(Gate(make(chan struct{}), Reply("never finished")))), q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool { return ev.Kind != agent.TextDelta })
 	if d.err != nil {
 		t.Fatal(d.err)
@@ -335,12 +335,12 @@ func TestDriveMessageAfterEnd(t *testing.T) {
 		return nil
 	})
 	sess := open(t, memstore.New(), agentExt(m), ender, q)
-	push(t, q, msg("u", "go", session.Prompt))
+	push(t, q, msg("u", "go", session.ModePrompt))
 	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
 		if ev.Kind == agent.TextDelta && !pushed {
 			pushed = true
-			push(t, q, msg("s", "more", session.Steer))
+			push(t, q, msg("s", "more", session.ModeSteer))
 			close(release)
 		}
 		return true

@@ -19,26 +19,26 @@ type Mode int
 
 // Send modes.
 const (
-	Prompt   Mode = iota // idle: start a turn; during a Run: like FollowUp
-	Steer                // during a Run: at safe point ② (after a batch of tools)
-	FollowUp             // during a Run: at safe point ③ (before settling)
+	ModePrompt   Mode = iota // idle: start a turn; during a Run: like ModeFollowUp
+	ModeSteer                // during a Run: at safe point ② (after a batch of tools)
+	ModeFollowUp             // during a Run: at safe point ③ (before settling)
 )
 
 // String returns the name of m: "prompt", "steer" or "follow_up", or
 // "Mode(n)" for an unknown mode.
 func (m Mode) String() string {
 	switch m {
-	case Prompt:
+	case ModePrompt:
 		return "prompt"
-	case Steer:
+	case ModeSteer:
 		return "steer"
-	case FollowUp:
+	case ModeFollowUp:
 		return "follow_up"
 	}
 	return "Mode(" + strconv.Itoa(int(m)) + ")"
 }
 
-func (m Mode) isKnown() bool { return m >= Prompt && m <= FollowUp }
+func (m Mode) isKnown() bool { return m >= ModePrompt && m <= ModeFollowUp }
 
 // MarshalText encodes m as its name (String). An unknown mode is an error,
 // so whatever it encodes UnmarshalText decodes.
@@ -51,7 +51,7 @@ func (m Mode) MarshalText() ([]byte, error) {
 
 // UnmarshalText decodes a mode name (String). Unknown text is an error.
 func (m *Mode) UnmarshalText(text []byte) error {
-	for mode := Prompt; mode <= FollowUp; mode++ {
+	for mode := ModePrompt; mode <= ModeFollowUp; mode++ {
 		if string(text) == mode.String() {
 			*m = mode
 			return nil
@@ -181,7 +181,7 @@ func (r rule) allows(from origin, at point) bool {
 func ruleOf(cmd Command) rule {
 	switch c := cmd.(type) {
 	case Send:
-		if c.Mode == Steer {
+		if c.Mode == ModeSteer {
 			return rule{appPoints: atIdle | atIteration | atSettle, hookPoints: anywhere}
 		}
 		return rule{appPoints: atIdle | atSettle, hookPoints: anywhere}

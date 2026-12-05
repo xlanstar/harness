@@ -244,7 +244,7 @@ func (c *console) sendInput() {
 		return
 	}
 	c.sent++
-	m := steer.Message{ID: fmt.Sprintf("m%d", c.sent), Msg: ai.UserText(text), Mode: session.FollowUp}
+	m := steer.Message{ID: fmt.Sprintf("m%d", c.sent), Msg: ai.UserText(text), Mode: session.ModeFollowUp}
 	if err := c.queue.Push(m); err != nil {
 		c.printLocked("error: " + err.Error())
 		return
@@ -260,10 +260,10 @@ func (c *console) sendInput() {
 // steerFirst turns the first waiting follow-up into a steer.
 func (c *console) steerFirst() {
 	for _, m := range c.queue.Pending() {
-		if m.Mode != session.FollowUp {
+		if m.Mode != session.ModeFollowUp {
 			continue // already a steer
 		}
-		m.Mode = session.Steer
+		m.Mode = session.ModeSteer
 		if err := c.queue.Edit(m); err != nil {
 			c.printLine("  (too late: %q already entered)", m.Msg.Text())
 			return

@@ -179,7 +179,7 @@ func (f *runsFixture) wait(i int) agent.Event {
 func TestRunsPush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newRunsFixture(Script(Reply("hi")))
-		f.push(t, "c", msg("u", "hello", session.Prompt))
+		f.push(t, "c", msg("u", "hello", session.ModePrompt))
 		if final := f.wait(0); final.Kind != agent.Done || final.Reason != agent.ReasonStop || final.Text != "hi" {
 			t.Fatalf("final %+v, want the Done of the reply", final)
 		}
@@ -204,9 +204,9 @@ func TestRunsPushJoinsRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		f := newRunsFixture(Script(Gate(release, Reply("first")), Reply("second")))
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
-		f.push(t, "c", msg("f", "more", session.FollowUp))
+		f.push(t, "c", msg("f", "more", session.ModeFollowUp))
 		if got := ids(f.runs.Queue("c").Pending()); !slices.Equal(got, []string{"f"}) {
 			t.Fatalf("Pending = %v, want f", got)
 		}
@@ -246,7 +246,7 @@ func TestRunsPushConcurrent(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range 8 {
 			wg.Go(func() {
-				if err := f.runs.Push(t.Context(), "c", msg(strconv.Itoa(i), "m", session.FollowUp)); err != nil {
+				if err := f.runs.Push(t.Context(), "c", msg(strconv.Itoa(i), "m", session.ModeFollowUp)); err != nil {
 					t.Error(err)
 				}
 			})
@@ -282,10 +282,10 @@ func TestRunsPushWaitsForEndingRun(t *testing.T) {
 				<-releaseEnded
 			}
 		}
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait() // in Ended
 		pushed := make(chan error, 1)
-		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("late", "again", session.FollowUp)) }()
+		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("late", "again", session.ModeFollowUp)) }()
 		synctest.Wait()
 		select {
 		case err := <-pushed:
@@ -313,7 +313,7 @@ func TestRunsSuspended(t *testing.T) {
 			b.AddTool(work(func() {}))
 			return nil
 		}))
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
 		resume := func(ctx context.Context, sess *session.Session) error {
 			return sess.Do(ctx, session.Resume{CallID: "c1"})
@@ -321,7 +321,7 @@ func TestRunsSuspended(t *testing.T) {
 		if err := f.runs.Start(t.Context(), "c", resume); !errors.Is(err, session.ErrRunning) {
 			t.Fatalf("Start during a run: %v, want ErrRunning", err)
 		}
-		f.push(t, "c", msg("s", "steer", session.Steer))
+		f.push(t, "c", msg("s", "steer", session.ModeSteer))
 		close(release)
 		if final := f.wait(0); final.Reason != session.ReasonSuspended {
 			t.Fatalf("final %+v, want suspended", final)
@@ -329,7 +329,7 @@ func TestRunsSuspended(t *testing.T) {
 		if got := ids(f.runs.Queue("c").Pending()); !slices.Equal(got, []string{"s"}) {
 			t.Fatalf("Pending after the suspended run = %v, want s kept", got)
 		}
-		if err := f.runs.Push(t.Context(), "c", msg("p", "prompt", session.Prompt)); !errors.Is(err, session.ErrPending) {
+		if err := f.runs.Push(t.Context(), "c", msg("p", "prompt", session.ModePrompt)); !errors.Is(err, session.ErrPending) {
 			t.Fatalf("Push while a call waits: %v, want ErrPending", err)
 		}
 		if final := f.wait(1); final.Reason != steer.ReasonFailed || !errors.Is(final.Err, session.ErrPending) {
@@ -367,9 +367,9 @@ func TestRunsKeptForBranch(t *testing.T) {
 			b.AddTool(work(func() {}))
 			return nil
 		}))
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
-		f.push(t, "c", msg("s", "steer", session.Steer))
+		f.push(t, "c", msg("s", "steer", session.ModeSteer))
 		close(release)
 		f.wait(0)
 		path, err := f.store("c").Path(t.Context(), session.Latest)
@@ -379,7 +379,7 @@ func TestRunsKeptForBranch(t *testing.T) {
 		f.mu.Lock()
 		f.openHead = path[0].ID // the user message, before the call
 		f.mu.Unlock()
-		f.push(t, "c", msg("v2", "instead", session.Prompt))
+		f.push(t, "c", msg("v2", "instead", session.ModePrompt))
 		f.wait(1)
 		if got, want := f.transcript(t), "user:go\nuser:instead\nassistant:other branch"; got != want {
 			t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
@@ -398,9 +398,9 @@ func TestRunsDrop(t *testing.T) {
 			b.AddTool(work(func() {}))
 			return nil
 		}))
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
-		f.push(t, "c", msg("s", "steer", session.Steer))
+		f.push(t, "c", msg("s", "steer", session.ModeSteer))
 		f.runs.Drop("c") // the run takes messages: kept
 		if q := f.runs.Queue("c"); q == nil || q.Len() != 1 {
 			t.Fatal("Drop removed the messages of a run in progress")
@@ -421,9 +421,9 @@ func TestRunsStop(t *testing.T) {
 		m := Script(Hang(), Reply("again"))
 		m.ByCall = true
 		f := newRunsFixture(m)
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
-		f.push(t, "c", msg("f", "dropped", session.FollowUp))
+		f.push(t, "c", msg("f", "dropped", session.ModeFollowUp))
 		if err := f.runs.Stop(t.Context(), "c", "stopped by the user"); err != nil {
 			t.Fatal(err)
 		}
@@ -437,7 +437,7 @@ func TestRunsStop(t *testing.T) {
 		if err := f.runs.Stop(t.Context(), "c", "again"); err != nil {
 			t.Fatalf("Stop without a run: %v", err)
 		}
-		f.push(t, "c", msg("n", "next", session.Prompt))
+		f.push(t, "c", msg("n", "next", session.ModePrompt))
 		f.wait(1)
 		if got, want := f.transcript(t), "user:go\nuser:next\nassistant:again"; got != want {
 			t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
@@ -457,7 +457,7 @@ func TestRunsStopWhileOpening(t *testing.T) {
 			return open(ctx, key, run)
 		}
 		pushed := make(chan error, 1)
-		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)) }()
+		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("u", "go", session.ModePrompt)) }()
 		synctest.Wait()
 		stopped := make(chan error, 1)
 		go func() { stopped <- f.runs.Stop(t.Context(), "c", "stopped") }()
@@ -483,7 +483,7 @@ func TestRunsOpenFails(t *testing.T) {
 		f := newRunsFixture(Script(Reply("hi")))
 		busy := errors.New("busy")
 		f.openErr = busy
-		if err := f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)); !errors.Is(err, busy) {
+		if err := f.runs.Push(t.Context(), "c", msg("u", "go", session.ModePrompt)); !errors.Is(err, busy) {
 			t.Fatalf("Push = %v, want Open's error", err)
 		}
 		if final := f.wait(0); final.Reason != steer.ReasonFailed || !errors.Is(final.Err, busy) || len(f.reasons()) != 0 {
@@ -492,7 +492,7 @@ func TestRunsOpenFails(t *testing.T) {
 		f.mu.Lock()
 		f.openErr = nil
 		f.mu.Unlock()
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		f.wait(1)
 		if got, want := f.transcript(t), "user:go\nassistant:hi"; got != want {
 			t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
@@ -506,9 +506,9 @@ func TestRunsFailed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		f := newRunsFixture(Script(Gate(release, Reply("lost"))))
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
-		f.push(t, "c", msg("f", "dropped", session.FollowUp))
+		f.push(t, "c", msg("f", "dropped", session.ModeFollowUp))
 		f.store("c").fail(errors.New("disk full"))
 		close(release)
 		final := f.wait(0)
@@ -525,7 +525,7 @@ func TestRunsMaxDuration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newRunsFixture(Script(Hang()))
 		f.runs.MaxDuration = time.Minute
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		time.Sleep(time.Minute - time.Nanosecond)
 		synctest.Wait()
 		if f.runs.Current("c") == nil {
@@ -551,7 +551,7 @@ func TestRunsWatchAbort(t *testing.T) {
 			defer mu.Unlock()
 			return "stopped elsewhere", isRequested[key]
 		}
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if f.runs.Current("c") == nil {
@@ -571,15 +571,15 @@ func TestRunsWatchAbort(t *testing.T) {
 func TestRunsClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newRunsFixture(Script(Hang()))
-		f.push(t, "a", msg("u", "go", session.Prompt))
-		f.push(t, "b", msg("u", "go", session.Prompt))
+		f.push(t, "a", msg("u", "go", session.ModePrompt))
+		f.push(t, "b", msg("u", "go", session.ModePrompt))
 		if err := f.runs.Close(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		if got := f.reasons(); !slices.Equal(got, []string{session.ReasonAborted, session.ReasonAborted}) {
 			t.Fatalf("Ended got %v, want both runs aborted before Close returned", got)
 		}
-		if err := f.runs.Push(t.Context(), "a", msg("u2", "more", session.Prompt)); !errors.Is(err, steer.ErrClosed) {
+		if err := f.runs.Push(t.Context(), "a", msg("u2", "more", session.ModePrompt)); !errors.Is(err, steer.ErrClosed) {
 			t.Fatalf("Push after Close: %v, want ErrClosed", err)
 		}
 		if err := f.runs.Start(t.Context(), "a", sendInput("u2", "more")); !errors.Is(err, steer.ErrClosed) {
@@ -618,7 +618,7 @@ func TestRunsStartWaitsForEndingRun(t *testing.T) {
 				<-releaseEnded
 			}
 		}
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait() // in Ended
 		started := make(chan error, 1)
 		go func() { started <- f.runs.Start(t.Context(), "c", sendInput("late", "again")) }()
@@ -683,7 +683,7 @@ func TestRunsOpenPanics(t *testing.T) {
 			}
 			return open(ctx, key, run)
 		}
-		if err := f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)); err == nil {
+		if err := f.runs.Push(t.Context(), "c", msg("u", "go", session.ModePrompt)); err == nil {
 			t.Fatal("Push succeeded with a panicking Open")
 		}
 		if final, _ := panicked.Hub().Final(); final.Reason != steer.ReasonFailed || final.Err == nil {
@@ -692,7 +692,7 @@ func TestRunsOpenPanics(t *testing.T) {
 		if f.runs.Current("c") != nil {
 			t.Fatal("the run that panicked is still registered")
 		}
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		if final := f.wait(0); final.Reason != agent.ReasonStop {
 			t.Fatalf("final %+v, want the reply of the next run", final)
 		}
@@ -712,7 +712,7 @@ func TestRunsCloseWhileOpening(t *testing.T) {
 			return nil, context.Cause(ctx)
 		}
 		pushed := make(chan error, 1)
-		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("u", "go", session.Prompt)) }()
+		go func() { pushed <- f.runs.Push(t.Context(), "c", msg("u", "go", session.ModePrompt)) }()
 		synctest.Wait()
 		run := f.runs.Current("c")
 		if err := f.runs.Close(t.Context()); err != nil {
@@ -737,7 +737,7 @@ func TestRunsStopAndCloseGiveUp(t *testing.T) {
 		releaseEnded := make(chan struct{})
 		f := newRunsFixture(Script(Hang()))
 		f.onEnded = func() { <-releaseEnded }
-		f.push(t, "c", msg("u", "go", session.Prompt))
+		f.push(t, "c", msg("u", "go", session.ModePrompt))
 		synctest.Wait()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()

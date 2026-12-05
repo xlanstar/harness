@@ -18,24 +18,24 @@ import (
 
 func TestQueueSealIfEmpty(t *testing.T) {
 	q := &steer.Queue{}
-	push(t, q, msg("a", "a", session.FollowUp))
+	push(t, q, msg("a", "a", session.ModeFollowUp))
 	if q.SealIfEmpty() {
 		t.Fatal("SealIfEmpty = true with a message waiting")
 	}
-	push(t, q, msg("b", "b", session.FollowUp)) // not sealed
+	push(t, q, msg("b", "b", session.ModeFollowUp)) // not sealed
 	q.Clear()
 	if !q.SealIfEmpty() {
 		t.Fatal("SealIfEmpty = false with nothing waiting")
 	}
-	if err := q.Push(msg("c", "c", session.FollowUp)); !errors.Is(err, steer.ErrSealed) {
+	if err := q.Push(msg("c", "c", session.ModeFollowUp)); !errors.Is(err, steer.ErrSealed) {
 		t.Fatalf("Push after SealIfEmpty: %v, want ErrSealed", err)
 	}
 	if !q.Reopen() || q.Reopen() {
 		t.Fatal("Reopen did not report the seal once")
 	}
-	push(t, q, msg("c", "c", session.FollowUp))
+	push(t, q, msg("c", "c", session.ModeFollowUp))
 	q.Seal()
-	if err := q.Push(msg("d", "d", session.FollowUp)); !errors.Is(err, steer.ErrSealed) {
+	if err := q.Push(msg("d", "d", session.ModeFollowUp)); !errors.Is(err, steer.ErrSealed) {
 		t.Fatalf("Push after Seal: %v, want ErrSealed", err)
 	}
 	if got := ids(q.Pending()); !slices.Equal(got, []string{"c"}) {
@@ -54,7 +54,7 @@ func TestQueueSealIfEmptyConcurrent(t *testing.T) {
 	for g := range pushers {
 		wg.Go(func() {
 			for i := range perPusher {
-				err := q.Push(msg(strconv.Itoa(g)+"-"+strconv.Itoa(i), "x", session.FollowUp))
+				err := q.Push(msg(strconv.Itoa(g)+"-"+strconv.Itoa(i), "x", session.ModeFollowUp))
 				if errors.Is(err, steer.ErrSealed) {
 					return
 				}
@@ -92,7 +92,7 @@ func TestQueuePushReopen(t *testing.T) {
 	var wg sync.WaitGroup
 	for g := range pushers {
 		wg.Go(func() {
-			wasSealed, err := q.PushReopen(msg(strconv.Itoa(g), "x", session.FollowUp))
+			wasSealed, err := q.PushReopen(msg(strconv.Itoa(g), "x", session.ModeFollowUp))
 			if err != nil {
 				t.Error(err)
 			}
@@ -167,14 +167,14 @@ func (j *journal) messages() []steer.Message {
 func TestQueueJournal(t *testing.T) {
 	j := &journal{}
 	q := &steer.Queue{Journal: j}
-	push(t, q, msg("a", "a", session.FollowUp), msg("b", "b", session.FollowUp), msg("c", "c", session.FollowUp))
-	if err := q.Edit(msg("b", "b edited", session.Steer)); err != nil {
+	push(t, q, msg("a", "a", session.ModeFollowUp), msg("b", "b", session.ModeFollowUp), msg("c", "c", session.ModeFollowUp))
+	if err := q.Edit(msg("b", "b edited", session.ModeSteer)); err != nil {
 		t.Fatal(err)
 	}
 	q.Withdraw("c")
-	push(t, q, msg("a", "again", session.FollowUp)) // waiting: ignored, not recorded
+	push(t, q, msg("a", "again", session.ModeFollowUp)) // waiting: ignored, not recorded
 	j.refused = errors.New("disk full")
-	if err := q.Push(msg("d", "d", session.FollowUp)); !errors.Is(err, j.refused) || q.Len() != 2 {
+	if err := q.Push(msg("d", "d", session.ModeFollowUp)); !errors.Is(err, j.refused) || q.Len() != 2 {
 		t.Fatalf("Push refused by the journal: %v, Len %d; want the error and no message added", err, q.Len())
 	}
 	j.refused = nil
@@ -183,7 +183,7 @@ func TestQueueJournal(t *testing.T) {
 	}
 
 	// Steered at the safe point of the first Run: removed once in the conversation.
-	tool := work(func() { push(t, q, msg("s", "steer", session.Steer)) })
+	tool := work(func() { push(t, q, msg("s", "steer", session.ModeSteer)) })
 	m := Script(Calls("", Call("c1", "work", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), agentExt(m, tool), q)
 	if got := flush(t, q, sess); !slices.Equal(got, []string{"a", "b"}) {
@@ -204,7 +204,7 @@ func TestQueueJournal(t *testing.T) {
 	if got, want := j.take(), []string{"remove a,b", "add s", "remove s"}; !slices.Equal(got, want) {
 		t.Fatalf("journal calls %q, want %q", got, want)
 	}
-	push(t, q, msg("x", "x", session.FollowUp))
+	push(t, q, msg("x", "x", session.ModeFollowUp))
 	q.Clear()
 	if got, want := j.take(), []string{"add x", "remove x"}; !slices.Equal(got, want) {
 		t.Fatalf("journal calls %q, want %q", got, want)
@@ -218,12 +218,12 @@ func TestQueueRestore(t *testing.T) {
 	j := &journal{}
 	q := &steer.Queue{Journal: j}
 	sess := open(t, store, agentExt(Script(Reply("first"), Reply("second"))), q)
-	push(t, q, msg("a", "first", session.FollowUp))
+	push(t, q, msg("a", "first", session.ModeFollowUp))
 	flush(t, q, sess)
 	run(t, sess)
-	push(t, q, msg("b", "second", session.FollowUp))
+	push(t, q, msg("b", "second", session.ModeFollowUp))
 	// A crash before the journal removed a: it comes back.
-	kept := append(j.messages(), msg("a", "first", session.FollowUp))
+	kept := append(j.messages(), msg("a", "first", session.ModeFollowUp))
 
 	restarted := &steer.Queue{Journal: j}
 	if err := restarted.Restore(kept); err != nil {

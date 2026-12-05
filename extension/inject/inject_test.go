@@ -113,7 +113,7 @@ func TestDuringRun(t *testing.T) {
 	}{
 		{
 			name:      "steer",
-			mode:      session.Steer,
+			mode:      session.ModeSteer,
 			responses: []Response{Calls("", Call("c1", "wait", `{}`)), Reply("done")},
 			want: []string{
 				"user: go", "user: ctx: go", "assistant: ", "tool",
@@ -122,7 +122,7 @@ func TestDuringRun(t *testing.T) {
 		},
 		{
 			name:      "follow-up",
-			mode:      session.FollowUp,
+			mode:      session.ModeFollowUp,
 			responses: []Response{Calls("", Call("c1", "wait", `{}`)), Reply("first"), Reply("second")},
 			want: []string{
 				"user: go", "user: ctx: go", "assistant: ", "tool", "assistant: first",
