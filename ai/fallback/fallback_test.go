@@ -174,7 +174,7 @@ func TestConsumerStops(t *testing.T) {
 	}
 }
 
-func TestInfo(t *testing.T) {
+func TestModel_Info(t *testing.T) {
 	a := &fake{info: ai.ModelInfo{
 		Provider: "p", ID: "a", ContextWindow: 200_000, MaxOutput: 0,
 		Thinking: true, Images: true, Documents: true, Tools: true,
@@ -206,7 +206,7 @@ func TestInfo(t *testing.T) {
 	}
 }
 
-func TestInfo_pricing(t *testing.T) {
+func TestModel_Info_pricing(t *testing.T) {
 	tests := []struct {
 		name     string
 		a, b     ai.Pricing
