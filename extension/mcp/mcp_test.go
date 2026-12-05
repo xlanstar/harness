@@ -35,7 +35,10 @@ type greetOut struct {
 // connect starts an in-memory MCP server and connects to it.
 func connect(t *testing.T) *mcp.Server {
 	t.Helper()
-	srv := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ServerOptions{Instructions: "Greets people."})
+	srv := sdk.NewServer(
+		&sdk.Implementation{Name: "test", Version: "1"},
+		&sdk.ServerOptions{Instructions: "Greets people."},
+	)
 	sdk.AddTool(srv, &sdk.Tool{
 		Name: "greet", Description: "Greet someone.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
@@ -130,7 +133,8 @@ func TestSpecs(t *testing.T) {
 	if !strings.Contains(string(greet.Schema), `"name":{"description":"who to greet","type":"string"}`) {
 		t.Fatalf("greet schema = %s", greet.Schema)
 	}
-	if !rm.Annotations.MayDestroy() || rm.Replay != agent.ReplayNever || string(rm.Schema) != `{"properties":{},"type":"object"}` {
+	if !rm.Annotations.MayDestroy() || rm.Replay != agent.ReplayNever ||
+		string(rm.Schema) != `{"properties":{},"type":"object"}` {
 		t.Fatalf("rm = %+v %s", rm, rm.Schema)
 	}
 	if len(specs) != 3 {
@@ -226,7 +230,8 @@ func TestDirectCalls(t *testing.T) {
 	if r := result(t, sess, "c2"); !r.IsError || r.Text() != "refused" {
 		t.Fatalf("rm = %+v", r)
 	}
-	if r := result(t, sess, "c3"); len(r.Content) != 2 || r.Content[0].Text != "a\nb" || r.Content[1].MediaType != "image/png" {
+	if r := result(t, sess, "c3"); len(r.Content) != 2 || r.Content[0].Text != "a\nb" ||
+		r.Content[1].MediaType != "image/png" {
 		t.Fatalf("slow = %+v", r)
 	}
 	var progress []string
@@ -238,7 +243,8 @@ func TestDirectCalls(t *testing.T) {
 	if len(progress) != 3 || progress[2] != "working (progress 3/3)" {
 		t.Fatalf("progress = %q", progress)
 	}
-	if loadout := sess.State().Loadout(); len(loadout.Sections) != 1 || !strings.Contains(loadout.Sections[0].Text, "## test-srv\nGreets people.") {
+	if loadout := sess.State().Loadout(); len(loadout.Sections) != 1 ||
+		!strings.Contains(loadout.Sections[0].Text, "## test-srv\nGreets people.") {
 		t.Fatalf("sections = %+v", loadout.Sections)
 	}
 }
@@ -273,13 +279,15 @@ func TestCallErrors(t *testing.T) {
 	st, ct := sdk.NewInMemoryTransports()
 	server := &droppable{Transport: st}
 	noArgs := json.RawMessage(`{"type":"object"}`)
-	srv.AddTool(&sdk.Tool{Name: "fail", InputSchema: noArgs}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		return nil, errors.New("boom") // a JSON-RPC error
-	})
-	srv.AddTool(&sdk.Tool{Name: "drop", InputSchema: noArgs}, func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-		_ = server.conn.Close()
-		return &sdk.CallToolResult{}, nil
-	})
+	srv.AddTool(&sdk.Tool{Name: "fail", InputSchema: noArgs},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return nil, errors.New("boom") // a JSON-RPC error
+		})
+	srv.AddTool(&sdk.Tool{Name: "drop", InputSchema: noArgs},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			_ = server.conn.Close()
+			return &sdk.CallToolResult{}, nil
+		})
 	closed := connect(t)
 	_ = closed.Close()
 	m := Script(
@@ -329,7 +337,8 @@ return [r.greeting, e];`
 		t.Fatalf("result = %+v", r)
 	}
 	decls := m.Requests()[0].Tools
-	if len(decls) != 1 || decls[0].Name != codemode.ToolName || !strings.Contains(decls[0].Description, "mcp__test_srv__greet(args: {\n") {
+	if len(decls) != 1 || decls[0].Name != codemode.ToolName ||
+		!strings.Contains(decls[0].Description, "mcp__test_srv__greet(args: {\n") {
 		t.Fatalf("declared = %+v", decls)
 	}
 	if sec := sess.State().Loadout().Sections; len(sec) != 1 || !strings.Contains(sec[0].Text, "codemode script") {
