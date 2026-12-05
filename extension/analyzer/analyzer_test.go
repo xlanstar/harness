@@ -186,13 +186,13 @@ func TestModelRef(t *testing.T) {
 	}
 	var got []call
 	for _, r := range rec.Records() {
-		got = append(got, call{r.Label, r.ModelRef, r.ContextWindow})
+		got = append(got, call{label: r.Label, modelRef: r.ModelRef, window: r.ContextWindow})
 	}
 	want := []call{
-		{analyzer.DefaultLabel, "small", 1000},
-		{analyzer.DefaultLabel, "big", 5000},
-		{"side", "", 200},
-		{analyzer.DefaultLabel, "big", 5000},
+		{label: analyzer.DefaultLabel, modelRef: "small", window: 1000},
+		{label: analyzer.DefaultLabel, modelRef: "big", window: 5000},
+		{label: "side", modelRef: "", window: 200},
+		{label: analyzer.DefaultLabel, modelRef: "big", window: 5000},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("calls = %+v, want %+v", got, want)
@@ -240,10 +240,10 @@ func TestAuxiliaryCallLabel(t *testing.T) {
 		label, modelRef string
 		previous        int64
 	}{
-		{"main", "main", 0},
-		{"compact", "", 0},
-		{"main", "main", 1},
-		{"compact", "", 2},
+		{label: "main", modelRef: "main", previous: 0},
+		{label: "compact", modelRef: "", previous: 0},
+		{label: "main", modelRef: "main", previous: 1},
+		{label: "compact", modelRef: "", previous: 2},
 	} {
 		r := records[i]
 		if r.Scope != "conv-1" {
@@ -303,13 +303,13 @@ func TestScopes(t *testing.T) {
 	}
 	var got []call
 	for _, r := range rec.Records() {
-		got = append(got, call{r.Scope, r.Analysis.Prefix.Status, r.Analysis.Prefix.Previous})
+		got = append(got, call{scope: r.Scope, status: r.Analysis.Prefix.Status, previous: r.Analysis.Prefix.Previous})
 	}
 	want := []call{
-		{"a", analyzer.StatusFirst, 0},
-		{"b", analyzer.StatusFirst, 0},
-		{"a", analyzer.StatusAppend, 1},
-		{"b", analyzer.StatusAppend, 2},
+		{scope: "a", status: analyzer.StatusFirst, previous: 0},
+		{scope: "b", status: analyzer.StatusFirst, previous: 0},
+		{scope: "a", status: analyzer.StatusAppend, previous: 1},
+		{scope: "b", status: analyzer.StatusAppend, previous: 2},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("calls = %+v, want %+v", got, want)

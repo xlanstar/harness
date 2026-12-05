@@ -71,7 +71,7 @@ func TestServe_FinishesRequests(t *testing.T) {
 	got := make(chan result, 1)
 	go func() {
 		body, err := get(t.Context(), url+"/")
-		got <- result{body, err}
+		got <- result{body: body, err: err}
 	}()
 	<-started
 	cancel()
