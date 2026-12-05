@@ -53,9 +53,9 @@ type StatusError struct {
 
 func (e *StatusError) Error() string {
 	if e.Body == "" {
-		return "HTTP " + e.Status
+		return "http " + e.Status
 	}
-	return "HTTP " + e.Status + ": " + e.Body
+	return "http " + e.Status + ": " + e.Body
 }
 
 // DefaultMaxBodyBytes is how much of a response HTTP reads by default.
@@ -89,7 +89,7 @@ func (h HTTP) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	u, err := url.Parse(rawURL)
 	isWebURL := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 	if !isWebURL {
-		return Page{}, fmt.Errorf("%q is not an http or https URL", rawURL)
+		return Page{}, fmt.Errorf("%q is not an http or https url", rawURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

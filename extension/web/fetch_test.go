@@ -65,8 +65,8 @@ func TestHTTP_Fetch(t *testing.T) {
 		},
 		{name: "image", url: srv.URL + "/png", expectedError: "image/png content, not text"},
 		{name: "binary", url: srv.URL + "/binary", expectedError: "binary content, not text"},
-		{name: "error status", url: srv.URL + "/none", expectedError: "HTTP 404 Not Found"},
-		{name: "not a web url", url: "file:///etc/passwd", expectedError: "not an http or https URL"},
+		{name: "error status", url: srv.URL + "/none", expectedError: "http 404 Not Found"},
+		{name: "not a web url", url: "file:///etc/passwd", expectedError: "not an http or https url"},
 	}
 	fetcher := web.HTTP{Client: srv.Client(), UserAgent: "agent/2"}
 	for _, tt := range tests {
@@ -97,7 +97,7 @@ func TestHTTP_Fetch_StatusError(t *testing.T) {
 
 	_, err := web.HTTP{Client: srv.Client()}.Fetch(t.Context(), srv.URL)
 	statusErr, ok := errors.AsType[*web.StatusError](err)
-	if !ok || statusErr.Code != http.StatusForbidden || err.Error() != srv.URL+": HTTP 403 Forbidden" {
+	if !ok || statusErr.Code != http.StatusForbidden || err.Error() != srv.URL+": http 403 Forbidden" {
 		t.Errorf("error = %v", err)
 	}
 }

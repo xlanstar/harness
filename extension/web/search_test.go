@@ -84,7 +84,7 @@ func TestBrave_Search(t *testing.T) {
 	}
 
 	if _, err := brave.Search(t.Context(), web.Query{Text: "other", Limit: 2}); err == nil ||
-		!strings.Contains(err.Error(), "brave: HTTP 400 Bad Request: bad request") {
+		!strings.Contains(err.Error(), "brave: http 400 Bad Request: bad request") {
 		t.Errorf("error status: %v", err)
 	}
 	if _, err := (web.Brave{Endpoint: srv.URL}).Search(t.Context(), web.Query{Text: "go"}); err == nil {
