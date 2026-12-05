@@ -149,7 +149,13 @@ func (f ext) Install(b *session.Builder) error { return f(b) }
 var object = json.RawMessage(`{"type":"object"}`)
 
 func tool(name string, fn func(ctx context.Context, args json.RawMessage) agent.Result) Tool {
-	return Tool{ToolSpec: agent.ToolSpec{Name: name, Schema: object, Annotations: agent.Annotations{ReadOnly: true}, Replay: agent.ReplaySafe}, Fn: fn}
+	spec := agent.ToolSpec{
+		Name:        name,
+		Schema:      object,
+		Annotations: agent.Annotations{ReadOnly: true},
+		Replay:      agent.ReplaySafe,
+	}
+	return Tool{ToolSpec: spec, Fn: fn}
 }
 
 func setup(m ai.ChatModel, tools ...agent.Tool) session.Extension {
@@ -193,7 +199,9 @@ func TestRun(t *testing.T) {
 	if agentSpan.str("gen_ai.operation.name") != "invoke_agent" || agentSpan.str("gen_ai.agent.name") != "helper" {
 		t.Fatalf("agent span attributes = %v", agentSpan.attrs)
 	}
-	if in, out := agentSpan.attrs["gen_ai.usage.input_tokens"].AsInt64(), agentSpan.attrs["gen_ai.usage.output_tokens"].AsInt64(); in != 30 || out != 6 {
+	in := agentSpan.attrs["gen_ai.usage.input_tokens"].AsInt64()
+	out := agentSpan.attrs["gen_ai.usage.output_tokens"].AsInt64()
+	if in != 30 || out != 6 {
 		t.Fatalf("agent usage = %d in, %d out", in, out)
 	}
 	if got := agentSpan.eventNames(); !slices.Equal(got, []string{"run_start", "done"}) {
@@ -215,7 +223,8 @@ func TestRun(t *testing.T) {
 	}
 
 	echo := p.one(t, "execute_tool echo")
-	if echo.parent != agentSpan || echo.str("gen_ai.tool.call.id") != "c1" || echo.str("gen_ai.tool.name") != "echo" || echo.status != codes.Unset {
+	if echo.parent != agentSpan || echo.str("gen_ai.tool.call.id") != "c1" || echo.str("gen_ai.tool.name") != "echo" ||
+		echo.status != codes.Unset {
 		t.Fatalf("tool span = %+v", echo)
 	}
 	for _, s := range p.spans {
@@ -243,7 +252,9 @@ func TestRunError(t *testing.T) {
 func TestToolErrors(t *testing.T) {
 	p := &provider{}
 	m := Script(Calls("", Call("c1", "fail", `{}`), Call("c2", "unsure", `{}`)), Reply("done"))
-	fail := tool("fail", func(context.Context, json.RawMessage) agent.Result { return agent.ErrorResult("secret failure") })
+	fail := tool("fail", func(context.Context, json.RawMessage) agent.Result {
+		return agent.ErrorResult("secret failure")
+	})
 	unsure := tool("unsure", func(context.Context, json.RawMessage) agent.Result {
 		return agent.ResultFromError(fmt.Errorf("send: %w", agent.ErrOutcomeUnknown))
 	})
@@ -286,7 +297,8 @@ func TestParallelCalls(t *testing.T) {
 
 func TestRecordContent(t *testing.T) {
 	p := &provider{}
-	m := Script(Calls("", Call("c1", "echo", `{"text":"`+strings.Repeat("x", 100)+`"}`), Call("c2", "fail", `{}`)), Reply("done"))
+	longArgs := `{"text":"` + strings.Repeat("x", 100) + `"}`
+	m := Script(Calls("", Call("c1", "echo", longArgs), Call("c2", "fail", `{}`)), Reply("done"))
 	fail := tool("fail", func(context.Context, json.RawMessage) agent.Result { return agent.ErrorResult("boom") })
 	tracing := otelsession.Tracing{TracerProvider: p, RecordContent: true, MaxContentBytes: 40}
 	if _, err := run(t, tracing, setup(m, Echo("echo"), fail)); err != nil {
@@ -319,7 +331,8 @@ func TestSuspended(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := p.one(t, "execute_tool ask")
-	if len(s.events) != 1 || s.events[0].name != "suspended" || s.events[0].attrs["agent.suspend.reason"].AsString() != "question" {
+	if len(s.events) != 1 || s.events[0].name != "suspended" ||
+		s.events[0].attrs["agent.suspend.reason"].AsString() != "question" {
 		t.Fatalf("tool events = %+v", s.events)
 	}
 	agentSpan := p.one(t, "invoke_agent")
@@ -358,7 +371,8 @@ func TestCompacted(t *testing.T) {
 func TestConversation(t *testing.T) {
 	p := &provider{}
 	m := Script(Calls("", Call("c1", "echo", `{"text":"hi"}`)), Reply("done"))
-	if _, err := run(t, otelsession.Tracing{TracerProvider: p, Conversation: "conv-1"}, setup(m, Echo("echo"))); err != nil {
+	tracing := otelsession.Tracing{TracerProvider: p, Conversation: "conv-1"}
+	if _, err := run(t, tracing, setup(m, Echo("echo"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := p.one(t, "invoke_agent").str("gen_ai.conversation.id"); got != "conv-1" {
