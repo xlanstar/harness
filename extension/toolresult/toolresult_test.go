@@ -48,8 +48,8 @@ func TestTruncator(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := sess.State().Messages[2].Text()
-	keptTen := strings.Count(out, "line\n") == 10 && strings.Contains(out, "10 of 100 lines")
-	if !keptTen || !strings.Contains(out, "full output: /tmp/c1") || len(saved) != 500 {
+	hasKeptTen := strings.Count(out, "line\n") == 10 && strings.Contains(out, "10 of 100 lines")
+	if !hasKeptTen || !strings.Contains(out, "full output: /tmp/c1") || len(saved) != 500 {
 		t.Fatalf("truncated = %q", out)
 	}
 
@@ -68,7 +68,7 @@ func TestTruncator(t *testing.T) {
 	}
 }
 
-func TestTruncatorMiddleware_CutInsideALine(t *testing.T) {
+func TestTruncator_Middleware_cutInsideALine(t *testing.T) {
 	tests := []struct {
 		name     string
 		output   string
@@ -117,7 +117,7 @@ func TestTruncatorMiddleware_CutInsideALine(t *testing.T) {
 	}
 }
 
-func TestTruncatorMiddleware_TextParts(t *testing.T) {
+func TestTruncator_Middleware_textParts(t *testing.T) {
 	image := ai.Part{Type: ai.PartImage, MediaType: "image/png", Data: []byte{1}}
 	next := func(context.Context, agent.Call) agent.Result {
 		return agent.Result{Content: []ai.Part{
@@ -137,7 +137,7 @@ func TestTruncatorMiddleware_TextParts(t *testing.T) {
 	}
 }
 
-func FuzzTruncatorMiddleware(f *testing.F) {
+func FuzzTruncator_Middleware(f *testing.F) {
 	f.Add("aaaaaaaaaé", false)
 	f.Add("éaaaaaaaaaaa", true)
 	f.Add("\xff\x80\x80aaaaaaaaaa", false)
