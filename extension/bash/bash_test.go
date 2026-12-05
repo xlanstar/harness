@@ -115,7 +115,7 @@ func (splitter) ExecSplit(_ context.Context, _ string, stdout, stderr io.Writer)
 	for _, w := range []struct {
 		to   io.Writer
 		text string
-	}{{stdout, "out\n"}, {stderr, "err\n"}} {
+	}{{to: stdout, text: "out\n"}, {to: stderr, text: "err\n"}} {
 		wg.Go(func() {
 			for range 100 {
 				_, _ = io.WriteString(w.to, w.text)

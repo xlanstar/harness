@@ -12,8 +12,8 @@ func BenchmarkTail_text(b *testing.B) {
 		name string
 		line string
 	}{
-		{"short-lines", "ok\n"},
-		{"build-log-lines", strings.Repeat("x", 79) + "\n"},
+		{name: "short-lines", line: "ok\n"},
+		{name: "build-log-lines", line: strings.Repeat("x", 79) + "\n"},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			t := &tail{max: MaxBytes}

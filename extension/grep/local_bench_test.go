@@ -46,11 +46,11 @@ func BenchmarkGrep(b *testing.B) {
 		name string
 		q    Query
 	}{
-		{"regexp", Query{Pattern: `TODO: \w+`}},
-		{"literal", Query{Pattern: "TODO", Literal: true}},
-		{"ignore-case", Query{Pattern: "todo", IgnoreCase: true}},
-		{"context", Query{Pattern: "TODO", ContextLines: 2}},
-		{"many-matches", Query{Pattern: `handle\d+\(`}},
+		{name: "regexp", q: Query{Pattern: `TODO: \w+`}},
+		{name: "literal", q: Query{Pattern: "TODO", Literal: true}},
+		{name: "ignore-case", q: Query{Pattern: "todo", IgnoreCase: true}},
+		{name: "context", q: Query{Pattern: "TODO", ContextLines: 2}},
+		{name: "many-matches", q: Query{Pattern: `handle\d+\(`}},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()

@@ -42,38 +42,49 @@ func TestEdit(t *testing.T) {
 	}{
 		{
 			name: "single", file: "a\nb\nc\n",
-			edits: []replacement{{"b", "B"}}, want: "a\nB\nc\n",
+			edits: []replacement{{OldText: "b", NewText: "B"}}, want: "a\nB\nc\n",
 		},
 		{
 			name: "matched against the original", file: "one two three\n",
-			edits: []replacement{{"three", "3"}, {"one", "1"}}, want: "1 two 3\n",
+			edits: []replacement{{OldText: "three", NewText: "3"}, {OldText: "one", NewText: "1"}}, want: "1 two 3\n",
 		},
 		{
 			name: "same line, disjoint", file: "x = f(a, b)\n",
-			edits: []replacement{{"f(", "g("}, {"b)", "c)"}}, want: "x = g(a, c)\n",
+			edits: []replacement{{OldText: "f(", NewText: "g("}, {OldText: "b)", NewText: "c)"}}, want: "x = g(a, c)\n",
 		},
 		{
 			name: "delete lines", file: "a\nb\nc\n",
-			edits: []replacement{{"b\n", ""}}, want: "a\nc\n",
+			edits: []replacement{{OldText: "b\n", NewText: ""}}, want: "a\nc\n",
 		},
 		{
 			name: "CRLF and BOM kept", file: "\uFEFFa\r\nb\r\nc\r\n",
-			edits: []replacement{{"a\nb", "x\ny"}}, want: "\uFEFFx\r\ny\r\nc\r\n",
+			edits: []replacement{{OldText: "a\nb", NewText: "x\ny"}}, want: "\uFEFFx\r\ny\r\nc\r\n",
 		},
 		{
 			name: "fuzzy keeps other lines", file: "keep \u201cthis\u201d  \nsay \u201chi\u201d   \nend\u00a0\n",
-			edits: []replacement{{`say "hi"`, `say "bye"`}}, want: "keep \u201cthis\u201d  \nsay \"bye\"\nend\u00a0\n",
+			edits: []replacement{{OldText: `say "hi"`, NewText: `say "bye"`}},
+			want:  "keep \u201cthis\u201d  \nsay \"bye\"\nend\u00a0\n",
 		},
 		{
 			name: "no newline at end", file: "a\nb",
-			edits: []replacement{{"b", "c"}}, want: "a\nc",
+			edits: []replacement{{OldText: "b", NewText: "c"}}, want: "a\nc",
 		},
-		{name: "not found", file: "a\n", edits: []replacement{{"z", "y"}}, err: "could not find the text"},
-		{name: "duplicate", file: "a a\n", edits: []replacement{{"a", "b"}}, err: "found 2 occurrences of the text"},
-		{name: "overlap", file: "abc\n", edits: []replacement{{"ab", "x"}, {"bc", "y"}}, err: "edits[0] and edits[1] overlap"},
-		{name: "empty oldText", file: "a\n", edits: []replacement{{"", "b"}}, err: "oldText must not be empty"},
-		{name: "whitespace oldText", file: "a\n", edits: []replacement{{"  ", "b"}}, err: "could not find"},
-		{name: "no change", file: "a\n", edits: []replacement{{"a", "a"}}, err: "no changes made"},
+		{name: "not found", file: "a\n", edits: []replacement{{OldText: "z", NewText: "y"}}, err: "could not find the text"},
+		{
+			name: "duplicate", file: "a a\n",
+			edits: []replacement{{OldText: "a", NewText: "b"}}, err: "found 2 occurrences of the text",
+		},
+		{
+			name: "overlap", file: "abc\n",
+			edits: []replacement{{OldText: "ab", NewText: "x"}, {OldText: "bc", NewText: "y"}},
+			err:   "edits[0] and edits[1] overlap",
+		},
+		{
+			name: "empty oldText", file: "a\n",
+			edits: []replacement{{OldText: "", NewText: "b"}}, err: "oldText must not be empty",
+		},
+		{name: "whitespace oldText", file: "a\n", edits: []replacement{{OldText: "  ", NewText: "b"}}, err: "could not find"},
+		{name: "no change", file: "a\n", edits: []replacement{{OldText: "a", NewText: "a"}}, err: "no changes made"},
 		{name: "no edits", file: "a\n", err: "at least one replacement"},
 	}
 	for _, tt := range tests {
@@ -104,8 +115,8 @@ func TestEditDiff(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "f", numbered(20))
 	res, err := run(local(dir))(t.Context(), args{Path: "f", Edits: []replacement{
-		{"line 2\n", "line two\nline 2.5\n"},
-		{"line 18\n", ""},
+		{OldText: "line 2\n", NewText: "line two\nline 2.5\n"},
+		{OldText: "line 18\n", NewText: ""},
 	}})
 	if err != nil {
 		t.Fatal(err)

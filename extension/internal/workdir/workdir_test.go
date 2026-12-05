@@ -16,13 +16,13 @@ func TestResolve(t *testing.T) {
 	dir := t.TempDir()
 	abs := filepath.Join(dir, "x", "abs.txt")
 	tests := []struct{ in, want string }{
-		{"a/b.txt", filepath.Join(dir, "a", "b.txt")},
-		{"@a/b.txt", filepath.Join(dir, "a", "b.txt")},
-		{"../up.txt", filepath.Join(filepath.Dir(dir), "up.txt")},
-		{abs, abs},
-		{"~", home},
-		{"~/n.txt", filepath.Join(home, "n.txt")},
-		{".", dir},
+		{in: "a/b.txt", want: filepath.Join(dir, "a", "b.txt")},
+		{in: "@a/b.txt", want: filepath.Join(dir, "a", "b.txt")},
+		{in: "../up.txt", want: filepath.Join(filepath.Dir(dir), "up.txt")},
+		{in: abs, want: abs},
+		{in: "~", want: home},
+		{in: "~/n.txt", want: filepath.Join(home, "n.txt")},
+		{in: ".", want: dir},
 	}
 	for _, tt := range tests {
 		got, err := workdir.Resolve(dir, tt.in)

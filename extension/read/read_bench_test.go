@@ -14,9 +14,9 @@ import (
 func BenchmarkRead(b *testing.B) {
 	dir := b.TempDir()
 	files := []struct{ name, content string }{
-		{"lines-20MB", strings.Repeat(strings.Repeat("x", 99)+"\n", 200_000)},
-		{"empty-lines-10MB", strings.Repeat("\n", 10<<20)},
-		{"source-600-lines", strings.Repeat("\tif err := step(ctx, in.Value); err != nil {\n", 600)},
+		{name: "lines-20MB", content: strings.Repeat(strings.Repeat("x", 99)+"\n", 200_000)},
+		{name: "empty-lines-10MB", content: strings.Repeat("\n", 10<<20)},
+		{name: "source-600-lines", content: strings.Repeat("\tif err := step(ctx, in.Value); err != nil {\n", 600)},
 	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(dir, f.name), []byte(f.content), 0o600); err != nil {
@@ -28,10 +28,10 @@ func BenchmarkRead(b *testing.B) {
 		name string
 		in   args
 	}{
-		{"lines-20MB", args{Path: "lines-20MB"}},
-		{"lines-20MB/last-page", args{Path: "lines-20MB", Offset: 199_000}},
-		{"empty-lines-10MB", args{Path: "empty-lines-10MB"}},
-		{"source-600-lines", args{Path: "source-600-lines"}},
+		{name: "lines-20MB", in: args{Path: "lines-20MB"}},
+		{name: "lines-20MB/last-page", in: args{Path: "lines-20MB", Offset: 199_000}},
+		{name: "empty-lines-10MB", in: args{Path: "empty-lines-10MB"}},
+		{name: "source-600-lines", in: args{Path: "source-600-lines"}},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()

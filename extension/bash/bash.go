@@ -75,7 +75,7 @@ type ExecSplitter interface {
 // Combined returns the SplitEnv of e: the tool calls e.ExecSplit, and its
 // Exec runs e.ExecSplit with both streams written to out, one write at a
 // time.
-func Combined(e ExecSplitter) SplitEnv { return combined{e} }
+func Combined(e ExecSplitter) SplitEnv { return combined{ExecSplitter: e} }
 
 type combined struct{ ExecSplitter }
 

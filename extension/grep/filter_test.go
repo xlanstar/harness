@@ -44,14 +44,14 @@ func TestNewLiteralFilter(t *testing.T) {
 
 func FuzzLiteralFilter(f *testing.F) {
 	for _, seed := range []struct{ pattern, line string }{
-		{"TODO", "// TODO: fix"},
-		{"(?i)todo", "// ToDo: fix"},
-		{"(?i)keys", "\u212AEYS"},
-		{"(?i)ss", "\u017F\u017F"},
-		{"a\uFFFDb", "a\xffb"},
-		{"(?i)a\uFFFDb", "A\xffB"},
-		{`(?i)err\w+ != nil`, "ERRor != NIL"},
-		{"(?i)x", strings.Repeat("X", maxFilteredLine+1)},
+		{pattern: "TODO", line: "// TODO: fix"},
+		{pattern: "(?i)todo", line: "// ToDo: fix"},
+		{pattern: "(?i)keys", line: "\u212AEYS"},
+		{pattern: "(?i)ss", line: "\u017F\u017F"},
+		{pattern: "a\uFFFDb", line: "a\xffb"},
+		{pattern: "(?i)a\uFFFDb", line: "A\xffB"},
+		{pattern: `(?i)err\w+ != nil`, line: "ERRor != NIL"},
+		{pattern: "(?i)x", line: strings.Repeat("X", maxFilteredLine+1)},
 	} {
 		f.Add(seed.pattern, seed.line)
 	}
