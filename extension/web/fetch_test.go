@@ -89,7 +89,7 @@ func TestHTTP_Fetch(t *testing.T) {
 	}
 }
 
-func TestHTTP_Fetch_StatusError(t *testing.T) {
+func TestHTTP_Fetch_statusError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "go away", http.StatusForbidden)
 	}))
@@ -102,7 +102,7 @@ func TestHTTP_Fetch_StatusError(t *testing.T) {
 	}
 }
 
-func TestHTTP_Fetch_MaxBodyBytes(t *testing.T) {
+func TestHTTP_Fetch_maxBodyBytes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = w.Write([]byte(strings.Repeat("a", 100)))

@@ -191,7 +191,7 @@ func TestTools_Fetch(t *testing.T) {
 	}
 }
 
-func TestRecordedPage_MatchesRedirectTarget(t *testing.T) {
+func TestRecordedPage_matchesRedirectTarget(t *testing.T) {
 	srv, _ := pageServer(t, "<p>moved</p>")
 	mux := http.NewServeMux()
 	mux.Handle("/old", http.RedirectHandler(srv.URL+"/page", http.StatusFound))
