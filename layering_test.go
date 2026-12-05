@@ -1,4 +1,4 @@
-package ai_test
+package harness_test
 
 import (
 	"os/exec"
