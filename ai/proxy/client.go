@@ -384,7 +384,7 @@ func readError(resp *http.Response) error {
 		apiErr.RetryAfter = cmp.Or(apiErr.RetryAfter, transient.RetryAfter(resp.Header))
 		return apiErr
 	}
-	err := fmt.Errorf("llm proxy: HTTP %s", resp.Status)
+	err := fmt.Errorf("llm proxy: http %s", resp.Status)
 	if readErr != nil {
 		err = fmt.Errorf("%w (reading the reply: %w)", err, readErr)
 	}

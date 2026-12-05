@@ -175,7 +175,7 @@ func TestClient_Models_errors(t *testing.T) {
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "bad gateway", http.StatusBadGateway)
 			},
-			contains: "HTTP 502",
+			contains: "http 502",
 		},
 		{
 			name: "malformed catalog",
@@ -377,7 +377,7 @@ func TestModel_Stream_errors(t *testing.T) {
 			stream: func(w http.ResponseWriter, _ ai.ChatRequest) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			},
-			contains: "HTTP 503",
+			contains: "http 503",
 		},
 	}
 	for _, tt := range tests {
@@ -733,7 +733,7 @@ func TestUnaryCalls_errors(t *testing.T) {
 			handle: func(w http.ResponseWriter) {
 				http.Error(w, "bad gateway", http.StatusBadGateway)
 			},
-			contains: "HTTP 502",
+			contains: "http 502",
 		},
 		{
 			name: "malformed result",
@@ -931,29 +931,29 @@ func TestTransient(t *testing.T) {
 			name:        "gateway unavailable",
 			handle:      func(w http.ResponseWriter) { http.Error(w, "upstream connect error", http.StatusServiceUnavailable) },
 			isTransient: true,
-			contains:    "HTTP 503",
+			contains:    "http 503",
 		},
 		{
 			name:        "gateway timeout",
 			handle:      func(w http.ResponseWriter) { http.Error(w, "", http.StatusGatewayTimeout) },
 			isTransient: true,
-			contains:    "HTTP 504",
+			contains:    "http 504",
 		},
 		{
 			name:        "gateway rate limit",
 			handle:      func(w http.ResponseWriter) { http.Error(w, "too many requests", http.StatusTooManyRequests) },
 			isTransient: true,
-			contains:    "HTTP 429",
+			contains:    "http 429",
 		},
 		{
 			name:     "gateway quota",
 			handle:   func(w http.ResponseWriter) { http.Error(w, "monthly quota exceeded", http.StatusTooManyRequests) },
-			contains: "HTTP 429",
+			contains: "http 429",
 		},
 		{
 			name:     "not found without a frame",
 			handle:   func(w http.ResponseWriter) { http.Error(w, "404 page not found", http.StatusNotFound) },
-			contains: "HTTP 404",
+			contains: "http 404",
 		},
 		{
 			name: "proxy quota",
