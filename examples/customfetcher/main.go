@@ -42,7 +42,7 @@ func (jina) Fetch(ctx context.Context, url string) (web.Page, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return web.Page{}, fmt.Errorf("jina: HTTP %s", resp.Status) // the model sees errors as the tool result
+		return web.Page{}, fmt.Errorf("jina: http %s", resp.Status) // the model sees errors as the tool result
 	}
 	var out struct {
 		Data struct {

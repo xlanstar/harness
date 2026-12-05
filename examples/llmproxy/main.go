@@ -336,7 +336,7 @@ func loadConfig(path string, log *slog.Logger) (map[string]*route, map[string]*c
 	for name, spec := range cfg.Clients {
 		tokenHash := strings.ToLower(spec.TokenSHA256)
 		if digest, err := hex.DecodeString(tokenHash); err != nil || len(digest) != sha256.Size {
-			return nil, nil, fmt.Errorf("%s: client %s: tokenSHA256 is not a SHA-256 hex digest", path, name)
+			return nil, nil, fmt.Errorf("%s: client %s: tokenSHA256 is not a sha-256 hex digest", path, name)
 		}
 		if other, isDup := clients[tokenHash]; isDup {
 			return nil, nil, fmt.Errorf("%s: clients %s and %s have the same token", path, other.name, name)
@@ -1224,7 +1224,7 @@ func conversationOf(st session.State) (string, error) {
 	}
 	var c conversation
 	if err := json.Unmarshal(stored[0], &c); err != nil {
-		return "", fmt.Errorf("read the conversation ID: %w", err)
+		return "", fmt.Errorf("read the conversation id: %w", err)
 	}
 	return c.ID, nil
 }

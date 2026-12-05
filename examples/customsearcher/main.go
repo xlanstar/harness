@@ -48,7 +48,7 @@ func (t tavily) Search(ctx context.Context, q web.Query) ([]web.Hit, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tavily: HTTP %s", resp.Status) // the model sees errors as the tool result
+		return nil, fmt.Errorf("tavily: http %s", resp.Status) // the model sees errors as the tool result
 	}
 	var out struct {
 		Results []struct {
