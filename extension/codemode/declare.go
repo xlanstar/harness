@@ -26,8 +26,9 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 func Identifier(name string) string {
 	var b strings.Builder
 	for i, r := range name {
+		isIdentifierStart := r == '_' || r == '$' || ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z')
 		switch {
-		case r == '_' || r == '$' || ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z'):
+		case isIdentifierStart:
 			b.WriteRune(r)
 		case '0' <= r && r <= '9':
 			if i == 0 {

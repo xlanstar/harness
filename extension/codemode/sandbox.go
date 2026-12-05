@@ -305,7 +305,7 @@ func freeze(vm *goja.Runtime, obj *goja.Object) *goja.Object {
 
 func (s *sandbox) toJSON(v goja.Value) (string, bool) {
 	out, err := s.jsonStringify(goja.Undefined(), v)
-	if err != nil || out == nil || goja.IsUndefined(out) {
+	if err != nil || !isDefined(out) {
 		return "", false
 	}
 	return out.String(), true
