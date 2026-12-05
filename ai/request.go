@@ -213,42 +213,42 @@ const (
 // letters, Cyrillic, punctuation, emoji). Counting every character as a
 // quarter token underestimates Chinese text about threefold.
 func EstimateTextTokens(s string) int {
-	var n scriptCounts
+	var counts scriptCounts
 	for _, r := range s {
-		n.add(r)
+		counts.add(r)
 	}
-	return n.tokens()
+	return counts.tokens()
 }
 
 // estimateBytesTokens is EstimateTextTokens for text held in bytes (JSON,
 // text documents), so that non-ASCII text counts by script too. It decodes
 // b in place: a string conversion would copy it on every estimate.
 func estimateBytesTokens(b []byte) int {
-	var n scriptCounts
+	var counts scriptCounts
 	for len(b) > 0 {
 		r, size := utf8.DecodeRune(b)
-		n.add(r)
+		counts.add(r)
 		b = b[size:]
 	}
-	return n.tokens()
+	return counts.tokens()
 }
 
 // scriptCounts counts the characters of a text by the scripts that
 // EstimateTextTokens tells apart.
 type scriptCounts struct{ ascii, cjk, other int }
 
-func (n *scriptCounts) add(r rune) {
+func (c *scriptCounts) add(r rune) {
 	switch {
 	case r < 0x80:
-		n.ascii++
+		c.ascii++
 	case isCJK(r):
-		n.cjk++
+		c.cjk++
 	default:
-		n.other++
+		c.other++
 	}
 }
 
-func (n scriptCounts) tokens() int { return n.cjk + (n.ascii+3)/4 + (n.other+1)/2 }
+func (c scriptCounts) tokens() int { return c.cjk + (c.ascii+3)/4 + (c.other+1)/2 }
 
 // isCJK checks the blocks most CJK text uses before the script tables,
 // whose lookups are several times slower. TestIsCJK keeps the shortcuts
