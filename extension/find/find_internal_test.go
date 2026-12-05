@@ -82,7 +82,7 @@ func TestFind(t *testing.T) {
 	}
 }
 
-func TestFindCanceled(t *testing.T) {
+func TestFind_canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := run(local{dir: t.TempDir()}, Tool{})(ctx, args{Pattern: "*"}); err == nil {

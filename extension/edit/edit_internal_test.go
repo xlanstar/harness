@@ -57,7 +57,7 @@ func TestEdit(t *testing.T) {
 			edits: []replacement{{OldText: "b\n", NewText: ""}}, want: "a\nc\n",
 		},
 		{
-			name: "CRLF and BOM kept", file: "\uFEFFa\r\nb\r\nc\r\n",
+			name: "crlf and bom kept", file: "\uFEFFa\r\nb\r\nc\r\n",
 			edits: []replacement{{OldText: "a\nb", NewText: "x\ny"}}, want: "\uFEFFx\r\ny\r\nc\r\n",
 		},
 		{
@@ -80,10 +80,10 @@ func TestEdit(t *testing.T) {
 			err:   "edits[0] and edits[1] overlap",
 		},
 		{
-			name: "empty oldText", file: "a\n",
+			name: "empty old text", file: "a\n",
 			edits: []replacement{{OldText: "", NewText: "b"}}, err: "oldText must not be empty",
 		},
-		{name: "whitespace oldText", file: "a\n", edits: []replacement{{OldText: "  ", NewText: "b"}}, err: "could not find"},
+		{name: "whitespace old text", file: "a\n", edits: []replacement{{OldText: "  ", NewText: "b"}}, err: "could not find"},
 		{name: "no change", file: "a\n", edits: []replacement{{OldText: "a", NewText: "a"}}, err: "no changes made"},
 		{name: "no edits", file: "a\n", err: "at least one replacement"},
 	}
@@ -111,7 +111,7 @@ func TestEdit(t *testing.T) {
 	}
 }
 
-func TestEditDiff(t *testing.T) {
+func TestEdit_diff(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "f", numbered(20))
 	res, err := run(local(dir))(t.Context(), args{Path: "f", Edits: []replacement{

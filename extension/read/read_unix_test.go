@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// TestReadFIFO checks a FIFO is refused instead of blocking past ctx.
-func TestReadFIFO(t *testing.T) {
+// TestRead_fifo checks a FIFO is refused instead of blocking past ctx.
+func TestRead_fifo(t *testing.T) {
 	dir := t.TempDir()
 	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
 		t.Fatal(err)

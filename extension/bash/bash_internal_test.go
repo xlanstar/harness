@@ -169,7 +169,7 @@ func TestEnv(t *testing.T) {
 	}
 }
 
-func TestTimeout(t *testing.T) {
+func TestTool_timeout(t *testing.T) {
 	tests := []struct {
 		name    string
 		tool    Tool

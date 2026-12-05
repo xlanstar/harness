@@ -40,7 +40,7 @@ func TestTail(t *testing.T) {
 	}
 }
 
-func TestTailNamesStream(t *testing.T) {
+func TestTail_namesStream(t *testing.T) {
 	w := &tail{max: 10}
 	_, _ = w.Write([]byte("x\n" + strings.Repeat("y", 20)))
 	if _, shown := w.text("stderr ", window{bytes: 10, lines: MaxLines}); shown != "the last 10B of stderr line 2" {

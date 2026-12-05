@@ -144,9 +144,9 @@ func TestGrep(t *testing.T) {
 	}
 }
 
-// TestGrepSkips checks that a directory search skips ignored, binary and
+// TestGrep_skips checks that a directory search skips ignored, binary and
 // unlisted files, and that Data holds what the model sees.
-func TestGrepSkips(t *testing.T) {
+func TestGrep_skips(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
 		".gitignore":        "ignored.go\n",
@@ -172,7 +172,7 @@ func TestGrepSkips(t *testing.T) {
 	}
 }
 
-func TestGrepLongLine(t *testing.T) {
+func TestGrep_longLine(t *testing.T) {
 	dir := t.TempDir()
 	// Longer than the reader's buffer, with the match at the end.
 	writeFiles(t, dir, map[string]string{"huge.txt": strings.Repeat("y", 200<<10) + "needle\nnext\n"})
@@ -186,7 +186,7 @@ func TestGrepLongLine(t *testing.T) {
 	}
 }
 
-func TestGrepContextPerFile(t *testing.T) {
+func TestGrep_contextPerFile(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"a.txt": "a1\na2\na3\n", "b.txt": "match\n"})
 	res, err := run(local{dir: dir}, Tool{})(t.Context(), args{Pattern: "match", ContextLines: 2})
@@ -198,7 +198,7 @@ func TestGrepContextPerFile(t *testing.T) {
 	}
 }
 
-func TestGrepCanceled(t *testing.T) {
+func TestGrep_canceled(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"a.txt": "x\n"})
 	ctx, cancel := context.WithCancel(t.Context())
