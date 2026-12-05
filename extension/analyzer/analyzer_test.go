@@ -40,7 +40,7 @@ func echo() agent.Tool {
 	}
 }
 
-func TestAnalyzerRecordsSessionCalls(t *testing.T) {
+func TestAnalyzer_recordsSessionCalls(t *testing.T) {
 	m := Script(Calls("", Call("c1", "echo", `{"x":1}`)), Reply("done"))
 	m.Usage = ai.Usage{Input: 10, CacheRead: 30, Output: 5, CostUSD: 0.002}
 	m.ModelInfo.ContextWindow = 1000
@@ -884,7 +884,7 @@ func TestRecorder_OpenLog(t *testing.T) {
 	}
 }
 
-func TestRecorder_OpenLog_Errors(t *testing.T) {
+func TestRecorder_OpenLog_errors(t *testing.T) {
 	t.Run("malformed log", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "analyzer.jsonl")
 		if err := os.WriteFile(path, []byte("{\"rec{\"a\":1}\n{}\n"), 0o600); err != nil {

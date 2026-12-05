@@ -38,7 +38,7 @@ func TestServe(t *testing.T) {
 	}
 }
 
-func TestServe_NotLoopback(t *testing.T) {
+func TestServe_notLoopback(t *testing.T) {
 	for _, addr := range []string{":0", "0.0.0.0:0"} {
 		t.Run(addr, func(t *testing.T) {
 			_, _, err := analyzer.Serve(t.Context(), addr, http.NotFoundHandler())
@@ -49,9 +49,9 @@ func TestServe_NotLoopback(t *testing.T) {
 	}
 }
 
-// TestServe_FinishesRequests checks that the shutdown lets a request in
+// TestServe_finishesRequests checks that the shutdown lets a request in
 // progress finish, and that wait waits for it.
-func TestServe_FinishesRequests(t *testing.T) {
+func TestServe_finishesRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	started, release := make(chan struct{}), make(chan struct{})

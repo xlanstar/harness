@@ -17,7 +17,7 @@ import (
 	"github.com/xlanstar/harness/extension/analyzer"
 )
 
-func TestHandler(t *testing.T) {
+func TestRecorder_Handler(t *testing.T) {
 	rec := &analyzer.Recorder{}
 	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
 	hello := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}, Tools: []ai.ToolDecl{decl("a", "A")}}
@@ -75,7 +75,7 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-func TestHandler_RecordsAfter(t *testing.T) {
+func TestRecorder_Handler_recordsAfter(t *testing.T) {
 	rec := &analyzer.Recorder{}
 	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
 	for range 2 {
@@ -131,7 +131,7 @@ func TestHandler_RecordsAfter(t *testing.T) {
 	}
 }
 
-func TestHandler_RecordsScope(t *testing.T) {
+func TestRecorder_Handler_recordsScope(t *testing.T) {
 	var log strings.Builder
 	for seq, scope := range []string{"a", "b", "", "a"} {
 		line := fmt.Sprintf(
@@ -185,7 +185,7 @@ func TestHandler_RecordsScope(t *testing.T) {
 	}
 }
 
-func TestHandler_Host(t *testing.T) {
+func TestRecorder_Handler_host(t *testing.T) {
 	rec := &analyzer.Recorder{AllowedHosts: []string{"Analyzer.Example.com", "[2001:db8::1]:8080"}}
 	handler := http.StripPrefix("/analyzer", rec.Handler())
 
@@ -229,7 +229,7 @@ func TestHandler_Host(t *testing.T) {
 	}
 }
 
-func TestHandler_HostDefault(t *testing.T) {
+func TestRecorder_Handler_hostDefault(t *testing.T) {
 	handler := (&analyzer.Recorder{}).Handler()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://analyzer.example.com/api/records", nil)
 	res := httptest.NewRecorder()
