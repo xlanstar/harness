@@ -129,7 +129,7 @@ func (l Limit) Install(b *session.Builder) error {
 	hasNegativeCost := l.MaxTurnUSD < 0 || l.MaxUSD < 0
 	hasNegativeTimeout := l.ToolTimeout < 0
 	if hasNegativeCount || hasNegativeCost || hasNegativeTimeout {
-		return errors.New("negative limit")
+		return errors.New("limit: negative limit")
 	}
 	b.WrapModel(l.wrapModel)
 	b.ToolGate(l.gate)
@@ -207,7 +207,7 @@ func callsBefore(st session.State, msg ai.Message, at int, id string) int {
 	return n
 }
 
-var errToolTimeout = errors.New("tool call timed out")
+var errToolTimeout = errors.New("limit: tool call timed out")
 
 func (l Limit) wrapToolTimeout(next agent.ToolFunc) agent.ToolFunc {
 	return func(ctx context.Context, call agent.Call) agent.Result {
