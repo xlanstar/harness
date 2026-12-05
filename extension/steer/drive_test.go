@@ -83,10 +83,10 @@ func TestDrivePushWhileStreaming(t *testing.T) {
 	m := Script(Gate(release, Reply("first")), Reply("second"))
 	sess := open(t, memstore.New(), agentExt(m), q)
 	push(t, q, msg("u", "go", session.ModePrompt))
-	var pushed bool
+	var isPushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.EventTextDelta && !pushed {
-			pushed = true
+		if ev.Kind == agent.EventTextDelta && !isPushed {
+			isPushed = true
 			push(t, q, msg("f", "more", session.ModeFollowUp))
 			close(release)
 		}
@@ -114,10 +114,10 @@ func TestDriveLateMessage(t *testing.T) {
 	m := Script(Reply("first"), Reply("second"))
 	sess := open(t, memstore.New(), agentExt(m), q)
 	push(t, q, msg("u", "go", session.ModePrompt))
-	var pushed bool
+	var isPushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.EventStepAppended && ev.StepKind == string(session.KindSettled) && !pushed {
-			pushed = true
+		if ev.Kind == agent.EventStepAppended && ev.StepKind == string(session.KindSettled) && !isPushed {
+			isPushed = true
 			push(t, q, msg("late", "and then?", session.ModeSteer))
 		}
 		return true
@@ -336,10 +336,10 @@ func TestDriveMessageAfterEnd(t *testing.T) {
 	})
 	sess := open(t, memstore.New(), agentExt(m), ender, q)
 	push(t, q, msg("u", "go", session.ModePrompt))
-	var pushed bool
+	var isPushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.EventTextDelta && !pushed {
-			pushed = true
+		if ev.Kind == agent.EventTextDelta && !isPushed {
+			isPushed = true
 			push(t, q, msg("s", "more", session.ModeSteer))
 			close(release)
 		}

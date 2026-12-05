@@ -454,7 +454,7 @@ func TestNowFailureWithUsage(t *testing.T) {
 // futileCompaction is a tool loop whose policy keeps more than compaction
 // can fit: the section and the KeepRecentTokens kept exceed the threshold
 // (window 1000 − reserve 200), however much is summarized.
-func futileCompaction(c compact.Compactor, byCall bool) []session.Extension {
+func futileCompaction(c compact.Compactor, isByCall bool) []session.Extension {
 	payload := map[string]string{"text": strings.Repeat("word ", 160)} // ~200 tokens
 	m := Script(
 		Calls("", Call("c1", "echo", payload)),
@@ -463,7 +463,7 @@ func futileCompaction(c compact.Compactor, byCall bool) []session.Extension {
 		Calls("", Call("c4", "echo", payload)),
 		Reply("done"),
 	)
-	m.ByCall = byCall
+	m.ByCall = isByCall
 	m.ModelInfo.ContextWindow = 1000
 	m.Usage = ai.Usage{Input: 900, Output: 10}
 	section := ext(func(b *session.Builder) error { b.AddSection("rules", strings.Repeat("rule ", 80)); return nil })

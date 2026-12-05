@@ -25,9 +25,9 @@ func (f ext) Install(b *session.Builder) error { return f(b) }
 
 // counted returns a read-only, replay-safe tool named name that adds one to
 // *runs each time it runs; sequential tools are not read-only.
-func counted(name string, runs *atomic.Int32, sequential bool) Tool {
+func counted(name string, runs *atomic.Int32, isSequential bool) Tool {
 	t := Echo(name)
-	t.ToolSpec.Annotations.ReadOnly = !sequential
+	t.ToolSpec.Annotations.ReadOnly = !isSequential
 	echo := t.Fn
 	t.Fn = func(ctx context.Context, args json.RawMessage) agent.Result {
 		runs.Add(1)
@@ -75,14 +75,14 @@ func turn(t *testing.T, sess *session.Session, id string) (agent.Event, error) {
 func isFinal(t *testing.T, req ai.ChatRequest) bool {
 	t.Helper()
 	last := req.Messages[len(req.Messages)-1]
-	final := req.ToolChoice.Mode == ai.ToolChoiceNone
-	if prompted := last.Role == ai.RoleUser && last.Text() == limit.DefaultFinalPrompt; prompted != final {
-		t.Fatalf("tool choice %q, final prompt %v", req.ToolChoice.Mode, prompted)
+	isToolChoiceNone := req.ToolChoice.Mode == ai.ToolChoiceNone
+	if isPrompted := last.Role == ai.RoleUser && last.Text() == limit.DefaultFinalPrompt; isPrompted != isToolChoiceNone {
+		t.Fatalf("tool choice %q, final prompt %v", req.ToolChoice.Mode, isPrompted)
 	}
 	if len(req.Tools) == 0 {
 		t.Fatal("tool declarations dropped")
 	}
-	return final
+	return isToolChoiceNone
 }
 
 // finals returns which requests were last calls.
@@ -330,7 +330,7 @@ func TestCustomUsage(t *testing.T) {
 func hold(tool string) session.Extension {
 	return ext(func(b *session.Builder) error {
 		b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
-			if _, resumed := agent.ResumeFrom(ctx); resumed || call.Name != tool {
+			if _, isResumed := agent.ResumeFrom(ctx); isResumed || call.Name != tool {
 				return agent.Allow()
 			}
 			return agent.Verdict{Suspend: &agent.Suspend{Reason: "hold"}}
@@ -341,17 +341,17 @@ func hold(tool string) session.Extension {
 
 func TestResume(t *testing.T) {
 	tests := []struct {
-		name     string
-		maxTools int
-		reason   string
-		blocked  int
-		final    bool
+		name            string
+		maxTools        int
+		reason          string
+		blocked         int
+		isLastCallFinal bool
 	}{
 		// c2 counts c1 ahead of it; after the Resume, a new turn, c1 is
 		// counted once.
 		{name: "within the limit", maxTools: 3, reason: agent.ReasonStop},
 		{name: "counted once", maxTools: 2, reason: agent.ReasonStop},
-		{name: "past the limit", maxTools: 1, reason: limit.ReasonToolCalls, blocked: 1, final: true},
+		{name: "past the limit", maxTools: 1, reason: limit.ReasonToolCalls, blocked: 1, isLastCallFinal: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -381,7 +381,7 @@ func TestResume(t *testing.T) {
 			if n := blocked(sess.State()); n != tt.blocked {
 				t.Fatalf("%d calls blocked, want %d", n, tt.blocked)
 			}
-			if got := finals(t, m); !slices.Equal(got, []bool{false, tt.final}) {
+			if got := finals(t, m); !slices.Equal(got, []bool{false, tt.isLastCallFinal}) {
 				t.Fatalf("last calls = %v", got)
 			}
 		})
@@ -444,20 +444,20 @@ func TestToolTimeout(t *testing.T) {
 		return agent.TextResult("late but done")
 	}
 	tests := []struct {
-		name      string
-		readOnly  bool
-		fn        func(context.Context, json.RawMessage) agent.Result
-		text      string
-		isError   bool
-		ambiguous bool
+		name        string
+		isReadOnly  bool
+		fn          func(context.Context, json.RawMessage) agent.Result
+		text        string
+		isError     bool
+		isAmbiguous bool
 	}{
-		{name: "read-only", readOnly: true, fn: waits, text: "slow timed out after 10ms", isError: true},
+		{name: "read-only", isReadOnly: true, fn: waits, text: "slow timed out after 10ms", isError: true},
 		{
-			name:      "may change something",
-			fn:        waits,
-			text:      "slow timed out after 10ms; it may or may not have taken effect",
-			isError:   true,
-			ambiguous: true,
+			name:        "may change something",
+			fn:          waits,
+			text:        "slow timed out after 10ms; it may or may not have taken effect",
+			isError:     true,
+			isAmbiguous: true,
 		},
 		{name: "finished after the timeout", fn: late, text: "late but done"},
 	}
@@ -466,7 +466,7 @@ func TestToolTimeout(t *testing.T) {
 			slow := Tool{
 				ToolSpec: agent.ToolSpec{
 					Name: "slow", Schema: json.RawMessage(`{"type":"object"}`),
-					Annotations: agent.Annotations{ReadOnly: tt.readOnly},
+					Annotations: agent.Annotations{ReadOnly: tt.isReadOnly},
 				},
 				Fn: tt.fn,
 			}
@@ -480,7 +480,7 @@ func TestToolTimeout(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := sess.State().ToolResults("slow")[0].Result
-			if !strings.HasPrefix(r.Text(), tt.text) || r.IsError != tt.isError || agent.IsAmbiguous(r) != tt.ambiguous {
+			if !strings.HasPrefix(r.Text(), tt.text) || r.IsError != tt.isError || agent.IsAmbiguous(r) != tt.isAmbiguous {
 				t.Fatalf("result = %q, error %v, ambiguous %v", r.Text(), r.IsError, agent.IsAmbiguous(r))
 			}
 		})
@@ -497,9 +497,9 @@ func TestNegativeLimit(t *testing.T) {
 
 func TestRecoveryEquivalence(t *testing.T) {
 	scenarios := map[string]struct {
-		l          limit.Limit
-		responses  []Response
-		sequential bool
+		l            limit.Limit
+		responses    []Response
+		isSequential bool
 	}{
 		"model calls": {
 			l:         limit.Limit{MaxModelCalls: 3},
@@ -510,9 +510,9 @@ func TestRecoveryEquivalence(t *testing.T) {
 			responses: []Response{Calls("", echo("c1"), echo("c2"), echo("c3")), Calls("", echo("c4"))},
 		},
 		"tool calls in sequence": {
-			l:          limit.Limit{MaxToolCalls: 3},
-			responses:  []Response{Calls("", echo("c1"), echo("c2")), Calls("", echo("c3"), echo("c4")), Reply("done")},
-			sequential: true,
+			l:            limit.Limit{MaxToolCalls: 3},
+			responses:    []Response{Calls("", echo("c1"), echo("c2")), Calls("", echo("c3"), echo("c4")), Reply("done")},
+			isSequential: true,
 		},
 		"tokens": {
 			l:         limit.Limit{MaxTurnTokens: 150},
@@ -528,7 +528,7 @@ func TestRecoveryEquivalence(t *testing.T) {
 					var runs atomic.Int32
 					return []session.Extension{ext(func(b *session.Builder) error {
 						b.AddModel("m", m)
-						b.AddTool(counted("echo", &runs, sc.sequential))
+						b.AddTool(counted("echo", &runs, sc.isSequential))
 						return nil
 					}), sc.l}
 				},

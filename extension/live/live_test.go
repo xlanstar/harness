@@ -25,25 +25,25 @@ import (
 type clock struct{ timers []*timer }
 
 type timer struct {
-	f       func()
-	stopped bool
+	f         func()
+	isStopped bool
 }
 
 func (c *clock) after(_ time.Duration, f func()) func() bool {
 	t := &timer{f: f}
 	c.timers = append(c.timers, t)
 	return func() bool {
-		was := !t.stopped
-		t.stopped = true
-		return was
+		wasRunning := !t.isStopped
+		t.isStopped = true
+		return wasRunning
 	}
 }
 
 // fire runs the running timers, as when their window ends.
 func (c *clock) fire() {
 	for _, t := range c.timers {
-		if !t.stopped {
-			t.stopped = true
+		if !t.isStopped {
+			t.isStopped = true
 			t.f()
 		}
 	}
@@ -52,25 +52,25 @@ func (c *clock) fire() {
 func (c *clock) running() int {
 	var n int
 	for _, t := range c.timers {
-		if !t.stopped {
+		if !t.isStopped {
 			n++
 		}
 	}
 	return n
 }
 
-// recorder collects what is published; it drops everything when reject
+// recorder collects what is published; it drops everything when shouldReject
 // is set.
 type recorder struct {
-	mu     sync.Mutex
-	got    []agent.Event
-	reject bool
+	mu           sync.Mutex
+	got          []agent.Event
+	shouldReject bool
 }
 
 func (r *recorder) publish(ev agent.Event) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.reject {
+	if r.shouldReject {
 		return false
 	}
 	r.got = append(r.got, ev)
@@ -268,7 +268,7 @@ func TestFilter(t *testing.T) {
 }
 
 func TestDropped(t *testing.T) {
-	r := &recorder{reject: true}
+	r := &recorder{shouldReject: true}
 	b := &live.Bridge{Publish: r.publish}
 	emit, c := observe(b)
 	emit(text(1, "a"))
