@@ -155,7 +155,7 @@ func TestModel_Embed_errors(t *testing.T) {
 			if errors.Is(err, ai.ErrTransient) != tt.isTransient {
 				t.Errorf("transient = %v, want %v", errors.Is(err, ai.ErrTransient), tt.isTransient)
 			}
-			if billed := res.Usage.Input > 0; billed != tt.isBilled {
+			if isBilled := res.Usage.Input > 0; isBilled != tt.isBilled {
 				t.Errorf("usage = %+v, want billed %v", res.Usage, tt.isBilled)
 			}
 			if tt.status == 0 && *path != "" {
