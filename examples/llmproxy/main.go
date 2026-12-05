@@ -867,10 +867,9 @@ func totalTokens(u ai.Usage) int { return u.Input + u.CacheRead + u.CacheWrite +
 
 // record is one answered call, or a failed call that was billed: one of
 // Message, ClassifierResult, ImageResult and EmbeddingResult holds the
-// answer with the
-// provider, model and usage that answered, by the model's kind. The
-// answer's content is kept only for calls that can be answered again:
-// those with a key, which have RequestHash.
+// answer with the provider, model and usage that answered, by the model's
+// kind. The answer's content is kept only for calls that can be answered
+// again: those with a key, which have RequestHash.
 //
 // Image results are kept with their bytes, although they make the ledger
 // grow by megabytes per image: they are the most expensive calls to pay

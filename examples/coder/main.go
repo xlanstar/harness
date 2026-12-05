@@ -17,12 +17,11 @@
 // stops so that you can check before the agent goes on.
 //
 // Reading and searching are free; every write, edit and command waits for
-// your approval.
-// Answer y to allow the call, a to allow that tool for the rest of the
-// conversation, or anything else to decline: your answer is passed to the
-// agent as the reason. Approvals are durable: quit at the question (Ctrl-D)
-// and it is asked again when the program starts; an "a" is recorded in the
-// conversation, so it survives restarts too.
+// your approval. Answer y to allow the call, a to allow that tool for the
+// rest of the conversation, or anything else to decline: your answer is
+// passed to the agent as the reason. Approvals are durable: quit at the
+// question (Ctrl-D) and it is asked again when the program starts; an "a"
+// is recorded in the conversation, so it survives restarts too.
 //
 // The model can also run codemode scripts: JavaScript that chains, batches
 // and filters calls to the other tools, so that only what it prints enters
