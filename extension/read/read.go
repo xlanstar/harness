@@ -95,9 +95,9 @@ func (l local) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	return os.ReadFile(resolved) //nolint:gosec // G304: reading the model's path is this tool's purpose
 }
 
-// binarySniffLen is how much of a file is searched for a NUL byte to tell
+// binaryProbe is how much of a file is searched for a NUL byte to tell
 // binary from text.
-const binarySniffLen = 8000
+const binaryProbe = 8000
 
 type args struct {
 	Path   string `json:"path" jsonschema:"Path to the file to read (relative or absolute)"`
@@ -124,7 +124,7 @@ func run(env Env) tool.Func[args, agent.Result] {
 				{Type: ai.PartImage, MediaType: mt, Data: data},
 			}}, nil
 		}
-		if bytes.IndexByte(data[:min(len(data), binarySniffLen)], 0) >= 0 {
+		if bytes.IndexByte(data[:min(len(data), binaryProbe)], 0) >= 0 {
 			return agent.Result{}, fmt.Errorf("%s is a binary file", in.Path)
 		}
 		text, err := page(in, data)
