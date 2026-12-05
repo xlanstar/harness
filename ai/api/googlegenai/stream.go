@@ -42,7 +42,7 @@ type streamReader struct {
 func (r *streamReader) read(stream iter.Seq2[*genai.GenerateContentResponse, error]) {
 	for resp, err := range stream {
 		if err != nil {
-			r.yield(ai.Chunk{}, r.m.apiError(err, r.rec))
+			r.yield(ai.Chunk{}, r.m.wrapError(err, r.rec))
 			return
 		}
 		if !r.response(resp) {
@@ -173,11 +173,11 @@ func (r *streamReader) totalUsage() ai.Usage {
 	return u
 }
 
-// apiError wraps a request or stream error, marking context overflows and
+// wrapError wraps a request or stream error, marking context overflows and
 // transient failures. An error the API reported is an ai.APIError: an
 // error reply has the reply's status and Retry-After (rec); an error event
 // in a stream arrives in a 2xx reply, which is not the error's.
-func (m *Model) apiError(err error, rec *replyRecorder) error {
+func (m *Model) wrapError(err error, rec *replyRecorder) error {
 	msg := err.Error()
 	sdkErr, ok := errors.AsType[genai.APIError](err)
 	if !ok {

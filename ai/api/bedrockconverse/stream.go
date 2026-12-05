@@ -48,7 +48,7 @@ func (m *Model) readStream(stream *bedrockruntime.ConverseStreamEventStream, yie
 		}
 	}
 	if err := stream.Err(); err != nil {
-		yield(ai.Chunk{}, m.apiError(err))
+		yield(ai.Chunk{}, m.wrapError(err))
 		return
 	}
 	if !isStopped {
@@ -161,10 +161,10 @@ func (m *Model) stopReason(s types.StopReason) (ai.StopReason, error) {
 	return "", fmt.Errorf("%s: model stopped with %s", m.Provider, s)
 }
 
-// apiError wraps a request or stream error, marking context overflows and
+// wrapError wraps a request or stream error, marking context overflows and
 // transient failures. An error the service reported is an ai.APIError;
 // exceptions in the stream have no HTTP status.
-func (m *Model) apiError(err error) error {
+func (m *Model) wrapError(err error) error {
 	status, msg := 0, err.Error()
 	var resp interface{ HTTPResponse() *smithyhttp.Response }
 	hasResponse := errors.As(err, &resp) && resp.HTTPResponse() != nil && resp.HTTPResponse().Response != nil

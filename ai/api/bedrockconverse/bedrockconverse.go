@@ -189,7 +189,7 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 		}
 		out, err := client.ConverseStream(ctx, m.convert(req))
 		if err != nil {
-			yield(ai.Chunk{}, m.apiError(err))
+			yield(ai.Chunk{}, m.wrapError(err))
 			return
 		}
 		stream := out.GetStream()

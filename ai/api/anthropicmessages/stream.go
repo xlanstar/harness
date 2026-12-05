@@ -78,7 +78,7 @@ func (m *Model) readStream(stream *ssestream.Stream[sdk.MessageStreamEventUnion]
 		}
 	}
 	if err := stream.Err(); err != nil {
-		yield(ai.Chunk{}, m.apiError(err))
+		yield(ai.Chunk{}, m.wrapError(err))
 		return
 	}
 	yield(ai.Chunk{}, ai.ErrIncomplete)
@@ -171,11 +171,11 @@ func (m *Model) stopReason(s sdk.StopReason, details sdk.RefusalStopDetails) (ai
 	return "", fmt.Errorf("%s: unknown stop reason %q", m.Provider, s)
 }
 
-// apiError wraps a request or stream error, marking context overflows and
+// wrapError wraps a request or stream error, marking context overflows and
 // transient failures. An error the API reported is an ai.APIError; an
 // error event in a stream arrives with the stream's 2xx status, which is
 // not the error's.
-func (m *Model) apiError(err error) error {
+func (m *Model) wrapError(err error) error {
 	sdkErr, ok := errors.AsType[*sdk.Error](err)
 	if !ok {
 		msg := err.Error()
