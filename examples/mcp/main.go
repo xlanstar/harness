@@ -531,7 +531,7 @@ func (t *term) listTools(st session.State, specs []agent.ToolSpec) {
 			mark = "x " // blocked
 		case !t.approvalGate.Requires(s):
 			mark = "r " // read-only
-		case approval.Allowed(st, s.Name):
+		case approval.IsAllowed(st, s.Name):
 			mark = "a " // allowed for this conversation
 		}
 		t.printf("  %s%s  %s\n", mark, s.Name, oneLine(s.Description, 80))

@@ -136,7 +136,7 @@ func TestDeclineAndApprove(t *testing.T) {
 	if r := res["c2"]; r.IsError || runs.Load() != 1 {
 		t.Fatalf("c2 = %+v, runs = %d", r, runs.Load())
 	}
-	if approval.Allowed(sess.State(), "rm") {
+	if approval.IsAllowed(sess.State(), "rm") {
 		t.Fatal("rm allowed without Always")
 	}
 }
@@ -164,7 +164,7 @@ func TestAlways(t *testing.T) {
 		t.Fatalf("asked %d times; the second call of the batch is allowed by the first answer", asked)
 	}
 	run(t, sess)
-	if !approval.Allowed(sess.State(), "rm") {
+	if !approval.IsAllowed(sess.State(), "rm") {
 		t.Fatal("rm not allowed")
 	}
 	// Later calls run at once, also after a restart.
@@ -218,7 +218,7 @@ func TestRespondTo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !approval.Allowed(sess.State(), "rm") {
+	if !approval.IsAllowed(sess.State(), "rm") {
 		t.Fatal("rm not allowed")
 	}
 	if _, err := approval.RespondTo(sess.State(), "c1", approval.Decision{}); !errors.Is(err, approval.ErrNotWaiting) {

@@ -100,7 +100,7 @@ func (Gate) Rules() []string {
 // Install implements session.Extension.
 func (g Gate) Install(b *session.Builder) error {
 	b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
-		if !g.Requires(call.Spec) || Allowed(session.StateFrom(ctx), call.Name) {
+		if !g.Requires(call.Spec) || IsAllowed(session.StateFrom(ctx), call.Name) {
 			return agent.Allow()
 		}
 		payload, resumed := agent.ResumeFrom(ctx)
@@ -119,9 +119,9 @@ func (g Gate) Install(b *session.Builder) error {
 	return nil
 }
 
-// Allowed reports whether the tool is allowed for the rest of the
+// IsAllowed reports whether the tool is allowed for the rest of the
 // conversation.
-func Allowed(st session.State, tool string) bool {
+func IsAllowed(st session.State, tool string) bool {
 	for _, raw := range st.Custom(AllowType) {
 		var a allowance
 		if json.Unmarshal(raw, &a) == nil && a.Tool == tool {
@@ -186,7 +186,7 @@ type AskFunc func(ctx context.Context, call session.PendingCall) (Decision, erro
 func Answer(ctx context.Context, sess *session.Session, ask AskFunc) error {
 	for _, call := range Waiting(sess.State()) {
 		d := Decision{Approved: true}
-		if !Allowed(sess.State(), call.Name) {
+		if !IsAllowed(sess.State(), call.Name) {
 			var err error
 			if d, err = ask(ctx, call); err != nil {
 				return err
