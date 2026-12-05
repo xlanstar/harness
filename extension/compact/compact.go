@@ -173,7 +173,7 @@ func (c Compactor) beforeModel(ctx context.Context, p session.ModelPoint) []sess
 	}
 	isRecovering := p.Overflow != nil // the one chance to recover from an overflow
 	threshold := c.policy().threshold(window)
-	isDue := threshold > 0 && st.ContextTokens() > threshold && !failedInTurn(st)
+	isDue := threshold > 0 && st.ContextTokens() > threshold && !hasFailedInTurn(st)
 	if !isRecovering && !isDue {
 		return nil
 	}
@@ -228,9 +228,9 @@ func failureCustom(customType string, st session.State, err error, billed ai.Usa
 	return session.AppendCustom{Type: customType, Data: data, Usage: billed}
 }
 
-// failedInTurn reports whether an automatic compaction already failed in
+// hasFailedInTurn reports whether an automatic compaction already failed in
 // the current turn.
-func failedInTurn(st session.State) bool {
+func hasFailedInTurn(st session.State) bool {
 	for _, data := range st.Custom(FailedType) {
 		var failure Failure
 		if json.Unmarshal(data, &failure) == nil && failure.Turn == st.Turn.StartID {
