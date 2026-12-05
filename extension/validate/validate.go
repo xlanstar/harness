@@ -185,8 +185,10 @@ func lastAssistantIndex(msgs []ai.Message) int {
 func cutInARow(msgs []ai.Message) int {
 	var n int
 	for i := lastAssistantIndex(msgs); i >= 0; i-- {
-		switch m := msgs[i]; {
-		case m.Role == ai.RoleAssistant && m.StopReason == ai.StopLength && len(m.ToolCalls()) == 0:
+		m := msgs[i]
+		isCutReply := m.Role == ai.RoleAssistant && m.StopReason == ai.StopLength
+		switch {
+		case isCutReply && len(m.ToolCalls()) == 0:
 			n++
 		case isPrompt(m, continuePrompt):
 		default:

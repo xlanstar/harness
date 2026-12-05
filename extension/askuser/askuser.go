@@ -169,7 +169,8 @@ func suspend(q Question) agent.Result {
 func Waiting(st session.State) []session.PendingCall {
 	var out []session.PendingCall
 	for _, p := range st.Pending {
-		if p.Name == ToolName && p.Layer == agent.LayerTool && !p.Resumed {
+		isAskUserCall := p.Name == ToolName && p.Layer == agent.LayerTool
+		if isAskUserCall && !p.Resumed {
 			out = append(out, p)
 		}
 	}
