@@ -103,8 +103,8 @@ func (g Gate) Install(b *session.Builder) error {
 		if !g.Requires(call.Spec) || IsAllowed(session.StateFrom(ctx), call.Name) {
 			return agent.Allow()
 		}
-		payload, resumed := agent.ResumeFrom(ctx)
-		if !resumed {
+		payload, isResumed := agent.ResumeFrom(ctx)
+		if !isResumed {
 			return agent.Verdict{Suspend: &agent.Suspend{Reason: "needs approval"}}
 		}
 		var d Decision

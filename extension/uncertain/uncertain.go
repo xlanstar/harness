@@ -117,18 +117,18 @@ func (Stop) Install(b *session.Builder) error {
 type batch struct {
 	mu                 sync.Mutex
 	hasCheckedRecorded bool
-	tripped            bool
+	hasTripped         bool
 }
 
 func (b *batch) reset() {
 	b.mu.Lock()
-	b.hasCheckedRecorded, b.tripped = false, false
+	b.hasCheckedRecorded, b.hasTripped = false, false
 	b.mu.Unlock()
 }
 
 func (b *batch) trip() {
 	b.mu.Lock()
-	b.tripped = true
+	b.hasTripped = true
 	b.mu.Unlock()
 }
 
@@ -140,9 +140,9 @@ func (b *batch) isTripped(ctx context.Context) bool {
 	defer b.mu.Unlock()
 	if !b.hasCheckedRecorded {
 		b.hasCheckedRecorded = true
-		b.tripped = b.tripped || hasRecordedUncertain(session.StateFrom(ctx))
+		b.hasTripped = b.hasTripped || hasRecordedUncertain(session.StateFrom(ctx))
 	}
-	return b.tripped
+	return b.hasTripped
 }
 
 // hasRecordedUncertain reports whether a result already recorded for the

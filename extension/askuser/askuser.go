@@ -137,8 +137,8 @@ type answered struct {
 }
 
 func ask(ctx context.Context, q Question) (agent.Result, error) {
-	payload, resumed := agent.ResumeFrom(ctx)
-	if !resumed {
+	payload, isResumed := agent.ResumeFrom(ctx)
+	if !isResumed {
 		return suspend(q), nil
 	}
 	var r Reply

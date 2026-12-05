@@ -104,17 +104,17 @@ func (t Truncator) limits() (maxBytes, maxLines int) {
 // than starting an empty one.
 func measure(parts []ai.Part) (size, lines int) {
 	var newlines int
-	var endsWithNewline bool
+	var hasTrailingNewline bool
 	for _, p := range parts {
 		if p.Type != ai.PartText || p.Text == "" {
 			continue
 		}
 		size += len(p.Text)
 		newlines += strings.Count(p.Text, "\n")
-		endsWithNewline = p.Text[len(p.Text)-1] == '\n'
+		hasTrailingNewline = p.Text[len(p.Text)-1] == '\n'
 	}
 	lines = newlines
-	if !endsWithNewline {
+	if !hasTrailingNewline {
 		lines++
 	}
 	return size, lines
