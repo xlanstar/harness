@@ -349,9 +349,9 @@ func TestResume(t *testing.T) {
 	}{
 		// c2 counts c1 ahead of it; after the Resume, a new turn, c1 is
 		// counted once.
-		{"within the limit", 3, agent.ReasonStop, 0, false},
-		{"counted once", 2, agent.ReasonStop, 0, false},
-		{"past the limit", 1, limit.ReasonToolCalls, 1, true},
+		{name: "within the limit", maxTools: 3, reason: agent.ReasonStop},
+		{name: "counted once", maxTools: 2, reason: agent.ReasonStop},
+		{name: "past the limit", maxTools: 1, reason: limit.ReasonToolCalls, blocked: 1, final: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -451,9 +451,15 @@ func TestToolTimeout(t *testing.T) {
 		isError   bool
 		ambiguous bool
 	}{
-		{"read-only", true, waits, "slow timed out after 10ms", true, false},
-		{"may change something", false, waits, "slow timed out after 10ms; it may or may not have taken effect", true, true},
-		{"finished after the timeout", false, late, "late but done", false, false},
+		{name: "read-only", readOnly: true, fn: waits, text: "slow timed out after 10ms", isError: true},
+		{
+			name:      "may change something",
+			fn:        waits,
+			text:      "slow timed out after 10ms; it may or may not have taken effect",
+			isError:   true,
+			ambiguous: true,
+		},
+		{name: "finished after the timeout", fn: late, text: "late but done"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

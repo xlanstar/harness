@@ -68,8 +68,8 @@ func BenchmarkLimit_gate(b *testing.B) {
 			name string
 			id   string
 		}{
-			{"sequential", calls[len(calls)-1].ID},
-			{"nested", "nested"},
+			{name: "sequential", id: calls[len(calls)-1].ID},
+			{name: "nested", id: "nested"},
 		} {
 			b.Run(fmt.Sprintf("iterations=%d/%s", iterations, tc.name), func(b *testing.B) {
 				call := agent.Call{ID: tc.id, Name: "echo"}
