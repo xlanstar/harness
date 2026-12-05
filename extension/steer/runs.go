@@ -380,7 +380,8 @@ func (rs *Runs[K]) end(runCtx context.Context, key K, c *conversation, run *Run,
 
 // forgetIfIdleLocked forgets c once it has neither a run nor messages.
 func (rs *Runs[K]) forgetIfIdleLocked(key K, c *conversation) {
-	if c.run == nil && c.queue.Len() == 0 && rs.conversations[key] == c {
+	isIdle := c.run == nil && c.queue.Len() == 0
+	if isIdle && rs.conversations[key] == c {
 		delete(rs.conversations, key)
 	}
 }
