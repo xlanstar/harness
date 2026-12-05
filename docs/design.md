@@ -57,7 +57,14 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 怎麼選：自己持有歷史，或要從自己的紀錄恢復 → `session`（紀錄在別處時用自訂 Store）。歷史由上游持有、一個請求跑一個 Turn → `agent`。
 
-- **turn executor 放棄的**是 `session` 的一切：State、Command、壓縮、分支、從 Path 恢復（包括暫停後的 `Resume`：要接續就自己從紀錄組出 `agent.Start`），以及 4.7 的 hook 點，只剩 `agent.Hooks` 的三個安全點、Gate 與 middleware。官方 Extension 正逐一改為各自匯出不需要 `session` 的 Kernel 層元件（Gate、middleware、Observer、對 `agent` 型別的決策函式），寫死的選擇改成選項，`session.Extension` 只是把它們（加上真的需要 `session` 的 State、Command、`BeforeRun`）裝進 Builder 的薄包裝，預設與 session 的行為不變（第 9 章）。已提供：`uncertain`（`Skipper`、`Decide`，第 8 章）、`policy`（`Gate.Func`，9.3）、`toolresult`（`Truncator.Middleware`，9.2）、`limit`（`Budget`、`Limit.ToolMiddleware`，9.3）。原本就另外匯出 middleware 的：`analyzer`。其餘仍只以 `session.Extension` 提供。
+- **turn executor 放棄的**是 `session` 的一切：State、Command、壓縮、分支、從 Path 恢復（包括暫停後的 `Resume`：要接續就自己從紀錄組出 `agent.Start`），以及 4.7 的 hook 點，只剩 `agent.Hooks` 的三個安全點、Gate 與 middleware。官方 Extension 各自匯出不需要 `session` 的 Kernel 層元件（Gate、middleware、Observer、對 `agent` 型別的決策函式），寫死的選擇改成選項，`session.Extension` 只是把它們（加上真的需要 `session` 的 State、Command、`BeforeRun`）裝進 Builder 的薄包裝，預設與 session 的行為不變（第 9 章）。這樣提供的有五個：`uncertain`（`Skipper`、`Decide`，第 8 章）、`policy`（`Gate.Func`，9.3）、`toolresult`（`Truncator.Middleware`，9.2）、`limit`（`Budget`、`Limit.ToolMiddleware`，9.3）、`validate`（`Reply.Decide`，9.11）。原本就不需要 `session` 的：`analyzer`（`Analyzer.Middleware`）、`llmproxy`（`Models.Model` 等是 `ai` 的模型）。其餘只以 `session.Extension` 提供，因為它們做的就是 `session` 的事：
+  - `compact`：壓縮是 `BeforeModel` 寫入的 `Compaction` Step；turn executor 的歷史由上游壓縮（10.2）。
+  - `approval`、`askuser`：暫停的 call 由 `Resume` 等 Command 接續，「一律允許」是 Custom Step；turn executor 從自己的紀錄組出 `Start` 接續。
+  - `steer`：Queue 在安全點以 Steer、FollowUp 的 `Send` 送出，`Drive`、`Runs` 驅動 `session.Run`。
+  - `inject`：在 `OnInput` 把 context 寫成 Custom Step；它的 `Source` 不需要 `session`，turn executor 在 `PrepareModel` 呼叫即可。
+  - `rules`：`Collect` 從 `session.Extension` 收集規則、裝成 section；`Render` 不需要 `session`。
+  - `live`：合併 delta 的 `Bridge` 只以 Observer 裝進 Builder；`Hub` 不需要 `session`，turn executor 從 `Emit` 發布。
+  - `otelsession`：middleware 讀 `session.ModelInfoFrom`、`Run` 包住 `session.Run`；不經 `session` 時以 `ai/otelmodel` 追蹤模型呼叫。
 - **turn executor 必須提供的**：`Commit`，事實耐久之後才回傳（回傳 error 時 Loop 停下，之後不再記錄任何事實），回傳的 ID 就是工具的冪等鍵（4.3），同一個事實重試時要回傳同一個 ID；`StatusAborted` 之後，為還沒有結果的 call（包括暫停中的）記錄 aborted 結果，如同 session 的做法（10.1 第 8 項），否則歷史中的 tool call 沒有 result，下一次請求會被 provider 拒絕；歷史的組裝，`Hooks.PrepareModel` 組出每次的請求，模型呼叫的 `StepInfo` 也由它設定（4.3）；事件的轉譯，`Event` 會遺失（6.4），對外的耐久事件從自己記錄的事實衍生。
 - 除了 godoc 寫明的 API，它能依賴的只有 10.1 的 Loop 合約；為什麼支援這個入口見 10.2。測試用 `agent/agenttest`：`Recorder` 是記錄事實的 `Commit`，依序保存每個事實與呼叫時 ctx 的狀態、回傳固定的 ID，可以從第 N 次起失敗或在指定的事實取消；10.1 的合約測試也用它。不提供檢查 `Commit` 本身的 `CheckCommit`（對照 `sessiontest.CheckStore`）：不依後端就能檢查的只有「接受已取消的 ctx」，耐久與重試時回傳同一個 ID 都要看後端。不為它新增不經 `session` 的 State、Command 或 Step 種類（第 10 章）。
 - 完整的例子是 `examples/servicehost`：以 HTTP 接受上游組好的歷史、工具選擇與限制；`Commit` 把每個事實對應到固定幾種 journal 事件，fsync 之後才回傳，序號由 journal 指定，就是回傳的 ID 與工具的 `StepID`；寫入不受 run 的取消影響。`StatusAborted` 之後先為沒有結果的 call 記錄 aborted 結果，再記錄結束事件；失敗以 `ErrModelPanicked` 等標記分類。文字 delta 以 NDJSON 串流給 client，不寫入 journal。
@@ -441,7 +448,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 能力（模型、工具、section）以 Builder 註冊；介入流程只用 4.7 的 9 個 hook 點；Extension 狀態放在 Path 上（`Custom`、工具結果的 `Detail`）。
 
-**Kernel 層的元件**：官方 Extension 把不需要 `session` 的部分匯出成 `agent` 的型別（`GateFunc`、`ToolMiddleware`、`ModelMiddleware`、`Observer`，或對 `agent` 型別的決策函式），簽名不要求 `session` 的型別，turn executor 不經 Builder 就能組合（第 3 章列出已提供的）；寫死的選擇改成選項。`session.Extension` 只是把它們裝進 Builder 的薄包裝，預設與 session 的行為（Step、結束的 Reason）不變；只有真的需要 `session` 的部分（State、Command、`BeforeRun`）留在包裝裡。Extension 套件仍可 import `session`（第 3 章的分層）。
+**Kernel 層的元件**：官方 Extension 把不需要 `session` 的部分匯出成 `agent` 的型別（`GateFunc`、`ToolMiddleware`、`ModelMiddleware`、`Observer`，或對 `agent` 型別的決策函式），簽名不要求 `session` 的型別，turn executor 不經 Builder 就能組合（第 3 章列出哪些提供、哪些只能經 `session` 與原因）；寫死的選擇改成選項。`session.Extension` 只是把它們裝進 Builder 的薄包裝，預設與 session 的行為（Step、結束的 Reason）不變；只有真的需要 `session` 的部分（State、Command、`BeforeRun`）留在包裝裡。Extension 套件仍可 import `session`（第 3 章的分層）。
 
 **順序**：middleware 先註冊的在最外層；Gate 與其他 hook 依註冊順序執行。一個 Extension 只有一個位置，它所有的 hook 都依這個位置排序，所以「最先」「最後」這種絕對的要求會互相衝突（`otelsession` 要包住 `uncertain.Stop` 略過 call 的 WrapTool，`Stop` 其實只需要比寫入 Step 的 `AfterIteration` 早）。Extension 只說明相對的限制與原因，由組合根排出滿足全部限制的順序：
 
@@ -533,6 +540,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 
 - **`extension/todo`**：清單放在工具結果的 `Detail`，從 `State.ToolResults` 讀回（4.5）。
 - **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
+  - 不經 session 時，turn executor 在 `AfterIteration` 以它 context 的訊息（以這次的回覆結尾）呼叫 `Reply.Decide`：`OmitReply` 時把回覆移出 context，有 `Prompt` 就原文加成 user 訊息，再回傳 `Decision.Control`。計數只看訊息：提醒以全文相同的 user 訊息辨認，空回覆要已移出，所以以同樣的紀錄重建 Turn 得到同樣的決定；session 的 `Install` 把同一個 `Decision` 對應成原本的 Command。截斷的處理不另立選項：`MaxContinues` 已經選擇，預設 0 就是直接以 `ReasonLength` 結束；把截斷當成失敗的上游，由 executor 把 `End` 的 Reason 對應成失敗。
 - **`extension/steer`**：`Do(Send{ModeSteer | ModeFollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
   - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。`SealIfEmpty` 在同一個鎖內檢查並封住 Queue，之後 `Push` 回傳 `ErrSealed`；`PushReopen` 在同一個鎖內加入訊息並解封，回報解封前是否封住，同時送來的訊息只有一個得到 true、由它開始下一個驅動者。`Reopen` 同樣回報，給因其他原因（`Resume`、`Restore` 放回的訊息）開始的驅動者：得到 false 表示已有驅動者在跑。Queue 建立後就先封住，第一則訊息才會開始驅動者。伺服器用 `steer.Runs`（9.13），它把這些都做了。
   - **耐久**：選用的 `Journal` 依序記錄每個變動（加入、修改、移除），重啟後以 `Restore` 依加入順序放回，所以 Journal 要保存順序（例如序號欄位）。它在 Queue 的鎖內呼叫，安全點的 hook 等著同一個鎖，所以 `Add` 應是本機的附加寫入（WAL、同一個資料庫的 outbox），不是網路往返。訊息從加入一直保留到出現在對話中為止，重送的訊息以 Send ID 去重，不會寫入兩次。它只讓訊息耐久，不讓多個 process 共用同一個 Queue：在某個 instance 送出的訊息只經由那個 instance 的 Queue 進入 Run。
@@ -607,7 +615,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 
 ### 10.2 為什麼支援 turn executor，而不只讓 Store 可替換
 
-另一個做法是只支援 `session`，紀錄在別處的服務實作自己的 Store（6.5）。對一類服務這是錯配：紀錄是後端持有的 journal，序號由後端指定、事件種類固定；跨 Turn 的歷史由 controller 持有、自己壓縮；服務不在本機從 crash 恢復。`session` 的核心價值（持有歷史、從 Path 恢復、分支、壓縮）在那裡不是用不到，就是與上游的權威衝突，Store 只剩把 Step 包成不透明信封的轉接。它們要的是 Loop 與 Executor，以及「先記錄再前進」，而這與「等外部 ACK 再前進」相同。`agent` 本來就不碰 Store、只靠 `Commit`（第 3 章），所以正式支援它的代價只是 10.1 的承諾與測試，`session` 不變。
+另一個做法是只支援 `session`，紀錄在別處的服務實作自己的 Store（6.5）。對一類服務這是錯配：紀錄是後端持有的 journal，序號由後端指定、事件種類固定；跨 Turn 的歷史由 controller 持有、自己壓縮；服務不在本機從 crash 恢復。`session` 的核心價值（持有歷史、從 Path 恢復、分支、壓縮）在那裡不是用不到，就是與上游的權威衝突，Store 只剩把 Step 包成不透明信封的轉接。它們要的是 Loop 與 Executor，以及「先記錄再前進」，而這與「等外部 ACK 再前進」相同。`agent` 本來就不碰 Store、只靠 `Commit`（第 3 章），所以正式支援它的代價只是 10.1 的承諾與測試，`session` 不變。官方 Extension 的決定與 middleware 以不需要 `session` 的 Kernel 層元件提供給它（第 3 章列出），`session.Extension` 是包在外面的薄包裝，同樣不改變 `session`。
 
 DeepSeek Harness 只做對話執行環境這個角色：日誌是唯一的事實來源，持久化是可替換的 seam（[research/deepseek-harness-session.md](research/deepseek-harness-session.md)），對應我們的 `session` + Store。它沒有 turn executor 的入口，外部 journal 只能寫成持久化的 provider，也就是 6.5 的路。
 
@@ -627,5 +635,6 @@ DeepSeek Harness 只做對話執行環境這個角色：日誌是唯一的事實
 | 新增 `steer.Runs`（原本列為不做的 Host 生命週期） | 應用程式各自手寫同樣的登記、驅動 goroutine 與 Hub，也各自踩到結束與送訊息的競爭；它在 Kernel 外、只組合既有的 `Queue`、`Drive`、`Hub`，Kernel 只為並行工具開 goroutine、不持有 Session，都不變 |
 | Executor 選項 `Fallback`、`Validator`（`SetToolFallback`、`SetArgsValidator`），不新增 hook 點 | 未知工具與參數錯誤在 Gate 與 `ToolStarted` 之前就決定，Gate、`WrapTool` 都看不到這些 call，無法以既有 hook 點實作。晚綁定的工具需要它們走正常管線，需要完整 JSON Schema 的應用原本只能讓 spec 不帶 schema、在工具內驗證。兩者只取代固定的一步（未知工具的結果、子集驗證），不是可疊加的 chain，預設不變。只有沒註冊的名字交給 fallback（而不是「沒註冊或不在作用中」），因為停用與 Exposure 的限制不能被它繞過 |
 | 輔助模型呼叫經過 `WrapModel`（`AuxModel` + `Purpose`），不新增 hook 點 | 壓縮摘要等呼叫原本繞過 middleware：每個基礎設施 Extension 各自附上包裝、要應用程式手動疊，`WrapModel` 的 PII 遮罩不套用在送給摘要模型的對話，預算也擋不住。新 hook 點超出複雜度預算（第 10 章），且遮罩與預算必須能作用在這些呼叫上，不只是觀察；沿用同一條 chain，再以 `Purpose` 讓塑形 Agent context 的 middleware 放行 |
+| 官方 Extension 匯出不需要 `session` 的 Kernel 層元件，`session.Extension` 只是薄包裝（第 3 章、第 9 章） | turn executor 不經 Builder，只以 `session.Extension` 提供的決定（結果不明、預算、截斷）它只能重寫一份，行為會分岔。元件只用 `agent` 的型別，不新增 hook 點、Command 或 Step 種類，session 的 Step 與結束的 Reason 不變；做的就是 `session` 的事的 Extension 不拆（第 3 章列出原因） |
 | `ai/otelmodel`、`ai/aitest` 放在 `ai` 下 | 放置規則：只用 `ai` module 的服務（LLM Proxy）不裝框架也能追蹤與測試 |
 | provider adapter 用官方 SDK（沒有官方 Go SDK 的協定例外） | 不自行維護 HTTP/SSE 協定；SDK 會讀環境變數時，adapter 明確給每個設定，金鑰不會交給別的 provider |

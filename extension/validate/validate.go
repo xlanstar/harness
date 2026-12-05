@@ -10,8 +10,30 @@
 //
 // When the check gives up, the turn ends with ReasonLength or ReasonEmpty
 // as the reason of the Done event, so the application can tell the user.
-// A reply with tool calls is never checked: cut arguments already fail
-// validation and the model sees the error.
+// MaxContinues chooses what a cut reply does: 0, the default, ends the turn
+// at once. A reply with tool calls is never checked: cut arguments already
+// fail validation and the model sees the error.
+//
+// # Without session
+//
+// A turn executor, which runs agent.Loop itself (design doc chapter 3),
+// calls Reply.Decide in its AfterIteration with the messages of its
+// context, which end with the iteration's reply, applies the Decision to
+// that context and returns its Control. An executor whose upstream treats
+// such a turn as failed maps the Reason of the End to a failure itself.
+//
+//	// in its agent.Hooks, h.msgs being the messages PrepareModel sends and
+//	// h.check a validate.Reply{MaxContinues: 2}:
+//	func (h *hooks) AfterIteration(ctx context.Context, it agent.Iteration) (agent.Control, error) {
+//		d := h.check.Decide(h.msgs)
+//		if d.OmitReply {
+//			h.msgs = h.msgs[:len(h.msgs)-1] // the reply: it has no tool calls
+//		}
+//		if d.Prompt != "" {
+//			h.msgs = append(h.msgs, ai.UserText(d.Prompt))
+//		}
+//		return d.Control, nil
+//	}
 package validate
 
 import (
@@ -92,24 +114,13 @@ func (r Reply) Install(b *session.Builder) error {
 }
 
 func (r Reply) check(ctx context.Context, it session.Iteration) []session.Command {
-	msg := it.Assistant
-	if len(msg.ToolCalls()) > 0 {
-		return nil
-	}
-	msgs := session.StateFrom(ctx).Messages
+	d := r.Decide(session.StateFrom(ctx).Messages)
 	switch {
-	case msg.StopReason == ai.StopLength:
-		if cutInARow(msgs) > r.MaxContinues {
-			return []session.Command{session.End{Reason: ReasonLength}}
-		}
-		return []session.Command{
-			session.AppendCustom{Type: ContinueType, Content: agent.Text(continuePrompt)},
-			session.Continue{},
-		}
-	case isEmpty(msg):
-		if retriedInARow(msgs, lastAssistantIndex(msgs)-1) >= r.maxEmpty() {
-			return []session.Command{session.End{Reason: ReasonEmpty}}
-		}
+	case d.Control.End:
+		return []session.Command{session.End{Reason: d.Control.Reason}}
+	case !d.Control.Continue:
+		return nil
+	case d.OmitReply:
 		// The prompt is written first: once it is on the Path, a restart
 		// calls the model, as Continue does, and BeforeRun writes the
 		// EditContext if it is missing.
@@ -117,13 +128,67 @@ func (r Reply) check(ctx context.Context, it session.Iteration) []session.Comman
 			session.AppendCustom{
 				Type:    EmptyType,
 				Data:    agent.JSON(emptyRetry{Reply: it.AssistantID}),
-				Content: agent.Text(emptyPrompt),
+				Content: agent.Text(d.Prompt),
 			},
 			session.EditContext{Target: it.AssistantID, Omit: true},
 			session.Continue{},
 		}
 	}
-	return nil
+	return []session.Command{
+		session.AppendCustom{Type: ContinueType, Content: agent.Text(d.Prompt)},
+		session.Continue{},
+	}
+}
+
+// Decision is what to do after the model's reply, as Decide returns it.
+type Decision struct {
+	// Control is what an agent.Hooks AfterIteration returns: the zero
+	// Control when the reply passes, End with ReasonLength or ReasonEmpty
+	// when the check gives up, and Continue when the model is asked again.
+	Control agent.Control
+	// Prompt, set with Continue, is the text of the user message to add to
+	// the context before the model is called again.
+	Prompt string
+	// OmitReply, set with the empty-reply Prompt, leaves the reply out of
+	// the context from then on: a reply that is only thinking is not valid
+	// history for every provider.
+	OmitReply bool
+}
+
+// Decide checks the reply that msgs end with, as Install does after each
+// iteration, and returns what to do. msgs is the model's context: the
+// reply is its last assistant message, and the messages after it are
+// ignored. A reply with tool calls, and msgs without an assistant message,
+// pass.
+//
+// The counts come from msgs alone, so the decision is the same for a turn
+// rebuilt from its record. A prompt Decide asked for is counted when msgs
+// hold it as a user message whose text is exactly the Prompt, so add it
+// verbatim (ai.UserText(d.Prompt)). A reply Decide omitted must be left out
+// of msgs, or the empty replies are not seen as in a row and are retried
+// without limit.
+func (r Reply) Decide(msgs []ai.Message) Decision {
+	last := lastAssistantIndex(msgs)
+	if last < 0 {
+		return Decision{}
+	}
+	reply := msgs[last]
+	if len(reply.ToolCalls()) > 0 {
+		return Decision{}
+	}
+	switch {
+	case reply.StopReason == ai.StopLength:
+		if cutInARow(msgs) > r.MaxContinues {
+			return Decision{Control: agent.Control{End: true, Reason: ReasonLength}}
+		}
+		return Decision{Control: agent.Control{Continue: true}, Prompt: continuePrompt}
+	case isEmpty(reply):
+		if retriedInARow(msgs, last-1) >= r.maxEmpty() {
+			return Decision{Control: agent.Control{End: true, Reason: ReasonEmpty}}
+		}
+		return Decision{Control: agent.Control{Continue: true}, Prompt: emptyPrompt, OmitReply: true}
+	}
+	return Decision{}
 }
 
 // omitRetriedReply returns the EditContext a crash between the empty-reply

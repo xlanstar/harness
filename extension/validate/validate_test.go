@@ -1,10 +1,14 @@
 package validate_test
 
 import (
+	"context"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/agenttest"
 	"github.com/xlanstar/harness/ai"
 	. "github.com/xlanstar/harness/ai/aitest"
 	"github.com/xlanstar/harness/extension/validate"
@@ -93,8 +97,12 @@ func open(t *testing.T, m *Model, v validate.Reply) *session.Session {
 }
 
 func countPrompts(st session.State, substr string) int {
+	return countPromptMessages(st.Messages, substr)
+}
+
+func countPromptMessages(msgs []ai.Message, substr string) int {
 	var n int
-	for _, m := range st.Messages {
+	for _, m := range msgs {
 		if m.Role == ai.RoleUser && strings.Contains(m.Text(), substr) {
 			n++
 		}
@@ -229,6 +237,266 @@ func TestRecoveryEquivalence(t *testing.T) {
 				Extensions: newExts,
 				Inputs:     []session.Command{session.Send{ID: "u", Msg: ai.UserText("go")}},
 			})
+		})
+	}
+}
+
+func TestReply_Decide(t *testing.T) {
+	user := ai.UserText("go")
+	answer := ai.AssistantText("hello")
+	cutReply := ai.AssistantText("Once upon")
+	cutReply.StopReason = ai.StopLength
+	cutCall := ai.Message{
+		Role:       ai.RoleAssistant,
+		Content:    []ai.Part{{Type: ai.PartToolCall, ToolCall: &ai.ToolCall{ID: "c1", Name: "echo", Args: []byte(`{"te`)}}},
+		StopReason: ai.StopLength,
+	}
+	empty := ai.Message{
+		Role:       ai.RoleAssistant,
+		Content:    []ai.Part{{Type: ai.PartThinking, Text: "hmm", Signature: "sig"}},
+		StopReason: ai.StopEnd,
+	}
+	continuePrompt := ai.UserText(validate.Reply{MaxContinues: 1}.Decide([]ai.Message{user, cutReply}).Prompt)
+	emptyPrompt := ai.UserText(validate.Reply{}.Decide([]ai.Message{user, empty}).Prompt)
+	continues := validate.Decision{Control: agent.Control{Continue: true}, Prompt: continuePrompt.Text()}
+	retries := validate.Decision{Control: agent.Control{Continue: true}, Prompt: emptyPrompt.Text(), OmitReply: true}
+	endLength := validate.Decision{Control: agent.Control{End: true, Reason: validate.ReasonLength}}
+	endEmpty := validate.Decision{Control: agent.Control{End: true, Reason: validate.ReasonEmpty}}
+
+	tests := []struct {
+		name     string
+		v        validate.Reply
+		msgs     []ai.Message
+		expected validate.Decision
+	}{
+		{name: "no reply", v: validate.Reply{}, msgs: []ai.Message{user}},
+		{name: "answer", v: validate.Reply{}, msgs: []ai.Message{user, answer}},
+		{name: "cut tool call", v: validate.Reply{}, msgs: []ai.Message{user, cutCall}},
+		{name: "cut ends by default", v: validate.Reply{}, msgs: []ai.Message{user, cutReply}, expected: endLength},
+		{
+			name:     "cut continues",
+			v:        validate.Reply{MaxContinues: 1},
+			msgs:     []ai.Message{user, cutReply},
+			expected: continues,
+		},
+		{
+			name:     "cut gives up",
+			v:        validate.Reply{MaxContinues: 1},
+			msgs:     []ai.Message{user, cutReply, continuePrompt, cutReply},
+			expected: endLength,
+		},
+		{
+			name:     "other prompt starts the count again",
+			v:        validate.Reply{MaxContinues: 1},
+			msgs:     []ai.Message{user, cutReply, ai.UserText("go on"), cutReply},
+			expected: continues,
+		},
+		{
+			name:     "messages after the reply ignored",
+			v:        validate.Reply{MaxContinues: 1},
+			msgs:     []ai.Message{user, cutReply, ai.UserText("added by another hook")},
+			expected: continues,
+		},
+		{name: "empty retried", v: validate.Reply{}, msgs: []ai.Message{user, empty}, expected: retries},
+		{
+			name:     "empty gives up",
+			v:        validate.Reply{MaxEmpty: 1},
+			msgs:     []ai.Message{user, emptyPrompt, empty},
+			expected: endEmpty,
+		},
+		{name: "empty without retries", v: validate.Reply{MaxEmpty: -1}, msgs: []ai.Message{user, empty}, expected: endEmpty},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.v.Decide(tt.msgs); got != tt.expected {
+				t.Fatalf("Decide = %+v, want %+v", got, tt.expected)
+			}
+		})
+	}
+}
+
+// executorHooks are the agent.Hooks of a turn executor that holds its
+// context in msgs and checks its replies with Decide as the godoc says,
+// without package session.
+type executorHooks struct {
+	model agent.ModelFunc
+	tools []ai.ToolDecl
+	v     validate.Reply
+	msgs  []ai.Message
+}
+
+func (h *executorHooks) PrepareModel(context.Context, error) (agent.Prepared, error) {
+	return agent.Prepared{Request: ai.ChatRequest{Messages: slices.Clone(h.msgs), Tools: h.tools}, Model: h.model}, nil
+}
+
+func (h *executorHooks) AfterIteration(context.Context, agent.Iteration) (agent.Control, error) {
+	d := h.v.Decide(h.msgs)
+	if d.OmitReply {
+		h.msgs = h.msgs[:len(h.msgs)-1]
+	}
+	if d.Prompt != "" {
+		h.msgs = append(h.msgs, ai.UserText(d.Prompt))
+	}
+	return d.Control, nil
+}
+
+func (*executorHooks) BeforeSettle(context.Context) (agent.Control, error) {
+	return agent.Control{}, nil
+}
+
+// runExecutor runs a turn of a turn executor using v, recording its facts
+// in a Recorder and adding the recorded messages to its context.
+func runExecutor(t *testing.T, m *Model, v validate.Reply) agent.Outcome {
+	t.Helper()
+	exec, err := agent.NewExecutor([]agent.Tool{Echo("echo")}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decls []ai.ToolDecl
+	for _, spec := range exec.Specs() {
+		decls = append(decls, spec.Decl())
+	}
+	hooks := &executorHooks{model: m.Stream, tools: decls, v: v, msgs: []ai.Message{ai.UserText("go")}}
+	rec := &agenttest.Recorder{}
+	loop := agent.Loop{
+		Exec:  exec,
+		Hooks: hooks,
+		Commit: func(ctx context.Context, f agent.Fact) (string, error) {
+			id, err := rec.Commit(ctx, f)
+			if err == nil && (f.Kind == agent.FactAssistant || f.Kind == agent.FactToolResult) {
+				hooks.msgs = append(hooks.msgs, f.Message)
+			}
+			return id, err
+		},
+		Emit: func(agent.Event) {},
+	}
+	outcome, err := loop.Run(t.Context(), agent.Start{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return outcome
+}
+
+// requestOutline returns the role and text of every message of every
+// request, and the names of the tools called.
+func requestOutline(m *Model) [][]string {
+	var out [][]string
+	for _, req := range m.Requests() {
+		var msgs []string
+		for _, msg := range req.Messages {
+			line := string(msg.Role) + ": " + msg.Text()
+			var lineSb388 strings.Builder
+			for _, c := range msg.ToolCalls() {
+				lineSb388.WriteString(" call " + c.Name)
+			}
+			line += lineSb388.String()
+			msgs = append(msgs, line)
+		}
+		out = append(out, msgs)
+	}
+	return out
+}
+
+// TestReply_Decide_turnExecutor runs each turn once in a session and once
+// in a turn executor following Decide's godoc: the executor sends the same
+// requests and ends with the same reason.
+func TestReply_Decide_turnExecutor(t *testing.T) {
+	cutCall := func(req ai.ChatRequest) (ai.Message, error) {
+		msg, err := Calls("", Call("c1", "echo", `{"text":"hi"}`))(req)
+		msg.StopReason = ai.StopLength
+		return msg, err
+	}
+	emptyThenCut := func(req ai.ChatRequest) (ai.Message, error) {
+		if countPromptMessages(req.Messages, "reply was empty") > 0 {
+			return cut("a")(req)
+		}
+		return emptyThen(1, "")(req)
+	}
+	tests := []struct {
+		name      string
+		v         validate.Reply
+		responses func() []Response
+		reason    string
+		calls     int
+	}{
+		{
+			name:      "cut ends by default",
+			v:         validate.Reply{},
+			responses: func() []Response { return []Response{cut("Once upon")} },
+			reason:    validate.ReasonLength,
+			calls:     1,
+		},
+		{
+			name:      "cut continued",
+			v:         validate.Reply{MaxContinues: 2},
+			responses: func() []Response { return []Response{cut("Once upon"), Reply(" a time.")} },
+			reason:    agent.ReasonStop,
+			calls:     2,
+		},
+		{
+			name:      "cut gives up",
+			v:         validate.Reply{MaxContinues: 2},
+			responses: func() []Response { return []Response{cut("a"), cut("b"), cut("c")} },
+			reason:    validate.ReasonLength,
+			calls:     3,
+		},
+		{
+			name:      "cut tool call not checked",
+			v:         validate.Reply{},
+			responses: func() []Response { return []Response{cutCall, Reply("done")} },
+			reason:    agent.ReasonStop,
+			calls:     2,
+		},
+		{
+			name:      "empty retried",
+			v:         validate.Reply{},
+			responses: func() []Response { return []Response{emptyThen(2, "hello")} },
+			reason:    agent.ReasonStop,
+			calls:     3,
+		},
+		{
+			name:      "empty gives up",
+			v:         validate.Reply{},
+			responses: func() []Response { return []Response{emptyThen(9, "")} },
+			reason:    validate.ReasonEmpty,
+			calls:     validate.DefaultMaxEmpty + 1,
+		},
+		{
+			name:      "empty without retries",
+			v:         validate.Reply{MaxEmpty: -1},
+			responses: func() []Response { return []Response{emptyThen(9, "")} },
+			reason:    validate.ReasonEmpty,
+			calls:     1,
+		},
+		{
+			name:      "empty then cut",
+			v:         validate.Reply{MaxContinues: 1},
+			responses: func() []Response { return []Response{emptyThenCut, Reply("b")} },
+			reason:    agent.ReasonStop,
+			calls:     3,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sessionModel := Script(tt.responses()...)
+			sess := open(t, sessionModel, tt.v)
+			if ev := turn(t, sess, "u"); ev.Kind != agent.EventDone || ev.Reason != tt.reason {
+				t.Fatalf("session: last event = %v %q, want done %q", ev.Kind, ev.Reason, tt.reason)
+			}
+
+			executorModel := Script(tt.responses()...)
+			outcome := runExecutor(t, executorModel, tt.v)
+			if outcome.Status != agent.StatusSettled || outcome.Reason != tt.reason {
+				t.Fatalf("executor: outcome = %v %q, want settled %q", outcome.Status, outcome.Reason, tt.reason)
+			}
+
+			got, expected := requestOutline(executorModel), requestOutline(sessionModel)
+			if len(got) != tt.calls {
+				t.Fatalf("executor: %d model calls, want %d", len(got), tt.calls)
+			}
+			if !reflect.DeepEqual(got, expected) {
+				t.Fatalf("executor requests = %q, want the session's %q", got, expected)
+			}
 		})
 	}
 }
