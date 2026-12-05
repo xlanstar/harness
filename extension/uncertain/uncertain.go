@@ -16,10 +16,36 @@
 //			fmt.Println("a tool's outcome is unknown; check it before going on")
 //		}
 //	}
+//
+// # Without session
+//
+// A turn executor, which runs agent.Loop itself (design doc chapter 3),
+// uses the parts Stop installs: a Skipper skips the calls, and Decide tells
+// its AfterIteration how the turn ends. With ModeFailTurn the turn fails
+// instead: Loop.Run ends with agent.StatusFailed and an Outcome.Err
+// wrapping agent.ErrOutcomeUnknown.
+//
+//	skipper := &uncertain.Skipper{} // one per Loop.Run
+//	exec, err := agent.NewExecutor(tools, gates, []agent.ToolMiddleware{skipper.Middleware()})
+//	loop := agent.Loop{
+//		Exec: exec,
+//		Emit: func(ev agent.Event) {
+//			skipper.Observe(ctx, ev)
+//			// ...
+//		},
+//		// ...
+//	}
+//
+//	// in its agent.Hooks:
+//	func (h *hooks) AfterIteration(ctx context.Context, it agent.Iteration) (agent.Control, error) {
+//		h.skipper.Reset()
+//		return uncertain.Decide(it, uncertain.ModeFailTurn)
+//	}
 package uncertain
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -31,22 +57,158 @@ import (
 // Name is the extension name.
 const Name = "uncertain"
 
-// Reason is the reason of the Done event of a turn Stop ended.
+// Reason is the reason of the Done event of a turn Stop ended, and of the
+// agent.Control Decide returns with ModeEndTurn.
 const Reason = "outcome_unknown"
 
-// skippedResult is the result of a call Stop did not run. It is not
+// skippedResult is the result of a call Skipper did not run. It is not
 // ambiguous: the call certainly did not happen.
 const skippedResult = "not run: another call of this batch has an unknown outcome, so the turn ends here."
 
-// Stop is the extension that ends a turn at the first uncertain result.
+// Mode is how Decide ends a turn with an uncertain result. The zero value
+// is ModeEndTurn. Stop has no Mode: it always ends the turn.
+type Mode int
+
+// Modes of Decide.
+const (
+	// ModeEndTurn ends the turn with Reason, as Stop does.
+	ModeEndTurn Mode = iota
+	// ModeFailTurn fails the turn with an error wrapping
+	// agent.ErrOutcomeUnknown, for a turn executor whose upstream treats an
+	// unknown outcome as a failed turn.
+	ModeFailTurn
+)
+
+// Find returns the first uncertain result of the iteration, in the order
+// of its calls.
+func Find(it agent.Iteration) (agent.ToolResult, bool) {
+	i := slices.IndexFunc(it.Results, func(r agent.ToolResult) bool { return agent.IsAmbiguous(r.Result) })
+	if i < 0 {
+		return agent.ToolResult{}, false
+	}
+	return it.Results[i], true
+}
+
+// Decide returns what an agent.Hooks AfterIteration returns for it under
+// mode. For an iteration with an uncertain result, that is Control{End: true,
+// Reason: Reason} with ModeEndTurn, and an agent.FailTurn error wrapping
+// agent.ErrOutcomeUnknown with ModeFailTurn; for other iterations, the zero
+// Control and no error. It depends only on the recorded results, so the
+// decision is the same for a turn rebuilt from its record.
+//
+// While calls of the iteration are suspended (Iteration.Pending), it
+// returns the End control in either mode, so the turn suspends: a failed
+// turn would leave those calls without a result, which the Loop does not
+// record. Once they are resumed, the batch's iteration holds the uncertain
+// result again and Decide fails the turn then.
+func Decide(it agent.Iteration, mode Mode) (agent.Control, error) {
+	r, ok := Find(it)
+	switch {
+	case !ok:
+		return agent.Control{}, nil
+	case mode == ModeEndTurn || len(it.Pending) > 0:
+		return agent.Control{End: true, Reason: Reason}, nil
+	default:
+		return agent.Control{}, agent.FailTurn(
+			fmt.Errorf("%w: tool call %s (%s)", agent.ErrOutcomeUnknown, r.CallID, r.Name))
+	}
+}
+
+// Skipper skips the calls of a batch that have not reached their tool once
+// a call of the batch has an uncertain result: in a sequential batch the
+// calls after the uncertain one, in a parallel batch those still waiting
+// for a slot of the parallel limit. Each gets an error result, so the call
+// still has a ToolStarted but certainly did not run. It is the part of
+// Stop that needs no session.
 //
 // Calls already running are not cancelled: cancelling a call that is not
-// idempotent would make its outcome unknown too. Only calls that have not
-// reached their tool yet are skipped, with an error result: in a
-// sequential batch the calls after the uncertain one, in a parallel batch
-// those still waiting for a slot of SetMaxParallelTools. Nested calls
+// idempotent would make its outcome unknown too. Nested calls
 // (agent.ExecuteTool) and the calls of sub-agents belong to the call that
 // made them and are never skipped.
+//
+// Install Middleware as tool middleware, and call Observe with every event
+// synchronously, as agent.Loop's Emit or a session observer does: it learns
+// of the batch's results from EventToolDone, which comes before the next
+// call of the batch starts or a waiting one gets its slot. Call Reset after
+// each batch (in AfterIteration) and before each run, since a run that
+// ended inside a batch leaves the batch tripped; or use a new Skipper for
+// each run.
+//
+// The zero value is ready to use. A Skipper serves one run at a time, and
+// its methods may be called concurrently by the calls of a parallel batch.
+// It must not be copied after first use.
+type Skipper struct {
+	// HasRecordedUncertain, if set, reports whether a result recorded for
+	// the running batch before it started is uncertain: after a crash, or
+	// for a batch resumed after a pause. The first call of each batch that
+	// reaches Middleware asks it once, with its ctx; nil means none is. The
+	// other calls of the batch wait for its answer, so it must be quick and
+	// must not call the Skipper's methods.
+	HasRecordedUncertain func(ctx context.Context) bool
+
+	mu                 sync.Mutex
+	hasCheckedRecorded bool
+	hasTripped         bool
+}
+
+// Middleware is the tool middleware that skips the calls. It marks the
+// ctx of the calls it runs, so the nested calls they make pass through.
+func (s *Skipper) Middleware() agent.ToolMiddleware {
+	return func(next agent.ToolFunc) agent.ToolFunc {
+		return func(ctx context.Context, call agent.Call) agent.Result {
+			if ctx.Value(s) != nil { // inside a call of the batch
+				return next(ctx, call)
+			}
+			if s.isTripped(ctx) {
+				return agent.ErrorResult(skippedResult)
+			}
+			return next(context.WithValue(ctx, s, true), call)
+		}
+	}
+}
+
+// Observe is an agent.Observer that trips the batch at the first uncertain
+// result of its calls. EventToolDone carries the final result of every
+// call of the batch, including those recorded without running (a call
+// recovery finds uncertain); nested calls have a ParentCallID.
+func (s *Skipper) Observe(_ context.Context, ev agent.Event) {
+	isTopLevelResult := ev.Kind == agent.EventToolDone && ev.ParentCallID == "" && ev.Result != nil
+	if isTopLevelResult && agent.IsAmbiguous(*ev.Result) {
+		s.mu.Lock()
+		s.hasTripped = true
+		s.mu.Unlock()
+	}
+}
+
+// Reset forgets the batch, so the next one starts untripped and asks
+// HasRecordedUncertain again.
+func (s *Skipper) Reset() {
+	s.mu.Lock()
+	s.hasCheckedRecorded, s.hasTripped = false, false
+	s.mu.Unlock()
+}
+
+func (s *Skipper) isTripped(ctx context.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasCheckedRecorded {
+		s.hasCheckedRecorded = true
+		s.hasTripped = s.hasTripped || (s.HasRecordedUncertain != nil && s.HasRecordedUncertain(ctx))
+	}
+	return s.hasTripped
+}
+
+// Stop is the extension that ends a turn at the first uncertain result. It
+// installs a Skipper and ends the turn as Decide does with ModeEndTurn.
+//
+// It has no Mode and cannot fail the turn: a session hook ends a turn only
+// with End, which records a Reason and no error, while a failed turn
+// (Settled with session.ReasonError and its error) comes only from the
+// Loop, for a model error. Failing the next model call instead would first
+// run safe point ② and BeforeModel (writing queued messages, maybe
+// compacting), and End{Reason: session.ReasonError} would report a failure
+// without its error; a hook that fails the turn would need a new Command
+// (design doc chapter 10).
 //
 // Ending the turn depends only on the Path: AfterIteration looks at the
 // recorded results, so a turn recovered after a crash ends too. Register
@@ -56,15 +218,13 @@ const skippedResult = "not run: another call of this batch has an unknown outcom
 // only constraint: skipping works wherever its tool middleware is, and
 // extension/otelsession registered before it traces the skipped calls too.
 //
-// Skipping needs the results of the running batch too. Stop learns of
-// them from EventToolDone events and keeps that in memory, per session (each
-// Open installs its own) and reset when a Run starts and after each batch;
-// results recorded before the batch started (before a crash or a pause)
-// are read from the Path. Two limits: after a crash, a call recovery finds
-// uncertain in a parallel batch is recorded after the other calls ran, so
-// they are not skipped; and a crash right after a skipped call started
-// makes recovery record it as uncertain if it cannot be replayed, since
-// the kernel cannot tell it never ran.
+// Each Open installs its own Skipper, reset when a Run starts and after
+// each batch; results recorded before the batch started (before a crash or
+// a pause) are read from the Path. Two limits: after a crash, a call
+// recovery finds uncertain in a parallel batch is recorded after the other
+// calls ran, so they are not skipped; and a crash right after a skipped
+// call started makes recovery record it as uncertain if it cannot be
+// replayed, since the kernel cannot tell it never ran.
 type Stop struct{}
 
 var _ session.Extension = Stop{}
@@ -74,75 +234,23 @@ func (Stop) Name() string { return Name }
 
 // Install implements session.Extension.
 func (Stop) Install(b *session.Builder) error {
-	running := &batch{}
+	skipper := &Skipper{HasRecordedUncertain: func(ctx context.Context) bool {
+		return hasRecordedUncertain(session.StateFrom(ctx))
+	}}
 	b.BeforeRun(func(context.Context, session.RunInfo) []session.Command {
-		running.reset()
+		skipper.Reset()
 		return nil
 	})
-	b.WrapTool(func(next agent.ToolFunc) agent.ToolFunc {
-		return func(ctx context.Context, call agent.Call) agent.Result {
-			if ctx.Value(running) != nil { // inside a call of the batch
-				return next(ctx, call)
-			}
-			if running.isTripped(ctx) {
-				return agent.ErrorResult(skippedResult)
-			}
-			return next(context.WithValue(ctx, running, true), call)
-		}
-	})
-	// EventToolDone carries the final result of every call of the batch,
-	// including those the kernel records without running them (a call
-	// recovery finds uncertain). Observers get it before the next call
-	// starts or a waiting one gets its slot.
-	b.Observe(func(_ context.Context, ev agent.Event) {
-		isTopLevelResult := ev.Kind == agent.EventToolDone && ev.ParentCallID == "" && ev.Result != nil
-		if isTopLevelResult && agent.IsAmbiguous(*ev.Result) {
-			running.trip()
-		}
-	})
+	b.WrapTool(skipper.Middleware())
+	b.Observe(skipper.Observe)
 	b.AfterIteration(func(_ context.Context, it session.Iteration) []session.Command {
-		running.reset()
-		if slices.ContainsFunc(it.Results, func(r agent.ToolResult) bool { return agent.IsAmbiguous(r.Result) }) {
+		skipper.Reset()
+		if _, ok := Find(it); ok {
 			return []session.Command{session.End{Reason: Reason}}
 		}
 		return nil
 	})
 	return nil
-}
-
-// batch is what Stop knows about the batch running in its session. One
-// session runs at most one batch at a time, and each Open installs a new
-// Stop, so a batch value is never shared between sessions. Its address
-// is also the context key marking calls made inside a call it wraps.
-type batch struct {
-	mu                 sync.Mutex
-	hasCheckedRecorded bool
-	hasTripped         bool
-}
-
-func (b *batch) reset() {
-	b.mu.Lock()
-	b.hasCheckedRecorded, b.hasTripped = false, false
-	b.mu.Unlock()
-}
-
-func (b *batch) trip() {
-	b.mu.Lock()
-	b.hasTripped = true
-	b.mu.Unlock()
-}
-
-// isTripped reports whether a call of the batch is uncertain. The first
-// call reads the results recorded before the batch started (after a crash
-// or a pause) from the state in ctx.
-func (b *batch) isTripped(ctx context.Context) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.hasCheckedRecorded {
-		b.hasCheckedRecorded = true
-		b.hasTripped = b.hasTripped || hasRecordedUncertain(session.StateFrom(ctx))
-	}
-	return b.hasTripped
 }
 
 // hasRecordedUncertain reports whether a result already recorded for the

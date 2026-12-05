@@ -57,7 +57,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 怎麼選：自己持有歷史，或要從自己的紀錄恢復 → `session`（紀錄在別處時用自訂 Store）。歷史由上游持有、一個請求跑一個 Turn → `agent`。
 
-- **turn executor 放棄的**是 `session` 的一切：State、Command、壓縮、分支、從 Path 恢復（包括暫停後的 `Resume`：要接續就自己從紀錄組出 `agent.Start`），以及 4.7 的 hook 點，只剩 `agent.Hooks` 的三個安全點、Gate 與 middleware。官方 Extension 多半只以 `session.Extension` 提供（少數另外匯出 middleware，例如 `toolresult`、`analyzer`）；之後改為各自匯出不需要 `session` 的 Kernel 層元件（Gate、middleware），`session.Extension` 只是把它們裝進 Builder 的薄包裝（尚未提供）。
+- **turn executor 放棄的**是 `session` 的一切：State、Command、壓縮、分支、從 Path 恢復（包括暫停後的 `Resume`：要接續就自己從紀錄組出 `agent.Start`），以及 4.7 的 hook 點，只剩 `agent.Hooks` 的三個安全點、Gate 與 middleware。官方 Extension 正逐一改為各自匯出不需要 `session` 的 Kernel 層元件（Gate、middleware、Observer、對 `agent` 型別的決策函式），寫死的選擇改成選項，`session.Extension` 只是把它們（加上真的需要 `session` 的 State、Command、`BeforeRun`）裝進 Builder 的薄包裝，預設與 session 的行為不變（第 9 章）。已提供：`uncertain`（`Skipper`、`Decide`，第 8 章）。原本就另外匯出 middleware 的：`toolresult`、`analyzer`。其餘仍只以 `session.Extension` 提供。
 - **turn executor 必須提供的**：`Commit`，事實耐久之後才回傳（回傳 error 時 Loop 停下，之後不再記錄任何事實），回傳的 ID 就是工具的冪等鍵（4.3），同一個事實重試時要回傳同一個 ID；`StatusAborted` 之後，為還沒有結果的 call（包括暫停中的）記錄 aborted 結果，如同 session 的做法（10.1 第 8 項），否則歷史中的 tool call 沒有 result，下一次請求會被 provider 拒絕；歷史的組裝，`Hooks.PrepareModel` 組出每次的請求，模型呼叫的 `StepInfo` 也由它設定（4.3）；事件的轉譯，`Event` 會遺失（6.4），對外的耐久事件從自己記錄的事實衍生。
 - 除了 godoc 寫明的 API，它能依賴的只有 10.1 的 Loop 合約；為什麼支援這個入口見 10.2。測試用 `agent/agenttest`：`Recorder` 是記錄事實的 `Commit`，依序保存每個事實與呼叫時 ctx 的狀態、回傳固定的 ID，可以從第 N 次起失敗或在指定的事實取消；10.1 的合約測試也用它。不提供檢查 `Commit` 本身的 `CheckCommit`（對照 `sessiontest.CheckStore`）：不依後端就能檢查的只有「接受已取消的 ctx」，耐久與重試時回傳同一個 ID 都要看後端。不為它新增不經 `session` 的 State、Command 或 Step 種類（第 10 章）。
 - 完整的例子是 `examples/servicehost`：以 HTTP 接受上游組好的歷史、工具選擇與限制；`Commit` 把每個事實對應到固定幾種 journal 事件，fsync 之後才回傳，序號由 journal 指定，就是回傳的 ID 與工具的 `StepID`；寫入不受 run 的取消影響。`StatusAborted` 之後先為沒有結果的 call 記錄 aborted 結果，再記錄結束事件；失敗以 `ErrModelPanicked` 等標記分類。文字 delta 以 NDJSON 串流給 client，不寫入 journal。
@@ -426,6 +426,9 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 **結果不明就停下**：Kernel 只記錄結果不明（4.3、6.1），之後照常呼叫模型；模型可能把猜測當事實，或重做可能已發生的事。官方的 `extension/uncertain` 改為停下：同一批出現結果不明之後，還沒進入工具的 call 不執行（確定沒有執行，以錯誤結果記錄）；**已在執行的不取消**，因為取消非冪等的工具會製造更多不明的結果。`AfterIteration` 看到結果不明就回傳 `End`；結束只看 Path，crash 後同樣結束（須比在 `AfterIteration` 寫入 Step 的 Extension 先註冊，6.1）。
 
+- **不經 session**：`Stop` 是薄包裝，裝的是兩個不需要 `session` 的元件，turn executor（第 3 章）直接使用：`Skipper` 的 tool middleware 略過 call，它的 `Observe` 從 `EventToolDone` 得知結果不明；`Decide` 是 `AfterIteration` 的決定，只看 `Iteration` 記錄的結果。`Skipper` 每個 batch 之後、每次 Run 之前 `Reset`；batch 開始前已記錄的結果由 `HasRecordedUncertain` 回答：session 從 State 讀，turn executor 從自己的紀錄讀（例如 `Start.Batch`）。`Observe` 必須在 `Emit` 內同步呼叫：它依賴 `EventToolDone` 在下一個 call 開始、等待中的 call 拿到名額之前發出。這個時機不在 10.1 的合約內，是 harness 內部的依賴，由 `extension/uncertain` 的測試固定、與 Loop 一起改；嵌入者只依賴 `Skipper` 的合約。
+- **`Mode`**：`ModeEndTurn`（預設）以 `Reason` 結束 Turn；`ModeFailTurn` 讓 Turn 失敗：`Decide` 回傳 wrap `ErrOutcomeUnknown` 的 `FailTurn`，`Loop.Run` 以 `StatusFailed` 結束，給把結果不明當成失敗的上游。同一批有暫停中的 call 時兩種模式都回傳 `End`、Turn 先暫停：Loop 不為暫停中的 call 補結果（10.1 第 8 項），失敗會讓它們沒有 result；`Resume` 之後那一批的 Iteration 仍帶著結果不明，這時才失敗。**`Stop` 沒有 `Mode`，只能結束**：session 的 hook 只能以 `End` 結束 Turn，`Settled` 只有 Reason、沒有錯誤，失敗的 Turn（`Settled{Reason: "error"}` 帶錯誤）只來自 Loop 的模型錯誤。讓下一次模型呼叫失敗（如同 `limit.ErrExhausted`）會先執行安全點 ② 與 `BeforeModel`（寫入排隊的訊息、可能壓縮），`End{Reason: "error"}` 則回報了失敗卻沒有錯誤；從 hook 讓 Turn 失敗需要新的 Command，超出第 10 章的複雜度預算。
+
 **巢狀呼叫**：`agent.ExecuteTool` 走同一條「驗證 → Gate → WrapTool → Tool」，權限檢查不能被它繞過，沒有註冊的名字同樣交給 fallback；它不寫入 transcript，用量加總到外層工具的結果，不能暫停。同時發出的巢狀呼叫套用與同一批相同的並行規則：Gate 一次只跑一個（所以 Gate 不能再呼叫 `ExecuteTool`），不可並行的呼叫獨佔執行。並行上限**每一層各自計算**：共用一個上限時，佔住名額的外層呼叫會等不到自己的巢狀呼叫而死鎖；代價是全部的並行數可能超過上限。
 
 **Codemode**：`extension/codemode` 讓模型寫 JavaScript，經 `ExecuteTool` 呼叫其他工具，只有腳本的輸出進 context；配合 `ExposureDeferred` 可把大量工具留在工具清單之外。腳本的持久資料記在結果的 `Detail`、再轉成 Custom Step，所以跟著分支走、crash 後也在。
@@ -437,6 +440,8 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 ## 9. 擴充方式
 
 能力（模型、工具、section）以 Builder 註冊；介入流程只用 4.7 的 9 個 hook 點；Extension 狀態放在 Path 上（`Custom`、工具結果的 `Detail`）。
+
+**Kernel 層的元件**：官方 Extension 把不需要 `session` 的部分匯出成 `agent` 的型別（`GateFunc`、`ToolMiddleware`、`ModelMiddleware`、`Observer`，或對 `agent` 型別的決策函式），簽名不要求 `session` 的型別，turn executor 不經 Builder 就能組合（第 3 章列出已提供的）；寫死的選擇改成選項。`session.Extension` 只是把它們裝進 Builder 的薄包裝，預設與 session 的行為（Step、結束的 Reason）不變；只有真的需要 `session` 的部分（State、Command、`BeforeRun`）留在包裝裡。Extension 套件仍可 import `session`（第 3 章的分層）。
 
 **順序**：middleware 先註冊的在最外層；Gate 與其他 hook 依註冊順序執行。一個 Extension 只有一個位置，它所有的 hook 都依這個位置排序，所以「最先」「最後」這種絕對的要求會互相衝突（`otelsession` 要包住 `uncertain.Stop` 略過 call 的 WrapTool，`Stop` 其實只需要比寫入 Step 的 `AfterIteration` 早）。Extension 只說明相對的限制與原因，由組合根排出滿足全部限制的順序：
 
@@ -476,7 +481,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 - **完整 JSON Schema**：需要 `$ref`、`format`、`if/then/else` 時，以 `SetArgsValidator` 取代內建的子集（4.3）。工具的 `Schema` 仍原樣送給模型。
 - **`extension/mcp`**：請求送出後才逾時、取消或斷線時，server 可能已執行，結果記為不明（4.3）。
 - **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
-- **先記錄開始、再排隊**：`SetMaxParallelTools`（直接使用 `agent` 時是 `Loop.MaxParallelTools`）的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行（10.1 第 4 項）。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain.Stop` 也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
+- **先記錄開始、再排隊**：`SetMaxParallelTools`（直接使用 `agent` 時是 `Loop.MaxParallelTools`）的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行（10.1 第 4 項）。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain` 的 `Skipper`（`Stop`）也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
 
 ### 9.3 權限、審批、預算、遮罩
 

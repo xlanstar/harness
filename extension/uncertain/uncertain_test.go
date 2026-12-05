@@ -3,6 +3,7 @@ package uncertain_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/xlanstar/harness/agent"
+	"github.com/xlanstar/harness/agent/agenttest"
 	"github.com/xlanstar/harness/ai"
 	. "github.com/xlanstar/harness/ai/aitest"
 	"github.com/xlanstar/harness/extension/uncertain"
@@ -441,4 +443,352 @@ func TestRecoveryEquivalence(t *testing.T) {
 		Extensions: crashedExts,
 		Seed:       seed,
 	})
+}
+
+// executorHooks are the agent.Hooks of a turn executor using a Skipper and
+// Decide, without package session.
+type executorHooks struct {
+	model   agent.ModelFunc
+	skipper *uncertain.Skipper
+	mode    uncertain.Mode
+}
+
+func (h executorHooks) PrepareModel(context.Context, error) (agent.Prepared, error) {
+	return agent.Prepared{Model: h.model}, nil
+}
+
+func (h executorHooks) AfterIteration(_ context.Context, it agent.Iteration) (agent.Control, error) {
+	h.skipper.Reset()
+	return uncertain.Decide(it, h.mode)
+}
+
+func (executorHooks) BeforeSettle(context.Context) (agent.Control, error) {
+	return agent.Control{}, nil
+}
+
+// executorTurn is one agent.Loop run of a turn executor.
+type executorTurn struct {
+	model       *Model
+	tools       []agent.Tool
+	skipper     *uncertain.Skipper // nil: a new one
+	mode        uncertain.Mode
+	gates       []agent.NamedGate
+	start       agent.Start
+	maxParallel int
+}
+
+// run runs the turn, recording its facts in a Recorder.
+func (e executorTurn) run(t *testing.T) (agent.Outcome, *agenttest.Recorder) {
+	t.Helper()
+	skipper := e.skipper
+	if skipper == nil {
+		skipper = &uncertain.Skipper{}
+	}
+	exec, err := agent.NewExecutor(e.tools, e.gates, []agent.ToolMiddleware{skipper.Middleware()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.model.ByCall = true // the hooks send an empty request every time
+	rec := &agenttest.Recorder{}
+	loop := agent.Loop{
+		Exec:             exec,
+		Hooks:            executorHooks{model: e.model.Stream, skipper: skipper, mode: e.mode},
+		Commit:           rec.Commit,
+		Emit:             func(ev agent.Event) { skipper.Observe(t.Context(), ev) },
+		MaxParallelTools: e.maxParallel,
+	}
+	outcome, err := loop.Run(t.Context(), e.start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return outcome, rec
+}
+
+// recordedResults returns the tool results a Recorder recorded, by call ID.
+func recordedResults(rec *agenttest.Recorder) map[string]agent.Result {
+	out := map[string]agent.Result{}
+	for _, f := range rec.Facts() {
+		if f.Kind == agent.FactToolResult {
+			out[f.CallID] = agent.Result{Content: f.Message.Content, IsError: f.Message.IsError, Detail: f.Detail}
+		}
+	}
+	return out
+}
+
+func TestFind(t *testing.T) {
+	certain := agent.ToolResult{CallID: "c1", Result: agent.TextResult("ok")}
+	first := agent.ToolResult{CallID: "c2", Result: agent.AmbiguousResult()}
+	second := agent.ToolResult{CallID: "c3", Result: agent.AmbiguousResult()}
+	tests := []struct {
+		name    string
+		results []agent.ToolResult
+		// expected
+		callID string // empty: none found
+	}{
+		{name: "no results"},
+		{name: "certain results", results: []agent.ToolResult{certain}},
+		{name: "first uncertain one", results: []agent.ToolResult{certain, first, second}, callID: "c2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, ok := uncertain.Find(agent.Iteration{Results: tt.results})
+			if ok != (tt.callID != "") || r.CallID != tt.callID {
+				t.Fatalf("Find = %q, %v; want %q", r.CallID, ok, tt.callID)
+			}
+		})
+	}
+}
+
+func TestDecide(t *testing.T) {
+	uncertainIt := agent.Iteration{Results: []agent.ToolResult{
+		{CallID: "c1", Name: "read", Result: agent.TextResult("ok")},
+		{CallID: "c2", Name: "send", Result: agent.AmbiguousResult()},
+	}}
+	certainIt := agent.Iteration{Results: []agent.ToolResult{{CallID: "c1", Result: agent.TextResult("ok")}}}
+	tests := []struct {
+		name string
+		it   agent.Iteration
+		mode uncertain.Mode
+		// expected
+		ctrl     agent.Control
+		failText string // non-empty: Decide fails the turn with this text
+	}{
+		{name: "certain, end mode", it: certainIt, mode: uncertain.ModeEndTurn},
+		{name: "certain, fail mode", it: certainIt, mode: uncertain.ModeFailTurn},
+		{
+			name: "uncertain, end mode",
+			it:   uncertainIt,
+			mode: uncertain.ModeEndTurn,
+			ctrl: agent.Control{End: true, Reason: uncertain.Reason},
+		},
+		{
+			name:     "uncertain, fail mode",
+			it:       uncertainIt,
+			mode:     uncertain.ModeFailTurn,
+			failText: "agent: outcome unknown: tool call c2 (send)",
+		},
+		{
+			name: "uncertain with a suspended call, fail mode",
+			it:   agent.Iteration{Results: uncertainIt.Results, Pending: []string{"c3"}},
+			mode: uncertain.ModeFailTurn,
+			ctrl: agent.Control{End: true, Reason: uncertain.Reason},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl, err := uncertain.Decide(tt.it, tt.mode)
+			if ctrl != tt.ctrl {
+				t.Errorf("Control = %+v, want %+v", ctrl, tt.ctrl)
+			}
+			if tt.failText == "" {
+				if err != nil {
+					t.Errorf("error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.failText || !errors.Is(err, agent.ErrOutcomeUnknown) {
+				t.Errorf("error = %v, want %q wrapping agent.ErrOutcomeUnknown", err, tt.failText)
+			}
+		})
+	}
+}
+
+// TestSkipper_sequentialBatch runs Stop's sequential case through agent.Loop
+// without session, in both modes.
+func TestSkipper_sequentialBatch(t *testing.T) {
+	tests := []struct {
+		name string
+		mode uncertain.Mode
+		// expected
+		status agent.Status
+		reason string
+	}{
+		{name: "end turn", mode: uncertain.ModeEndTurn, status: agent.StatusSettled, reason: uncertain.Reason},
+		{name: "fail turn", mode: uncertain.ModeFailTurn, status: agent.StatusFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var reads, writes atomic.Int32
+			m := Script(
+				Calls("", Call("c1", "read", `{}`), Call("c2", "send", `{}`), Call("c3", "write", `{}`)),
+				Reply("never"),
+			)
+			outcome, rec := executorTurn{
+				model: m,
+				tools: []agent.Tool{counter("read", true, &reads), unsure("send", false), counter("write", false, &writes)},
+				mode:  tt.mode,
+			}.run(t)
+			if outcome.Status != tt.status || outcome.Reason != tt.reason {
+				t.Fatalf("outcome = %+v, want status %v reason %q", outcome, tt.status, tt.reason)
+			}
+			if tt.status == agent.StatusFailed && !errors.Is(outcome.Err, agent.ErrOutcomeUnknown) {
+				t.Fatalf("outcome error = %v, want agent.ErrOutcomeUnknown", outcome.Err)
+			}
+			// The skipped call still has its ToolStarted: middleware runs after it.
+			if got := agenttest.Outline(rec.Facts()); got != "A S0 R0 S1 R1 S2 R2" {
+				t.Fatalf("facts = %q", got)
+			}
+			res := recordedResults(rec)
+			if reads.Load() != 1 || !agent.IsAmbiguous(res["c2"]) || writes.Load() != 0 || !isSkipped(res["c3"]) {
+				t.Fatalf("reads = %d, writes = %d, results = %+v", reads.Load(), writes.Load(), res)
+			}
+			if n := len(m.Requests()); n != 1 {
+				t.Fatalf("model called %d times", n)
+			}
+		})
+	}
+}
+
+func TestSkipper_certainBatchGoesOn(t *testing.T) {
+	var runs atomic.Int32
+	m := Script(Calls("", Call("c1", "write", `{}`)), Reply("done"))
+	outcome, _ := executorTurn{
+		model: m,
+		tools: []agent.Tool{counter("write", false, &runs)},
+		mode:  uncertain.ModeFailTurn,
+	}.run(t)
+	if outcome.Status != agent.StatusSettled || outcome.Reason != agent.ReasonStop || runs.Load() != 1 {
+		t.Fatalf("outcome = %+v, runs = %d", outcome, runs.Load())
+	}
+	if n := len(m.Requests()); n != 2 {
+		t.Fatalf("model called %d times", n)
+	}
+}
+
+func TestSkipper_parallelWaitingCalls(t *testing.T) {
+	var runs atomic.Int32
+	m := Script(Calls("", Call("c1", "probe", `{}`), Call("c2", "read", `{}`), Call("c3", "read", `{}`)), Reply("never"))
+	outcome, rec := executorTurn{
+		model:       m,
+		tools:       []agent.Tool{unsure("probe", true), counter("read", true, &runs)},
+		maxParallel: 1,
+	}.run(t)
+	if outcome.Reason != uncertain.Reason {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	res := recordedResults(rec)
+	if runs.Load() != 0 || !isSkipped(res["c2"]) || !isSkipped(res["c3"]) {
+		t.Fatalf("runs = %d, results = %+v", runs.Load(), res)
+	}
+}
+
+// TestSkipper_suspendedCall checks that ModeFailTurn suspends a turn whose
+// batch has a suspended call, rather than failing it with that call left
+// without a result.
+func TestSkipper_suspendedCall(t *testing.T) {
+	approve := agent.NamedGate{Name: "approve", Fn: func(_ context.Context, call agent.Call) agent.Verdict {
+		if call.Name == "write" {
+			return agent.Verdict{Suspend: &agent.Suspend{Reason: "approve"}}
+		}
+		return agent.Allow()
+	}}
+	var writes atomic.Int32
+	m := Script(Calls("", Call("c1", "send", `{}`), Call("c2", "write", `{}`)), Reply("never"))
+	outcome, rec := executorTurn{
+		model: m,
+		tools: []agent.Tool{unsure("send", false), counter("write", false, &writes)},
+		gates: []agent.NamedGate{approve},
+		mode:  uncertain.ModeFailTurn,
+	}.run(t)
+	if outcome.Status != agent.StatusSuspended || !slices.Equal(outcome.Pending, []string{"c2"}) {
+		t.Fatalf("outcome = %+v, want suspended on c2", outcome)
+	}
+	if got := agenttest.Outline(rec.Facts()); got != "A P1 S0 R0" || writes.Load() != 0 {
+		t.Fatalf("facts = %q, writes = %d", got, writes.Load())
+	}
+}
+
+// TestSkipper_HasRecordedUncertain resumes a batch whose recorded result is
+// uncertain, as a turn executor does from its own record.
+func TestSkipper_HasRecordedUncertain(t *testing.T) {
+	msg := ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{
+		{Type: ai.PartToolCall, ToolCall: new(Call("c1", "send", `{}`))},
+		{Type: ai.PartToolCall, ToolCall: new(Call("c2", "write", `{}`))},
+	}}
+	tests := []struct {
+		name        string
+		hasRecorded bool // the turn executor sets HasRecordedUncertain
+		// expected
+		writes int32
+	}{
+		{name: "asked", hasRecorded: true, writes: 0},
+		{name: "not asked", hasRecorded: false, writes: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			batch := agent.NewBatch(msg, "a")
+			batch.Calls[0].Status = agent.CallDone
+			batch.Calls[0].Result = &agent.ToolResult{StepID: "r1", CallID: "c1", Name: "send", Result: agent.AmbiguousResult()}
+			skipper := &uncertain.Skipper{}
+			if tt.hasRecorded {
+				skipper.HasRecordedUncertain = func(context.Context) bool {
+					return slices.ContainsFunc(batch.Calls, func(bc agent.BatchCall) bool {
+						return bc.Result != nil && agent.IsAmbiguous(bc.Result.Result)
+					})
+				}
+			}
+			var writes atomic.Int32
+			m := Script(Reply("never"))
+			outcome, rec := executorTurn{
+				model:   m,
+				tools:   []agent.Tool{unsure("send", false), counter("write", false, &writes)},
+				skipper: skipper,
+				start:   agent.Start{Batch: batch},
+			}.run(t)
+			// Decide sees the recorded result either way.
+			if outcome.Reason != uncertain.Reason || len(m.Requests()) != 0 {
+				t.Fatalf("outcome = %+v, model calls = %d", outcome, len(m.Requests()))
+			}
+			if writes.Load() != tt.writes || isSkipped(recordedResults(rec)["c2"]) != tt.hasRecorded {
+				t.Fatalf("writes = %d, c2 = %+v", writes.Load(), recordedResults(rec)["c2"])
+			}
+		})
+	}
+}
+
+func TestSkipper_Observe(t *testing.T) {
+	ran := func(context.Context, agent.Call) agent.Result { return agent.TextResult("ran") }
+	ambiguous := agent.AmbiguousResult()
+	tests := []struct {
+		name   string
+		events []agent.Event
+		reset  bool
+		// expected
+		skipped bool
+	}{
+		{name: "nothing observed"},
+		{
+			name:    "uncertain result",
+			events:  []agent.Event{{Kind: agent.EventToolDone, CallID: "c1", Result: &ambiguous}},
+			skipped: true,
+		},
+		{
+			name:   "uncertain result, then reset",
+			events: []agent.Event{{Kind: agent.EventToolDone, CallID: "c1", Result: &ambiguous}},
+			reset:  true,
+		},
+		{
+			name:   "uncertain nested result",
+			events: []agent.Event{{Kind: agent.EventToolDone, CallID: "n1", ParentCallID: "c1", Result: &ambiguous}},
+		},
+		{
+			name:   "progress snapshot",
+			events: []agent.Event{{Kind: agent.EventToolUpdate, CallID: "c1", Result: &ambiguous}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			skipper := &uncertain.Skipper{}
+			for _, ev := range tt.events {
+				skipper.Observe(t.Context(), ev)
+			}
+			if tt.reset {
+				skipper.Reset()
+			}
+			res := skipper.Middleware()(ran)(t.Context(), agent.Call{ID: "c2", Name: "write"})
+			if isSkipped(res) != tt.skipped {
+				t.Fatalf("result = %+v, want skipped = %v", res, tt.skipped)
+			}
+		})
+	}
 }
