@@ -55,8 +55,11 @@ func globRegexp(p string, braces bool) string {
 	b.WriteString(`^`)
 	depth := 0 // open braces
 	for i := 0; i < len(p); i++ {
-		switch c := p[i]; {
-		case c == '*' && i+1 < len(p) && p[i+1] == '*':
+		c := p[i]
+		opensBrace := braces && c == '{'
+		inBraces := braces && depth > 0
+		switch {
+		case strings.HasPrefix(p[i:], "**"):
 			end := i + 2
 			whole := (i == 0 || p[i-1] == '/') && (end == len(p) || p[end] == '/')
 			switch {
@@ -84,12 +87,12 @@ func globRegexp(p string, braces bool) string {
 			}
 			b.WriteString(class)
 			i += n - 1
-		case braces && c == '{' && braceCloses(p[i:]):
+		case opensBrace && braceCloses(p[i:]):
 			b.WriteString(`(?:`)
 			depth++
-		case braces && c == ',' && depth > 0:
+		case inBraces && c == ',':
 			b.WriteString(`|`)
-		case braces && c == '}' && depth > 0:
+		case inBraces && c == '}':
 			b.WriteString(`)`)
 			depth--
 		default:
@@ -107,7 +110,8 @@ func charClass(p string) (string, int) {
 	i := 1
 	var b strings.Builder
 	b.WriteString(`[`)
-	if i < len(p) && (p[i] == '!' || p[i] == '^') {
+	isNegated := strings.HasPrefix(p[i:], "!") || strings.HasPrefix(p[i:], "^")
+	if isNegated {
 		b.WriteString(`^/`)
 		i++
 	}

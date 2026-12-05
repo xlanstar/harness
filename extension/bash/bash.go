@@ -166,7 +166,8 @@ func (t Tool) timeout(seconds int) time.Duration {
 		const maxSeconds = math.MaxInt64 / int64(time.Second)
 		limit = time.Duration(min(int64(seconds), maxSeconds)) * time.Second
 	}
-	if t.MaxTimeout > 0 && (limit == 0 || limit > t.MaxTimeout) {
+	exceedsMax := limit == 0 || limit > t.MaxTimeout
+	if t.MaxTimeout > 0 && exceedsMax {
 		limit = t.MaxTimeout
 	}
 	return limit

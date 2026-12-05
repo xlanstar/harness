@@ -207,6 +207,7 @@ func page(in args, data []byte) (string, error) {
 
 // imageType returns the media type of an image format models accept, or "".
 func imageType(b []byte) string {
+	isWebP := len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP"
 	switch {
 	case bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")):
 		return "image/png"
@@ -214,7 +215,7 @@ func imageType(b []byte) string {
 		return "image/jpeg"
 	case bytes.HasPrefix(b, []byte("GIF87a")), bytes.HasPrefix(b, []byte("GIF89a")):
 		return "image/gif"
-	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+	case isWebP:
 		return "image/webp"
 	}
 	return ""

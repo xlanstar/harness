@@ -200,7 +200,10 @@ const maxIgnoreFile = 1 << 20
 // readIgnoreFile returns no rules when the file cannot be read.
 func readIgnoreFile(file, add, strip string) []*ruleSet {
 	info, err := os.Stat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxIgnoreFile {
+	if err != nil {
+		return nil
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxIgnoreFile {
 		return nil
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // G304: an ignore file in the tree being walked
