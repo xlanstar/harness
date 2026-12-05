@@ -87,7 +87,7 @@ func TestChatRequest_Validate(t *testing.T) {
 	}
 }
 
-func TestRequest_Clone(t *testing.T) {
+func TestChatRequest_Clone(t *testing.T) {
 	tests := []struct {
 		name string
 		req  ChatRequest

@@ -36,9 +36,9 @@ func TestAccumulator(t *testing.T) {
 	}
 }
 
-// TestChunkHasContent checks that Accumulator adds a part exactly for the
+// TestChunk_HasContent checks that Accumulator adds a part exactly for the
 // chunks with content: wrappers that hold back metadata rely on it.
-func TestChunkHasContent(t *testing.T) {
+func TestChunk_HasContent(t *testing.T) {
 	for _, tc := range []struct {
 		c    Chunk
 		want bool

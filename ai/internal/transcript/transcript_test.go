@@ -163,7 +163,7 @@ func TestSplitErrorImages(t *testing.T) {
 	}
 }
 
-func TestMaxTokens(t *testing.T) {
+func TestClampMaxTokens(t *testing.T) {
 	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText(strings.Repeat("x", 400_000))}}
 	input := ai.EstimateTokens(req) // 100_004
 	for _, tc := range []struct{ window, max, want int }{
@@ -173,7 +173,7 @@ func TestMaxTokens(t *testing.T) {
 		{window: input + safetyTokens + minOutput - 1, max: 32000, want: 32000}, // no room: sent as is, to overflow
 	} {
 		if got := ClampMaxTokens(req, tc.window, tc.max); got != tc.want {
-			t.Errorf("MaxTokens(window %d, %d) = %d, want %d", tc.window, tc.max, got, tc.want)
+			t.Errorf("ClampMaxTokens(window %d, %d) = %d, want %d", tc.window, tc.max, got, tc.want)
 		}
 	}
 }

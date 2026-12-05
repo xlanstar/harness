@@ -105,7 +105,7 @@ func TestThinkingFor(t *testing.T) {
 	}
 }
 
-func TestThinkingFields(t *testing.T) {
+func TestThinking_Fields(t *testing.T) {
 	for _, tc := range []struct {
 		t    Thinking
 		want string
@@ -167,7 +167,7 @@ func TestSampling(t *testing.T) {
 	}
 }
 
-func TestFitMaxTokens(t *testing.T) {
+func TestThinking_FitMaxTokens(t *testing.T) {
 	for _, tc := range []struct {
 		thinking Thinking
 		in, want int
