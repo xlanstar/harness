@@ -53,7 +53,9 @@ const (
 	StatusFirst        Status = "first"         // no previous request
 	StatusAppend       Status = "append"        // same tools, previous messages kept: the prompt cache can be used
 	StatusToolsChanged Status = "tools_changed" // tool declarations changed: the cached prefix is lost
-	StatusRewritten    Status = "rewritten"     // earlier messages changed or dropped (compaction, ContextEdit, a transient change)
+	// StatusRewritten: earlier messages changed or dropped (compaction,
+	// ContextEdit, a transient change).
+	StatusRewritten Status = "rewritten"
 )
 
 // Record is one model call. Messages, Tools, Sections and Response are
@@ -61,7 +63,7 @@ const (
 // Recorder.Section.
 type Record struct {
 	Seq           int64         `json:"seq"`
-	Scope         string        `json:"scope,omitempty"` // the conversation (Analyzer.Scope); empty without one, as in older logs
+	Scope         string        `json:"scope,omitempty"` // Analyzer.Scope; empty without one, as in older logs
 	Label         string        `json:"label"`
 	Step          string        `json:"step,omitempty"`     // the step the call follows
 	ModelRef      string        `json:"modelRef,omitempty"` // the session's model ref; empty for auxiliary calls
@@ -72,7 +74,7 @@ type Record struct {
 	Thinking      ai.Thinking   `json:"thinking,omitempty"`
 	MaxTokens     int           `json:"maxTokens,omitempty"`
 	ToolChoice    ai.ToolChoice `json:"toolChoice,omitzero"`
-	CacheKey      string        `json:"cacheKey,omitempty"` // ai.ChatRequest.CacheKey, which partitions OpenAI's prompt cache
+	CacheKey      string        `json:"cacheKey,omitempty"` // ai.ChatRequest.CacheKey: partitions OpenAI's prompt cache
 	Messages      []string      `json:"messages,omitempty"`
 	Tools         []string      `json:"tools,omitempty"`
 	Sections      []string      `json:"sections,omitempty"` // the session's instructions, in order
@@ -592,7 +594,11 @@ func (r *Recorder) Load(rd io.Reader) error {
 func (r *Recorder) OpenLog(path string) (closeLog func() error, err error) {
 	// One descriptor reads and appends: O_APPEND writes at the end however
 	// far Load read.
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // G304: the caller chooses the path
+	f, err := os.OpenFile( //nolint:gosec // G304: the caller chooses the path
+		path,
+		os.O_RDWR|os.O_CREATE|os.O_APPEND,
+		0o600,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("analyzer: %w", err)
 	}

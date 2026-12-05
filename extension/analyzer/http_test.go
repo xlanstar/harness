@@ -20,8 +20,9 @@ import (
 func TestHandler(t *testing.T) {
 	rec := &analyzer.Recorder{}
 	m := auxModel(t, rec, "x", &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true})
+	hello := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}, Tools: []ai.ToolDecl{decl("a", "A")}}
 	for range 2 {
-		drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("hello")}, Tools: []ai.ToolDecl{decl("a", "A")}}))
+		drain(m.Stream(t.Context(), hello))
 	}
 	srv := httptest.NewServer(http.StripPrefix("/analyzer", rec.Handler()))
 	defer srv.Close()
@@ -63,7 +64,8 @@ func TestHandler(t *testing.T) {
 	}
 	var d analyzer.Detail
 	get("/analyzer/api/records/2", &d)
-	if len(d.Messages) != 1 || d.Messages[0].Parts[0].Text != "hello" || d.Tools[0].Name != "a" || d.Response.Parts[0].Text != "2" {
+	if len(d.Messages) != 1 || d.Messages[0].Parts[0].Text != "hello" ||
+		d.Tools[0].Name != "a" || d.Response.Parts[0].Text != "2" {
 		t.Fatalf("detail = %+v", d)
 	}
 	res := fetch("/analyzer/api/records/9")
@@ -91,13 +93,19 @@ func TestHandler_RecordsAfter(t *testing.T) {
 		{name: "negative lists all", after: "-5", expectedCode: http.StatusOK, expectedSeqs: []int64{1, 2}},
 		{name: "after the first", after: "1", expectedCode: http.StatusOK, expectedSeqs: []int64{2}},
 		{name: "after the last", after: "2", expectedCode: http.StatusOK, expectedSeqs: []int64{}},
-		{name: "after max int64", after: strconv.FormatInt(math.MaxInt64, 10), expectedCode: http.StatusOK, expectedSeqs: []int64{}},
+		{
+			name:         "after max int64",
+			after:        strconv.FormatInt(math.MaxInt64, 10),
+			expectedCode: http.StatusOK,
+			expectedSeqs: []int64{},
+		},
 		{name: "not a number", after: "x", expectedCode: http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/api/records?after="+tt.after, nil)
+			url := "http://localhost/api/records?after=" + tt.after
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 			res := httptest.NewRecorder()
 
 			handler.ServeHTTP(res, req)
@@ -126,8 +134,12 @@ func TestHandler_RecordsAfter(t *testing.T) {
 func TestHandler_RecordsScope(t *testing.T) {
 	var log strings.Builder
 	for seq, scope := range []string{"a", "b", "", "a"} {
-		line := fmt.Sprintf(`{"record":{"seq":%d,"scope":%q,"label":"agent","start":"2025-01-01T00:00:00Z","durationMs":1,"analysis":{"prefix":{"status":"first"}}}}`,
-			seq+1, scope)
+		line := fmt.Sprintf(
+			`{"record":{"seq":%d,"scope":%q,"label":"agent",`+
+				`"start":"2025-01-01T00:00:00Z","durationMs":1,"analysis":{"prefix":{"status":"first"}}}}`,
+			seq+1,
+			scope,
+		)
 		log.WriteString(line + "\n")
 	}
 	rec := &analyzer.Recorder{}

@@ -32,9 +32,12 @@ type ext func(b *session.Builder) error
 func (f ext) Install(b *session.Builder) error { return f(b) }
 
 func echo() agent.Tool {
-	return Tool{ToolSpec: agent.ToolSpec{Name: "echo", Description: "Echo the input."}, Fn: func(context.Context, json.RawMessage) agent.Result {
-		return agent.TextResult(strings.Repeat("result ", 50))
-	}}
+	return Tool{
+		ToolSpec: agent.ToolSpec{Name: "echo", Description: "Echo the input."},
+		Fn: func(context.Context, json.RawMessage) agent.Result {
+			return agent.TextResult(strings.Repeat("result ", 50))
+		},
+	}
 }
 
 func TestAnalyzerRecordsSessionCalls(t *testing.T) {
@@ -123,7 +126,8 @@ func TestAnalyzerRecordsSessionCalls(t *testing.T) {
 		t.Fatal("reloaded records differ")
 	}
 	d, ok := again.Detail(second.Seq)
-	if !ok || slices.Contains(d.Messages, nil) || slices.Contains(d.Tools, nil) || len(d.Sections) != 1 || d.Sections[0] == nil ||
+	if !ok || slices.Contains(d.Messages, nil) || slices.Contains(d.Tools, nil) ||
+		len(d.Sections) != 1 || d.Sections[0] == nil ||
 		d.Response == nil || d.Response.Parts[0].Text != "done" {
 		t.Fatalf("reloaded detail = %+v", d)
 	}
@@ -151,10 +155,13 @@ func TestModelRef(t *testing.T) {
 	sideModel := Script(Reply("aside"))
 	sideModel.ModelInfo.ContextWindow = 200
 	rec := &analyzer.Recorder{}
-	aside := Tool{ToolSpec: agent.ToolSpec{Name: "aside", Description: "Ask a side model."}, Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
-		drain(session.AuxModel(ctx, "side", sideModel).Stream(ctx, ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
-		return agent.TextResult("ok")
-	}}
+	aside := Tool{
+		ToolSpec: agent.ToolSpec{Name: "aside", Description: "Ask a side model."},
+		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+			drain(session.AuxModel(ctx, "side", sideModel).Stream(ctx, ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+			return agent.TextResult("ok")
+		},
+	}
 	sess, err := session.Open(t.Context(), memstore.New(), "",
 		ext(func(b *session.Builder) error {
 			b.AddModel("small", small)
@@ -320,7 +327,11 @@ func TestScopes(t *testing.T) {
 }
 
 func TestSections(t *testing.T) {
-	m := &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true, ModelInfo: ai.ModelInfo{Provider: "fake", ID: "fake-1"}}
+	m := &Model{
+		Responses: []Response{Reply("1"), Reply("2")},
+		ByCall:    true,
+		ModelInfo: ai.ModelInfo{Provider: "fake", ID: "fake-1"},
+	}
 	rec := &analyzer.Recorder{}
 	sess, err := session.Open(t.Context(), memstore.New(), "",
 		ext(func(b *session.Builder) error {
@@ -416,7 +427,8 @@ func TestSections(t *testing.T) {
 	}
 
 	// An auxiliary call does not carry the session's instructions.
-	drain(auxModel(t, rec, "compact", Script(Reply("summary"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+	auxReq := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}
+	drain(auxModel(t, rec, "compact", Script(Reply("summary"))).Stream(t.Context(), auxReq))
 	if r := rec.Records()[1]; r.Sections != nil || r.Analysis.Sections != nil {
 		t.Fatalf("auxiliary call sections = %+v", r)
 	}
@@ -485,7 +497,8 @@ func TestPrefixChanges(t *testing.T) {
 		t.Fatalf("tools changed = %+v", p)
 	}
 	p = call([]ai.ToolDecl{decl("c", "C"), decl("b", "B2")}, sys, u2, u3, u1)
-	if p.Status != analyzer.StatusToolsChanged || !p.ToolsMoved || len(p.ToolsAdded)+len(p.ToolsRemoved)+len(p.ToolsModified) != 0 {
+	if p.Status != analyzer.StatusToolsChanged || !p.ToolsMoved ||
+		len(p.ToolsAdded)+len(p.ToolsRemoved)+len(p.ToolsModified) != 0 {
 		t.Fatalf("tools moved = %+v", p)
 	}
 }
@@ -513,13 +526,16 @@ func (m slowModel) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.
 func TestCacheKeyAndGap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now().Add(-time.Hour)
-		oldLog := fmt.Sprintf(`{"record":{"seq":1,"label":"x","start":%q,"durationMs":1000,"analysis":{"prefix":{"status":"first"}}}}`+"\n",
-			start.Format(time.RFC3339Nano))
+		oldLog := fmt.Sprintf(
+			`{"record":{"seq":1,"label":"x","start":%q,"durationMs":1000,"analysis":{"prefix":{"status":"first"}}}}`+"\n",
+			start.Format(time.RFC3339Nano),
+		)
 		rec := &analyzer.Recorder{}
 		if err := rec.Load(strings.NewReader(oldLog)); err != nil {
 			t.Fatal(err)
 		}
-		m := auxModel(t, rec, "x", slowModel{ChatModel: &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true}, d: time.Second})
+		slow := slowModel{ChatModel: &Model{Responses: []Response{Reply("1"), Reply("2")}, ByCall: true}, d: time.Second}
+		m := auxModel(t, rec, "x", slow)
 		call := func(key string) analyzer.Record {
 			drain(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}, CacheKey: key}))
 			r := rec.Records()
@@ -530,7 +546,8 @@ func TestCacheKeyAndGap(t *testing.T) {
 		second := call("session-1")
 
 		loaded := rec.Records()[0]
-		if loaded.CacheKey != "" || loaded.Analysis.Prefix.GapMS != 0 || loaded.Analysis.Cache != (analyzer.CachePrediction{}) {
+		if loaded.CacheKey != "" || loaded.Analysis.Prefix.GapMS != 0 ||
+			loaded.Analysis.Cache != (analyzer.CachePrediction{}) {
 			t.Fatalf("loaded = %+v", loaded)
 		}
 		if first.CacheKey != "" || first.Analysis.Prefix.GapMS != (time.Hour-time.Second).Milliseconds() {
@@ -541,7 +558,8 @@ func TestCacheKeyAndGap(t *testing.T) {
 		}
 
 		// The first call of a label has no gap, whatever other labels did.
-		drain(auxModel(t, rec, "y", Script(Reply("ok"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
+		otherReq := ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}
+		drain(auxModel(t, rec, "y", Script(Reply("ok"))).Stream(t.Context(), otherReq))
 		if p := rec.Records()[3].Analysis.Prefix; p.Status != analyzer.StatusFirst || p.GapMS != 0 {
 			t.Fatalf("first of another label = %+v", p)
 		}
@@ -589,6 +607,7 @@ func TestCachePrediction(t *testing.T) {
 	t.Run("sources", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			rec := &analyzer.Recorder{}
+			otherTools := []ai.ToolDecl{decl("a", "A2")}
 			steps := []struct {
 				name     string
 				wait     time.Duration // before the call
@@ -625,7 +644,7 @@ func TestCachePrediction(t *testing.T) {
 				},
 				{
 					name:     "other tool declarations",
-					req:      request{scope: "a", model: "m1", key: "k", tools: []ai.ToolDecl{decl("a", "A2")}, msgs: []ai.Message{sys, a1}},
+					req:      request{scope: "a", model: "m1", key: "k", tools: otherTools, msgs: []ai.Message{sys, a1}},
 					usage:    read(0),
 					expected: analyzer.CachePrediction{Verdict: analyzer.CacheNoPrefix},
 				},
@@ -707,8 +726,9 @@ func TestCachePrediction(t *testing.T) {
 func TestErrorsAndAborts(t *testing.T) {
 	rec := &analyzer.Recorder{}
 	boom := errors.New("boom")
-	drain(auxModel(t, rec, "x", Script(Fail(boom))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}))
-	for _, err := range auxModel(t, rec, "x", Script(Reply("a long answer"))).Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}) {
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("a")}}
+	drain(auxModel(t, rec, "x", Script(Fail(boom))).Stream(t.Context(), req))
+	for _, err := range auxModel(t, rec, "x", Script(Reply("a long answer"))).Stream(t.Context(), req) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -795,7 +815,8 @@ func TestLoadAfterTornLine(t *testing.T) {
 // scopes load with an empty scope, so the next call without a scope is
 // compared with them and a call of a scope is not.
 func TestLoadLogWithoutScope(t *testing.T) {
-	oldLog := `{"record":{"seq":1,"label":"agent","start":"2025-01-01T00:00:00Z","durationMs":10,"analysis":{"prefix":{"status":"first"}}}}` + "\n"
+	oldLog := `{"record":{"seq":1,"label":"agent","start":"2025-01-01T00:00:00Z",` +
+		`"durationMs":10,"analysis":{"prefix":{"status":"first"}}}}` + "\n"
 	rec := &analyzer.Recorder{}
 	if err := rec.Load(strings.NewReader(oldLog)); err != nil {
 		t.Fatal(err)
@@ -917,7 +938,8 @@ func TestHashes(t *testing.T) {
 	tools := []ai.ToolDecl{decl("echo", "Echo <it>.")}
 
 	rec := &analyzer.Recorder{}
-	drain(auxModel(t, rec, "x", replyModel{reply: ai.AssistantText("ok")}).Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
+	m := auxModel(t, rec, "x", replyModel{reply: ai.AssistantText("ok")})
+	drain(m.Stream(t.Context(), ai.ChatRequest{Messages: msgs, Tools: tools}))
 	r := rec.Records()[0]
 
 	sent := answer

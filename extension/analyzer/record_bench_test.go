@@ -22,7 +22,8 @@ func benchConversation(n int) ([]ai.Message, []ai.ToolDecl) {
 			msgs = append(msgs, ai.UserText(fmt.Sprintf("Question %d: %s", i, strings.Repeat("what about this? ", 20))))
 		case 1:
 			call := Call(fmt.Sprintf("c%d", i), "read", map[string]any{"path": fmt.Sprintf("file%d.go", i)})
-			msgs = append(msgs, ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{ai.TextPart("Reading."), {Type: ai.PartToolCall, ToolCall: &call}}})
+			reading := []ai.Part{ai.TextPart("Reading."), {Type: ai.PartToolCall, ToolCall: &call}}
+			msgs = append(msgs, ai.Message{Role: ai.RoleAssistant, Content: reading})
 		default:
 			msgs = append(msgs, ai.Message{
 				Role:       ai.RoleTool,
@@ -37,7 +38,8 @@ func benchConversation(n int) ([]ai.Message, []ai.ToolDecl) {
 		tools[i] = ai.ToolDecl{
 			Name:        fmt.Sprintf("tool%d", i),
 			Description: strings.Repeat("Does something useful. ", 5),
-			Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"The file."}},"required":["path"]}`),
+			Schema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"The file."}},` +
+				`"required":["path"]}`),
 		}
 	}
 	return msgs, tools
