@@ -49,9 +49,9 @@ func (d delegate) Call(ctx context.Context, args json.RawMessage) agent.Result {
 func TestSubAgent(t *testing.T) {
 	childModel := Script(Calls("", Call("k1", "danger", `{}`)), Reply("child done"))
 	childModel.Usage = ai.Usage{Output: 2}
-	var dangerRan bool
+	var hasDangerRun bool
 	danger := Tool{ToolSpec: agent.ToolSpec{Name: "danger"}, Fn: func(context.Context, json.RawMessage) agent.Result {
-		dangerRan = true
+		hasDangerRun = true
 		return agent.TextResult("boom")
 	}}
 	noDanger := ext(func(b *session.Builder) error {
@@ -71,7 +71,7 @@ func TestSubAgent(t *testing.T) {
 	if e := last(drain(t, sess)); e.Text != "parent done" {
 		t.Fatalf("last = %+v", e)
 	}
-	if dangerRan {
+	if hasDangerRun {
 		t.Fatal("parent gate not applied to the sub-agent")
 	}
 	if got := sess.State().Messages[3].Text(); got != "child done" {

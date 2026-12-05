@@ -44,25 +44,25 @@ type State struct {
 	Turn     TurnStats // the current turn, or the last one until the next starts
 	Settled  bool
 
-	loadout           *Loadout // what the model last saw
-	entries           []entry
-	results           []agent.ToolResult         // every tool result on the Path, in write order
-	toolCalls         []*agent.BatchCall         // every tool call on the Path, in order; shared with the projector
-	contextEdits      map[string]ContextEditBody // by target step ID
-	customs           []customRecord
-	lastUserText      string
-	lastAnswer        string
-	summary           string
-	compactionID      string // last Compaction step
-	usageAnchorID     string // last assistant message that reported usage
-	usageAnchorTokens int    // context tokens reported by usageAnchorID
-	sendIDs           map[string]bool
-	batch             *agent.Batch     // unfinished calls of the last assistant message
-	endedIteration    *agent.Iteration // iteration that ended exactly at Head
-	lastRole          ai.Role          // role of the last conversation entry
-	batchTerminated   bool             // the last complete batch terminated
-	failure           string           // model error that ended the turn, not settled yet
-	outcome           *SettledBody     // body of the last Settled step while Settled
+	loadout               *Loadout // what the model last saw
+	entries               []entry
+	results               []agent.ToolResult         // every tool result on the Path, in write order
+	toolCalls             []*agent.BatchCall         // every tool call on the Path, in order; shared with the projector
+	contextEdits          map[string]ContextEditBody // by target step ID
+	customs               []customRecord
+	lastUserText          string
+	lastAnswer            string
+	summary               string
+	compactionID          string // last Compaction step
+	usageAnchorID         string // last assistant message that reported usage
+	usageAnchorTokens     int    // context tokens reported by usageAnchorID
+	sendIDs               map[string]bool
+	batch                 *agent.Batch     // unfinished calls of the last assistant message
+	endedIteration        *agent.Iteration // iteration that ended exactly at Head
+	lastRole              ai.Role          // role of the last conversation entry
+	isLastBatchTerminated bool             // the last complete batch terminated
+	failure               string           // model error that ended the turn, not settled yet
+	outcome               *SettledBody     // body of the last Settled step while Settled
 }
 
 // TurnStats counts what happened in a turn. A turn starts at the first user
@@ -189,12 +189,12 @@ type entry struct {
 type trackedCall struct {
 	// batchCall is shared with the States built since it was set, so it is
 	// replaced (changeCall), never changed in place.
-	batchCall *agent.BatchCall
-	setAt     int // projector.statesBuilt when batchCall was set
-	reason    string
-	token     string
-	detail    json.RawMessage
-	terminate bool
+	batchCall     *agent.BatchCall
+	setAt         int // projector.statesBuilt when batchCall was set
+	reason        string
+	token         string
+	detail        json.RawMessage
+	isTerminating bool
 }
 
 // Project folds a Path into State. It is a pure function.
@@ -203,39 +203,39 @@ func Project(path []Step, defaults Defaults) State {
 }
 
 type projector struct {
-	head              string
-	entries           []entry // shared with States and rendered: appended to or replaced, never changed in place
-	results           []agent.ToolResult
-	loadout           *Loadout
-	model             string
-	thinking          ai.Thinking
-	sections          []Section
-	tools             []string
-	contextEdits      map[string]ContextEditBody
-	usage             ai.Usage
-	settled           bool
-	outcome           *SettledBody // body of the last Settled step; read only while settled
-	customs           []customRecord
-	lastUserText      string
-	lastAnswer        string
-	summary           string
-	compactionID      string
-	usageAnchorID     string
-	usageAnchorTokens int
-	sendIDs           map[string]bool
-	calls             map[string]*trackedCall // by call ID
-	callOrder         []*trackedCall          // every call, in order: an ID reused by a later message keeps both
-	batchAssistant    ai.Message              // last assistant message with tool calls
-	batchAssistantID  string                  // empty: the last assistant message had no tool calls
-	batchCallIDs      []string                // call IDs of batchAssistant, in order
-	lastAssistant     *entry
-	endsIteration     bool // the step applied last ended an iteration
-	batchTerminated   bool
-	failure           string
-	turn              TurnStats
-	isBetweenTurns    bool // the last turn stopped; the next input starts a new one
-	rendered          renderedContext
-	statesBuilt       int // a trackedCall.batchCall set before the last State may be shared with it
+	head                  string
+	entries               []entry // shared with States and rendered: appended to or replaced, never changed in place
+	results               []agent.ToolResult
+	loadout               *Loadout
+	model                 string
+	thinking              ai.Thinking
+	sections              []Section
+	tools                 []string
+	contextEdits          map[string]ContextEditBody
+	usage                 ai.Usage
+	isSettled             bool
+	outcome               *SettledBody // body of the last Settled step; read only while settled
+	customs               []customRecord
+	lastUserText          string
+	lastAnswer            string
+	summary               string
+	compactionID          string
+	usageAnchorID         string
+	usageAnchorTokens     int
+	sendIDs               map[string]bool
+	calls                 map[string]*trackedCall // by call ID
+	callOrder             []*trackedCall          // every call, in order: an ID reused by a later message keeps both
+	batchAssistant        ai.Message              // last assistant message with tool calls
+	batchAssistantID      string                  // empty: the last assistant message had no tool calls
+	batchCallIDs          []string                // call IDs of batchAssistant, in order
+	lastAssistant         *entry
+	isAtIterationEnd      bool // the step applied last ended an iteration
+	isLastBatchTerminated bool
+	failure               string
+	turn                  TurnStats
+	isBetweenTurns        bool // the last turn stopped; the next input starts a new one
+	rendered              renderedContext
+	statesBuilt           int // a trackedCall.batchCall set before the last State may be shared with it
 }
 
 // renderedContext is the context as state last rendered it from entries,
@@ -276,7 +276,7 @@ func decodeStep[T StepBody](step Step) (T, bool) {
 
 func (p *projector) apply(step Step) {
 	p.head = step.ID
-	p.endsIteration = false
+	p.isAtIterationEnd = false
 	switch step.Kind {
 	case KindMessage:
 		if body, ok := step.Message(); ok {
@@ -325,7 +325,7 @@ func (p *projector) apply(step Step) {
 			})
 		}
 	case KindSettled:
-		p.settled = true
+		p.isSettled = true
 		p.outcome = nil
 		if body, ok := step.Settled(); ok {
 			p.outcome = &body
@@ -400,7 +400,7 @@ func (p *projector) applyResume(id string, body ResumeBody) {
 	batchCall.Status = agent.CallResumed
 	batchCall.Resumed = true
 	batchCall.Payload = body.Payload
-	p.settled = false
+	p.isSettled = false
 	p.startTurn(id)
 }
 
@@ -449,7 +449,7 @@ func (p *projector) applyUserMessage(id string, body MessageBody) {
 	if body.SendID != "" {
 		p.sendIDs[body.SendID] = true
 	}
-	p.settled = false
+	p.isSettled = false
 	p.failure = ""
 	p.startTurn(id)
 }
@@ -460,7 +460,7 @@ func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 	p.entries = append(p.entries, assistant)
 	p.lastAssistant = &assistant
 	p.lastAnswer = msg.Text()
-	p.settled = false
+	p.isSettled = false
 	p.failure = ""
 	if msg.StopReason == ai.StopError {
 		p.failure = body.Error
@@ -481,8 +481,8 @@ func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 	}
 	if len(toolCalls) == 0 {
 		p.batchAssistantID = ""
-		p.endsIteration = true
-		p.batchTerminated = false
+		p.isAtIterationEnd = true
+		p.isLastBatchTerminated = false
 	}
 }
 
@@ -516,13 +516,13 @@ func (p *projector) applyToolResult(id string, body MessageBody) {
 	batchCall := p.changeCall(call)
 	batchCall.Status = agent.CallDone
 	batchCall.Result = &result
-	call.terminate = body.Terminate
+	call.isTerminating = body.Terminate
 	if p.batchAssistantID == "" {
 		return
 	}
 	if p.isBatchComplete() {
-		p.endsIteration = true
-		p.batchTerminated = p.isBatchTerminating()
+		p.isAtIterationEnd = true
+		p.isLastBatchTerminated = p.isBatchTerminating()
 	}
 	p.stopTurnIfSuspended()
 }
@@ -574,7 +574,7 @@ func (p *projector) isBatchComplete() bool {
 
 func (p *projector) isBatchTerminating() bool {
 	for _, callID := range p.batchCallIDs {
-		if !p.calls[callID].terminate {
+		if !p.calls[callID].isTerminating {
 			return false
 		}
 	}
@@ -606,13 +606,13 @@ func (l Loadout) withDiff(body LoadoutBody) Loadout {
 		loadout.Sections = setSection(loadout.Sections, section)
 	}
 	for _, decl := range body.Tools {
-		var replaced bool
+		var isReplaced bool
 		for i := range loadout.Tools {
 			if loadout.Tools[i].Name == decl.Name {
-				loadout.Tools[i], replaced = decl, true
+				loadout.Tools[i], isReplaced = decl, true
 			}
 		}
-		if !replaced {
+		if !isReplaced {
 			loadout.Tools = append(loadout.Tools, decl)
 		}
 		loadout.Disabled = deleteName(loadout.Disabled, decl.Name)
@@ -711,29 +711,29 @@ func (p *projector) applyCompaction(id string, body CompactionBody) {
 
 func (p *projector) state() State {
 	st := State{
-		Head:              p.head,
-		Model:             p.model,
-		Thinking:          p.thinking,
-		Sections:          append([]Section(nil), p.sections...),
-		Tools:             append([]string(nil), p.tools...),
-		Usage:             p.usage,
-		Turn:              p.turn,
-		Settled:           p.settled,
-		entries:           slices.Clip(p.entries),
-		results:           slices.Clip(p.results), // append-only: the backing array can be shared
-		contextEdits:      make(map[string]ContextEditBody, len(p.contextEdits)),
-		customs:           append([]customRecord(nil), p.customs...),
-		lastUserText:      p.lastUserText,
-		lastAnswer:        p.lastAnswer,
-		summary:           p.summary,
-		compactionID:      p.compactionID,
-		usageAnchorID:     p.usageAnchorID,
-		usageAnchorTokens: p.usageAnchorTokens,
-		sendIDs:           make(map[string]bool, len(p.sendIDs)),
-		batchTerminated:   p.batchTerminated,
-		failure:           p.failure,
+		Head:                  p.head,
+		Model:                 p.model,
+		Thinking:              p.thinking,
+		Sections:              append([]Section(nil), p.sections...),
+		Tools:                 append([]string(nil), p.tools...),
+		Usage:                 p.usage,
+		Turn:                  p.turn,
+		Settled:               p.isSettled,
+		entries:               slices.Clip(p.entries),
+		results:               slices.Clip(p.results), // append-only: the backing array can be shared
+		contextEdits:          make(map[string]ContextEditBody, len(p.contextEdits)),
+		customs:               append([]customRecord(nil), p.customs...),
+		lastUserText:          p.lastUserText,
+		lastAnswer:            p.lastAnswer,
+		summary:               p.summary,
+		compactionID:          p.compactionID,
+		usageAnchorID:         p.usageAnchorID,
+		usageAnchorTokens:     p.usageAnchorTokens,
+		sendIDs:               make(map[string]bool, len(p.sendIDs)),
+		isLastBatchTerminated: p.isLastBatchTerminated,
+		failure:               p.failure,
 	}
-	if p.settled {
+	if p.isSettled {
 		st.outcome = p.outcome
 	}
 	st.toolCalls = make([]*agent.BatchCall, len(p.callOrder))
@@ -756,7 +756,7 @@ func (p *projector) state() State {
 		st.Pending = p.pendingCalls()
 		st.batch = p.unfinishedBatch()
 	}
-	if p.endsIteration {
+	if p.isAtIterationEnd {
 		st.endedIteration = p.endedIteration()
 	}
 	return st

@@ -191,7 +191,7 @@ func planStart(st State) (agent.Start, startKind) {
 	case ai.RoleAssistant:
 		return agent.Start{Settle: true}, startRunnable
 	case ai.RoleTool:
-		return agent.Start{Settle: st.batchTerminated}, startRunnable
+		return agent.Start{Settle: st.isLastBatchTerminated}, startRunnable
 	}
 	return agent.Start{}, startRunnable
 }
@@ -570,8 +570,8 @@ func diffLoadout(have, want Loadout) (LoadoutBody, bool) {
 			diff.EnabledTools = append(diff.EnabledTools, wanted.Name)
 		}
 	}
-	changed := len(diff.Sections)+len(diff.Tools)+len(diff.DisabledTools)+len(diff.EnabledTools) > 0
-	return diff, changed
+	hasChanges := len(diff.Sections)+len(diff.Tools)+len(diff.DisabledTools)+len(diff.EnabledTools) > 0
+	return diff, hasChanges
 }
 
 // syncLoadout records the Loadout before a model call: in full the first
@@ -586,8 +586,8 @@ func (r *runner) syncLoadout(ctx context.Context) error {
 		_, err := s.appendStep(ctx, r, KindLoadout, full)
 		return err
 	}
-	diff, changed := diffLoadout(*st.loadout, want)
-	if !changed {
+	diff, hasChanges := diffLoadout(*st.loadout, want)
+	if !hasChanges {
 		return nil
 	}
 	_, err := s.appendStep(ctx, r, KindLoadout, diff)
@@ -615,7 +615,7 @@ func (r *runner) AfterIteration(ctx context.Context, iteration agent.Iteration) 
 		return agent.Control{}, err
 	}
 	total.merge(eff)
-	ctrl := agent.Control{Continue: total.shouldContinue || total.wroteInput}
+	ctrl := agent.Control{Continue: total.shouldContinue || total.hasWrittenInput}
 	if batch := s.State().batch; batch != nil && hasRunnableCalls(batch) {
 		ctrl.Batch = batch
 	}
@@ -654,7 +654,7 @@ func (r *runner) BeforeSettle(ctx context.Context) (agent.Control, error) {
 	if err != nil {
 		return agent.Control{}, err
 	}
-	if total.wroteInput {
+	if total.hasWrittenInput {
 		return agent.Control{Continue: true}, nil
 	}
 	for _, hook := range s.config.beforeSettleHooks {
@@ -666,7 +666,7 @@ func (r *runner) BeforeSettle(ctx context.Context) (agent.Control, error) {
 		total.merge(eff)
 	}
 	return agent.Control{
-		Continue: total.shouldContinue || total.wroteInput,
+		Continue: total.shouldContinue || total.hasWrittenInput,
 		End:      total.shouldEnd,
 		Reason:   total.endReason,
 	}, nil

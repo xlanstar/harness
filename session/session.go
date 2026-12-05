@@ -311,14 +311,14 @@ func (s *Session) validate(cmd Command, from origin, at point) error {
 
 // effect is what applying commands asks of the loop.
 type effect struct {
-	wroteInput     bool // a user message was written
-	shouldContinue bool // Continue: call the model again
-	shouldEnd      bool // End: end the turn with endReason
-	endReason      string
+	hasWrittenInput bool // a user message was written
+	shouldContinue  bool // Continue: call the model again
+	shouldEnd       bool // End: end the turn with endReason
+	endReason       string
 }
 
 func (e *effect) merge(other effect) {
-	e.wroteInput = e.wroteInput || other.wroteInput
+	e.hasWrittenInput = e.hasWrittenInput || other.hasWrittenInput
 	e.shouldContinue = e.shouldContinue || other.shouldContinue
 	if other.shouldEnd {
 		e.shouldEnd, e.endReason = true, other.endReason
@@ -428,7 +428,7 @@ func (s *Session) send(ctx context.Context, r *runner, send Send, from origin) (
 		if _, err := s.appendStep(ctx, r, KindMessage, MessageBody{Msg: msg, SendID: send.ID}); err != nil {
 			return effect{}, err
 		}
-		total.wroteInput = true
+		total.hasWrittenInput = true
 		if r == nil {
 			s.setNextCause(CauseInput)
 		}
