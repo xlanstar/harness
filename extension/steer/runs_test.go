@@ -348,8 +348,9 @@ func TestRunsSuspended(t *testing.T) {
 		if got := f.transcript(t); got != want {
 			t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
 		}
-		if got, want := f.reasons(), []string{session.ReasonSuspended, steer.ReasonFailed, agent.ReasonStop}; !slices.Equal(got, want) {
-			t.Fatalf("Ended got %v, want %v", got, want)
+		wantReasons := []string{session.ReasonSuspended, steer.ReasonFailed, agent.ReasonStop}
+		if got := f.reasons(); !slices.Equal(got, wantReasons) {
+			t.Fatalf("Ended got %v, want %v", got, wantReasons)
 		}
 	})
 }

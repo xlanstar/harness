@@ -156,7 +156,12 @@ func TestDriveDeliveredAtSafePoint(t *testing.T) {
 		return ev.Kind == agent.ModelDone && ev.Message.Text() == "done"
 	})
 	if d.deliveredAt["u"] != 0 || d.deliveredAt["s"] >= answered {
-		t.Fatalf("delivered u after %d events and s after %d, want before the Run and before event %d", d.deliveredAt["u"], d.deliveredAt["s"], answered)
+		t.Fatalf(
+			"delivered u after %d events and s after %d, want before the Run and before event %d",
+			d.deliveredAt["u"],
+			d.deliveredAt["s"],
+			answered,
+		)
 	}
 }
 

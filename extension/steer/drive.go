@@ -24,7 +24,12 @@ import (
 // from the goroutine ranging over Drive.
 //
 // Call it when no Run is in progress; one Drive per session at a time.
-func Drive(ctx context.Context, q *Queue, sess *session.Session, delivered func([]Message)) iter.Seq2[agent.Event, error] {
+func Drive(
+	ctx context.Context,
+	q *Queue,
+	sess *session.Session,
+	delivered func([]Message),
+) iter.Seq2[agent.Event, error] {
 	report := func(msgs []Message) {
 		if delivered != nil && len(msgs) > 0 {
 			delivered(msgs)

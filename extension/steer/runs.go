@@ -153,7 +153,11 @@ func (rs *Runs[K]) Push(ctx context.Context, key K, m Message) error {
 // and ErrClosed after Close. input is required. An input that moves the
 // session to another branch should follow Drop, as the messages left
 // waiting were sent for the branch the session leaves.
-func (rs *Runs[K]) Start(ctx context.Context, key K, input func(ctx context.Context, sess *session.Session) error) error {
+func (rs *Runs[K]) Start(
+	ctx context.Context,
+	key K,
+	input func(ctx context.Context, sess *session.Session) error,
+) error {
 	if input == nil {
 		return errors.New("steer: Start without an input")
 	}

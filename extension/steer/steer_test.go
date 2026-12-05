@@ -115,7 +115,8 @@ func TestSteerAndFollowUp(t *testing.T) {
 	if ev := run(t, sess); ev.Text != "summary" {
 		t.Fatalf("last = %+v", ev)
 	}
-	want := "user:start\nassistant:\ntool:worked\nuser:also check X\nassistant:checked X\nuser:then summarize\nassistant:summary"
+	want := "user:start\nassistant:\ntool:worked\nuser:also check X\nassistant:checked X\n" +
+		"user:then summarize\nassistant:summary"
 	if got := transcript(sess.State()); got != want {
 		t.Fatalf("transcript:\n%s\nwant:\n%s", got, want)
 	}
