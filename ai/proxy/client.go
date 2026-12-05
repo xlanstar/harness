@@ -364,7 +364,7 @@ func decode[T any](resp *http.Response, what string) (T, error) {
 }
 
 // billed returns what a failed call was billed, and by whom.
-func (e *Error) billed() (ai.Usage, string, string) {
+func (e *Error) billed() (usage ai.Usage, provider, model string) {
 	if e.Usage == nil {
 		return ai.Usage{}, e.Provider, e.Model
 	}
