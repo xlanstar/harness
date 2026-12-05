@@ -193,17 +193,17 @@ func TestModels_Install_errors(t *testing.T) {
 		{
 			name:     "no client",
 			ext:      llmproxy.Models{Models: []ai.ModelInfo{large}},
-			contains: "no Client",
+			contains: "no client",
 		},
 		{
 			name:     "no models",
 			ext:      llmproxy.Models{Client: client},
-			contains: "no Models",
+			contains: "no models",
 		},
 		{
 			name:     "no chat models",
 			ext:      llmproxy.Models{Client: client, Models: []ai.ModelInfo{judge, artist}},
-			contains: "no chat Models",
+			contains: "no chat models",
 		},
 		{
 			name:     "duplicate model",

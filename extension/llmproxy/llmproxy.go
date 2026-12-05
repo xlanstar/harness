@@ -106,10 +106,10 @@ func (Models) Name() string { return Name }
 // Install implements session.Extension.
 func (m Models) Install(b *session.Builder) error {
 	if m.Client == nil {
-		return errors.New("llmproxy: no Client")
+		return errors.New("llmproxy: no client")
 	}
 	if len(m.Models) == 0 {
-		return errors.New("llmproxy: no Models")
+		return errors.New("llmproxy: no models")
 	}
 	var hasChat bool
 	for _, info := range m.Models {
@@ -120,7 +120,7 @@ func (m Models) Install(b *session.Builder) error {
 		hasChat = true
 	}
 	if !hasChat {
-		return errors.New("llmproxy: no chat Models")
+		return errors.New("llmproxy: no chat models")
 	}
 	return nil
 }
