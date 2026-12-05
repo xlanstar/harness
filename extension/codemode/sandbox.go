@@ -572,7 +572,8 @@ func (s *sandbox) storeValue(call goja.FunctionCall) goja.Value {
 		s.throw("RangeError", fmt.Sprintf("store(): the value has more than %d characters of JSON", MaxStoreValueChars))
 	}
 	if s.storeChars-old+len(js) > MaxStoreTotalChars {
-		s.throw("RangeError", fmt.Sprintf("store(): all values together would exceed %d characters of JSON", MaxStoreTotalChars))
+		msg := fmt.Sprintf("store(): all values together would exceed %d characters of JSON", MaxStoreTotalChars)
+		s.throw("RangeError", msg)
 	}
 	s.store[key] = json.RawMessage(js)
 	s.storeChars += len(js) - old

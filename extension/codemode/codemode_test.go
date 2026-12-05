@@ -31,13 +31,18 @@ var (
 	add = Tool{
 		ToolSpec: agent.ToolSpec{
 			Name: "add", Description: "Add two numbers.",
-			Schema:      json.RawMessage(`{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"]}`),
+			Schema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},` +
+				`"required":["a","b"]}`),
 			Annotations: agent.Annotations{ReadOnly: true},
 		},
 		Fn: func(_ context.Context, args json.RawMessage) agent.Result {
 			var in struct{ A, B float64 }
 			_ = json.Unmarshal(args, &in)
-			return agent.Result{Content: agent.Text("sum"), Data: agent.JSON(map[string]float64{"sum": in.A + in.B}), Usage: &ai.Usage{Output: 2}}
+			return agent.Result{
+				Content: agent.Text("sum"),
+				Data:    agent.JSON(map[string]float64{"sum": in.A + in.B}),
+				Usage:   &ai.Usage{Output: 2},
+			}
 		},
 	}
 	fail = Tool{
@@ -127,7 +132,8 @@ console.log("sum is", b.sum, { ok: true });
 text({ n: 1 });
 return b;`)
 	m := result(t, sess, 0)
-	want := "\n==> text 1/3 <==\nhi\n==> text 2/3 <==\n{\"n\":1}\n==> text 3/3 <==\n{\"sum\":3}\n<console_output>\nsum is 3 {\"ok\":true}\n</console_output>"
+	want := "\n==> text 1/3 <==\nhi\n==> text 2/3 <==\n{\"n\":1}\n==> text 3/3 <==\n{\"sum\":3}\n" +
+		"<console_output>\nsum is 3 {\"ok\":true}\n</console_output>"
 	if m.IsError || !strings.HasPrefix(m.Text(), "Script completed in ") || !strings.HasSuffix(m.Text(), want) {
 		t.Fatalf("result = %q", m.Text())
 	}
@@ -163,7 +169,9 @@ for (const x of r) text(x.status + ": " + x.reason.message);
 text(typeof tools.secret + " " + typeof tools.codemode);
 `)
 	got := result(t, sess, 0).Text()
-	for _, w := range []string{"rejected: it broke\n", "rejected: not allowed\n", "rejected: invalid arguments for echo", "undefined undefined"} {
+	for _, w := range []string{
+		"rejected: it broke\n", "rejected: not allowed\n", "rejected: invalid arguments for echo", "undefined undefined",
+	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %q in %q", w, got)
 		}
@@ -172,7 +180,8 @@ text(typeof tools.secret + " " + typeof tools.codemode);
 
 func TestScriptFailure(t *testing.T) {
 	m := runOne(t, "text('before');\nnull.x;")
-	if !m.IsError || !strings.Contains(m.Text(), "Script failed") || !strings.Contains(m.Text(), "\nbefore\nScript error: TypeError") ||
+	if !m.IsError || !strings.Contains(m.Text(), "Script failed") ||
+		!strings.Contains(m.Text(), "\nbefore\nScript error: TypeError") ||
 		!strings.Contains(m.Text(), "script.js:2") {
 		t.Fatalf("result = %q", m.Text())
 	}
@@ -206,11 +215,13 @@ func TestExit(t *testing.T) {
 }
 
 func TestOutputLimitAndImages(t *testing.T) {
-	m := runOne(t, "// @options: {\"max_output_tokens\": 100}\ntext('x'.repeat(10000)); image('data:image/png;base64,iVBORw0KGgo='); text('end');")
+	m := runOne(t, "// @options: {\"max_output_tokens\": 100}\n"+
+		"text('x'.repeat(10000)); image('data:image/png;base64,iVBORw0KGgo='); text('end');")
 	if len(m.Content) != 2 || m.Content[1].Type != ai.PartImage || m.Content[1].MediaType != "image/png" {
 		t.Fatalf("content = %+v", m.Content)
 	}
-	if txt := m.Content[0].Text; len(txt) > 600 || !strings.Contains(txt, "tokens of output omitted") || !strings.HasSuffix(txt, "end") {
+	if txt := m.Content[0].Text; len(txt) > 600 ||
+		!strings.Contains(txt, "tokens of output omitted") || !strings.HasSuffix(txt, "end") {
 		t.Fatalf("text = %q", txt)
 	}
 	// The limit is in estimated tokens, so CJK text, one token a character,
@@ -233,7 +244,9 @@ text(searchTools("add numbers").map(t => t.name).join(","));
 text(describeTool("add").declaration);
 text(String(describeTool("secret")));`)
 	got := m.Text()
-	for _, w := range []string{"\necho,add,fail_now,slow\n", "\nadd\n", "add(args: { a: number; b: number; }): Promise<unknown>;", "\nundefined"} {
+	for _, w := range []string{
+		"\necho,add,fail_now,slow\n", "\nadd\n", "add(args: { a: number; b: number; }): Promise<unknown>;", "\nundefined",
+	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %q in %q", w, got)
 		}
@@ -259,7 +272,8 @@ func TestStoredValues(t *testing.T) {
 		`{"set":null}`,
 		`{"set":{"d":[4]}}`,
 	} {
-		if err := sess.Do(t.Context(), session.AppendCustom{Type: codemode.StoreCustomType, Data: json.RawMessage(data)}); err != nil {
+		write := session.AppendCustom{Type: codemode.StoreCustomType, Data: json.RawMessage(data)}
+		if err := sess.Do(t.Context(), write); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -330,6 +344,7 @@ func TestDeclared(t *testing.T) {
 }
 
 func TestTypeScriptType(t *testing.T) {
+	// Each schema stays on one line next to its type, past the usual length.
 	cases := map[string]string{
 		`{"type":"object","properties":{"b":{"type":"integer"},"a-b":{"type":"string"}},"required":["b"]}`: `{ "a-b"?: string; b: number; }`,
 		`{"type":"array","items":{"enum":["x",1]}}`:                                                        `Array<"x" | 1>`,

@@ -173,8 +173,12 @@ func (d *milliseconds) UnmarshalJSON(b []byte) error {
 
 type scriptTool struct{ cfg Tool }
 
-var argsSchema = json.RawMessage(`{"type":"object","properties":{"code":{"type":"string","description":"JavaScript source: the body of an async function. Top-level await and return work."}},"required":["code"],"additionalProperties":false}`)
+var argsSchema = json.RawMessage(`{"type":"object","properties":{"code":{"type":"string",` +
+	`"description":"JavaScript source: the body of an async function. Top-level await and return work."}},` +
+	`"required":["code"],"additionalProperties":false}`)
 
+// The lines of globalsDeclaration and of the description around it are
+// what the model reads, so they are not wrapped to the code's line length.
 const globalsDeclaration = `/** Call a tool; see "Calls". */
 declare const tools: { [name: string]: (args?: object) => Promise<unknown> };
 /** Every tool scripts can call, including tools not declared to you. */
@@ -390,7 +394,12 @@ func limitText(parts []ai.Part, maxTokens int) []ai.Part {
 	// overlapped all of s would fit in maxTokens.
 	head, tail := tokenPrefix(s, maxTokens/2), tokenSuffix(s, maxTokens/2)
 	omitted := ai.EstimateTextTokens(s[len(head) : len(s)-len(tail)])
-	cut := fmt.Sprintf("%s\n[… about %d tokens of output omitted; print less, or set max_output_tokens …]\n%s", head, omitted, tail)
+	cut := fmt.Sprintf(
+		"%s\n[… about %d tokens of output omitted; print less, or set max_output_tokens …]\n%s",
+		head,
+		omitted,
+		tail,
+	)
 	return append([]ai.Part{ai.TextPart(cut)}, images...)
 }
 

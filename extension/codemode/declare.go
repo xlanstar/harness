@@ -51,7 +51,8 @@ func Identifier(name string) string {
 //	/** Search the docs. */
 //	search(args: { query: string; limit?: number; }): Promise<unknown>;
 func Declaration(spec agent.ToolSpec) string {
-	return docComment(spec.Description, "") + Identifier(spec.Name) + "(args: " + TypeScriptType(spec.Schema) + "): Promise<unknown>;"
+	signature := Identifier(spec.Name) + "(args: " + TypeScriptType(spec.Schema) + "): Promise<unknown>;"
+	return docComment(spec.Description, "") + signature
 }
 
 // Declarations renders tools as the TypeScript declaration of the tools
