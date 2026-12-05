@@ -142,7 +142,7 @@ func (r raw) scalar() (string, error) {
 // blank lines become line breaks.
 func fold(lines []string) string {
 	var sb strings.Builder
-	blank := false
+	var blank bool
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
 		switch {
