@@ -177,18 +177,18 @@ func TestFiles(t *testing.T) {
 		want       string
 		isError    bool
 	}{
-		{"pdf", "", "<skill name=\"pdf\">\nRead the files this skill refers to with the skill tool: name \"pdf\" and file set to their relative path.\n\nRead references/forms.md.\n</skill>", false},
-		{"pdf", "references/forms.md", "Form fields.", false},
-		{"pdf", "./references/../references/forms.md", "Form fields.", false},
-		{"disk", "/skills/disk/references/forms.md", "Form fields.", false},
-		{"pdf", "../secret", "is not a file inside skill", true},
-		{"pdf", "/etc/passwd", "is not a file inside skill", true},
-		{"pdf", `references\forms.md`, "is not a file inside skill", true},
-		{"pdf", "references", "is a directory", true},
-		{"pdf", "missing.md", "file does not exist", true},
-		{"pdf", "big.txt", "larger than", true},
-		{"pdf", "bin", "binary file", true},
-		{"bare", "x.md", `skill "bare" has no files`, true},
+		{name: "pdf", file: "", want: "<skill name=\"pdf\">\nRead the files this skill refers to with the skill tool: name \"pdf\" and file set to their relative path.\n\nRead references/forms.md.\n</skill>"},
+		{name: "pdf", file: "references/forms.md", want: "Form fields."},
+		{name: "pdf", file: "./references/../references/forms.md", want: "Form fields."},
+		{name: "disk", file: "/skills/disk/references/forms.md", want: "Form fields."},
+		{name: "pdf", file: "../secret", want: "is not a file inside skill", isError: true},
+		{name: "pdf", file: "/etc/passwd", want: "is not a file inside skill", isError: true},
+		{name: "pdf", file: `references\forms.md`, want: "is not a file inside skill", isError: true},
+		{name: "pdf", file: "references", want: "is a directory", isError: true},
+		{name: "pdf", file: "missing.md", want: "file does not exist", isError: true},
+		{name: "pdf", file: "big.txt", want: "larger than", isError: true},
+		{name: "pdf", file: "bin", want: "binary file", isError: true},
+		{name: "bare", file: "x.md", want: `skill "bare" has no files`, isError: true},
 	}
 	var tcs []ai.ToolCall
 	for i, c := range calls {
