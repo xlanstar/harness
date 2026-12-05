@@ -355,7 +355,7 @@ type remoteTool struct {
 
 func (t *remoteTool) Spec() agent.ToolSpec { return t.spec }
 
-var errCallTimeout = errors.New("timed out")
+var errCallTimeout = errors.New("mcp: call timed out")
 
 func (t *remoteTool) Call(ctx context.Context, args json.RawMessage) agent.Result {
 	ctx, cancel := context.WithCancelCause(ctx)
