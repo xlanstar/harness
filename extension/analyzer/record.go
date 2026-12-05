@@ -452,8 +452,9 @@ func (r *Recorder) add(rec Record, msgs []ai.Message, decls []ai.ToolDecl, secti
 	rec.Seq = r.seq
 	// A request may repeat a value: log each once.
 	var out []logLine
+	isLogging := r.Log != nil && r.logErr == nil
 	logNew := func(h string, l logLine) {
-		if r.Log != nil && r.logErr == nil && !r.logged[h] {
+		if isLogging && !r.logged[h] {
 			r.logged[h] = true
 			out = append(out, l)
 		}
@@ -611,13 +612,15 @@ func (r *Recorder) loadLine(line []byte, isLast bool, read loaded) error {
 		return nil
 	}
 	var l logLine
-	err := json.Unmarshal(line, &l)
-	switch {
-	case err != nil && (isLast || torn(line, err)):
+	if err := json.Unmarshal(line, &l); err != nil {
 		// Cut off by a crash: the last line, or one a later run ended with
 		// the newline of needsNewline.
-	case err != nil:
+		if isLast || torn(line, err) {
+			return nil
+		}
 		return err
+	}
+	switch {
 	case l.Message != nil:
 		read.messages[l.Message.Hash] = *l.Message
 		r.logged[l.Message.Hash] = true
@@ -932,7 +935,8 @@ func systemTexts(msgs []ai.Message) []systemText {
 // locateSection finds the system message holding text: the first message
 // when it is the prefix, else the latest one, which a change appended.
 func locateSection(systems []systemText, text string) (int, SectionLocation) {
-	if len(systems) > 0 && systems[0].index == 0 && strings.Contains(systems[0].text, text) {
+	opensWithSystem := len(systems) > 0 && systems[0].index == 0
+	if opensWithSystem && strings.Contains(systems[0].text, text) {
 		return 0, SectionInPrefix
 	}
 	for _, s := range slices.Backward(systems) {
