@@ -423,15 +423,15 @@ func (t *term) turn(ctx context.Context, sess *session.Session) error {
 
 func (t *term) show(ev agent.Event) {
 	switch ev.Kind {
-	case agent.TextDelta:
+	case agent.EventTextDelta:
 		if !ev.Thinking && ev.Text != "" {
 			t.printf("%s", ev.Text)
 			t.isMidLine = !strings.HasSuffix(ev.Text, "\n")
 		}
-	case agent.Compacted:
+	case agent.EventCompacted:
 		t.endLine()
 		t.printf("  (older messages summarized to fit the context window)\n")
-	case agent.Done:
+	case agent.EventDone:
 		t.endLine()
 		switch ev.Reason {
 		case session.ReasonAborted:

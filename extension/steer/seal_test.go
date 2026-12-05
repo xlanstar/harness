@@ -194,7 +194,7 @@ func TestQueueJournal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == agent.StepAppended {
+		if ev.Kind == agent.EventStepAppended {
 			delivered = append(delivered, ids(q.Delivered(sess.State()))...)
 		}
 	}

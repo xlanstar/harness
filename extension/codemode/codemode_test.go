@@ -139,12 +139,12 @@ return b;`)
 	}
 	var nested int
 	for _, e := range evs {
-		if e.Kind == agent.ToolDone && e.ParentCallID == "c1" {
+		if e.Kind == agent.EventToolDone && e.ParentCallID == "c1" {
 			nested++
 		}
 	}
 	if nested != 2 {
-		t.Fatalf("nested ToolDone events = %d", nested)
+		t.Fatalf("nested EventToolDone events = %d", nested)
 	}
 	if u := sess.State().Usage.Output; u != 2 {
 		t.Fatalf("nested usage = %d", u)

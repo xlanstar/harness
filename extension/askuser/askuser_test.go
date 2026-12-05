@@ -136,7 +136,7 @@ func TestAnswer(t *testing.T) {
 			if q := askuser.QuestionOf(call); q.Text != tt.q.Text || len(q.Options) != len(tt.q.Options) {
 				t.Fatalf("question = %+v", q)
 			}
-			if ev := reply(t, sess, tt.reply); ev.Kind != agent.Done {
+			if ev := reply(t, sess, tt.reply); ev.Kind != agent.EventDone {
 				t.Fatalf("last event = %v", ev.Kind)
 			}
 			if r := result(t, sess.State()); r.IsError || r.Text() != tt.result {
@@ -162,7 +162,7 @@ func TestRefusedAnswerIsAskedAgain(t *testing.T) {
 			t.Fatalf("%q: waiting = %+v", answer, w)
 		}
 	}
-	if ev := reply(t, sess, askuser.Reply{Answer: "mysql"}); ev.Kind != agent.Done {
+	if ev := reply(t, sess, askuser.Reply{Answer: "mysql"}); ev.Kind != agent.EventDone {
 		t.Fatalf("last event = %v", ev.Kind)
 	}
 	if r := result(t, sess.State()); r.Text() != "The user answered: MySQL" {
@@ -292,7 +292,7 @@ func TestRespondTo(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if ev := run(t, sess); ev.Kind != agent.Done || ev.Reason == session.ReasonSuspended {
+	if ev := run(t, sess); ev.Kind != agent.EventDone || ev.Reason == session.ReasonSuspended {
 		t.Fatalf("last event = %+v, want the turn answered", ev)
 	}
 	want := map[string]string{"c1": "The user answered: MySQL", "c2": "x", "c3": "The user answered: Ada"}

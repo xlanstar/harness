@@ -38,7 +38,7 @@ func (d delegate) Call(ctx context.Context, args json.RawMessage) agent.Result {
 		if err != nil {
 			return agent.ErrorResult(err.Error())
 		}
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			answer = ev.Text
 		}
 	}

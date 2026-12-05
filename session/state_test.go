@@ -205,7 +205,7 @@ func TestStateMatchesReopenedAfterEveryAppend(t *testing.T) {
 	}
 	observe := ext(func(b *session.Builder) error {
 		b.Observe(func(_ context.Context, ev agent.Event) {
-			if ev.Kind == agent.StepAppended {
+			if ev.Kind == agent.EventStepAppended {
 				check("appending a " + ev.StepKind + " step")
 			}
 		})
@@ -771,7 +771,7 @@ func TestStateOutcomeAfterRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run error = %v, want the model error in Done.Err", err)
 	}
-	if done := evs[len(evs)-1]; done.Kind != agent.Done || !errors.Is(done.Err, boom) {
+	if done := evs[len(evs)-1]; done.Kind != agent.EventDone || !errors.Is(done.Err, boom) {
 		t.Fatalf("last event = %+v, want Done with %v", done, boom)
 	}
 	want := session.SettledBody{Reason: session.ReasonError, Error: boom.Error()}

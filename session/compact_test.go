@@ -198,7 +198,7 @@ func TestOverflowRecovery(t *testing.T) {
 	drain(t, sess)
 	do(t, sess, send("u2", "two"))
 	evs := drain(t, sess)
-	if e := last(evs); e.Text != "a2" || !hasEvent(evs, agent.Compacted) {
+	if e := last(evs); e.Text != "a2" || !hasEvent(evs, agent.EventCompacted) {
 		t.Fatalf("last = %+v", e)
 	}
 	if len(overflows) != 1 || !errors.Is(overflows[0], ai.ErrContextOverflow) {
@@ -257,7 +257,7 @@ func TestQueuedCompact(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == agent.RunStart {
+		if ev.Kind == agent.EventRunStart {
 			// Queued for safe point ①; the second builds on the same base,
 			// so it is stale by then and dropped.
 			c := compactKeepLast(sess.State(), "S")
@@ -267,7 +267,7 @@ func TestQueuedCompact(t *testing.T) {
 	}
 	var compactions int
 	for _, e := range evs {
-		if e.Kind == agent.Compacted {
+		if e.Kind == agent.EventCompacted {
 			compactions++
 		}
 	}

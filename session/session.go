@@ -486,7 +486,7 @@ func (s *Session) appendStep(ctx context.Context, r *runner, kind StepKind, body
 	s.cachedState = nil
 	s.mu.Unlock()
 	if r != nil {
-		appended := agent.Event{Kind: agent.StepAppended, StepID: step.ID, StepKind: string(kind)}
+		appended := agent.Event{Kind: agent.EventStepAppended, StepID: step.ID, StepKind: string(kind)}
 		if message, ok := body.(MessageBody); ok {
 			appended.Role = message.Msg.Role
 		}

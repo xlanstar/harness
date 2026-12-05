@@ -299,17 +299,17 @@ func (c *console) turn(ctx context.Context, sess *session.Session) error {
 			return nil
 		}
 		switch ev.Kind {
-		case agent.TextDelta:
+		case agent.EventTextDelta:
 			if !ev.Thinking {
 				c.streamText(ev.Text)
 			}
-		case agent.ModelDone:
+		case agent.EventModelDone:
 			c.endText()
-		case agent.ToolStart:
+		case agent.EventToolStart:
 			c.printLine("[%s %s]", ev.Tool, ev.Args)
-		case agent.RunStart:
+		case agent.EventRunStart:
 			isInRun = true
-		case agent.Done:
+		case agent.EventDone:
 			isInRun = false
 			switch ev.Reason {
 			case session.ReasonAborted:

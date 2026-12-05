@@ -89,10 +89,10 @@ func run(ctx context.Context, question string) error {
 		if err != nil {
 			return err
 		}
-		if ev.Kind == agent.ToolStart {
+		if ev.Kind == agent.EventToolStart {
 			fmt.Fprintf(os.Stderr, "→ %s %s\n", ev.Tool, ev.Args)
 		}
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			if ev.Err != nil {
 				return ev.Err
 			}

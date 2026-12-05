@@ -102,7 +102,7 @@ func (s *Session) compact(ctx context.Context, r *runner, c Compact) error {
 		return err
 	}
 	if r != nil {
-		r.emit(agent.Event{Kind: agent.Compacted, StepID: step.ID, StepKind: string(KindCompaction)})
+		r.emit(agent.Event{Kind: agent.EventCompacted, StepID: step.ID, StepKind: string(KindCompaction)})
 	}
 	return nil
 }

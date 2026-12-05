@@ -99,7 +99,7 @@ func failIfAsked(t *testing.T) approval.AskFunc {
 func TestReadOnlyRunsAtOnce(t *testing.T) {
 	m := Script(Calls("", Call("c1", "echo", `{"text":"hi"}`)), Reply("done"))
 	sess := open(t, memstore.New(), exts(m, nil)...)
-	if ev := turn(t, sess, "u", "go"); ev.Kind != agent.Done {
+	if ev := turn(t, sess, "u", "go"); ev.Kind != agent.EventDone {
 		t.Fatalf("last event = %v", ev.Kind)
 	}
 }
@@ -126,7 +126,7 @@ func TestDeclineAndApprove(t *testing.T) {
 	if len(approval.Waiting(sess.State())) != 0 {
 		t.Fatal("calls still waiting after Answer")
 	}
-	if ev := run(t, sess); ev.Kind != agent.Done {
+	if ev := run(t, sess); ev.Kind != agent.EventDone {
 		t.Fatalf("last event = %v", ev.Kind)
 	}
 	res := results(sess.State())
@@ -169,7 +169,7 @@ func TestAlways(t *testing.T) {
 	}
 	// Later calls run at once, also after a restart.
 	sess = open(t, st, exts(m, &runs)...)
-	if ev := turn(t, sess, "u2", "again"); ev.Kind != agent.Done {
+	if ev := turn(t, sess, "u2", "again"); ev.Kind != agent.EventDone {
 		t.Fatalf("last event = %v", ev.Kind)
 	}
 	if runs.Load() != 3 {
@@ -253,7 +253,7 @@ func TestAnswerAfterCrashBetweenAllowAndResume(t *testing.T) {
 	if err := approval.Answer(t.Context(), sess, failIfAsked(t)); err != nil {
 		t.Fatal(err)
 	}
-	if ev := run(t, sess); ev.Kind != agent.Done {
+	if ev := run(t, sess); ev.Kind != agent.EventDone {
 		t.Fatalf("last event = %v", ev.Kind)
 	}
 	if r := results(sess.State())["c1"]; r.IsError {

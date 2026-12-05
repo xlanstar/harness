@@ -29,7 +29,7 @@ func TestBreakAborts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == agent.TextDelta {
+		if ev.Kind == agent.EventTextDelta {
 			break
 		}
 	}
@@ -58,7 +58,7 @@ func TestAbort(t *testing.T) {
 		_ = sess.Do(context.Background(), session.Abort{Reason: "user"})
 	}()
 	evs := drain(t, sess)
-	if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonAborted {
+	if e := last(evs); e.Kind != agent.EventDone || e.Reason != session.ReasonAborted {
 		t.Fatalf("got %+v", e)
 	}
 	s := sess.State()
@@ -110,7 +110,7 @@ func TestTextDeltaPartAndRedacted(t *testing.T) {
 	}
 	var got []delta
 	for _, ev := range drain(t, sess) {
-		if ev.Kind == agent.TextDelta {
+		if ev.Kind == agent.EventTextDelta {
 			got = append(got, delta{text: ev.Text, isThinking: ev.Thinking, isRedacted: ev.Redacted, part: ev.Part})
 		}
 	}
@@ -131,13 +131,13 @@ func TestStepAppendedRole(t *testing.T) {
 	var roles []string
 	do(t, sess, send("u", "go"))
 	for _, ev := range drain(t, sess) {
-		if ev.Kind == agent.StepAppended {
+		if ev.Kind == agent.EventStepAppended {
 			roles = append(roles, ev.StepKind+":"+string(ev.Role))
 		}
 	}
 	expected := []string{"loadout:", "message:assistant", "settled:"}
 	if !slices.Equal(roles, expected) {
-		t.Fatalf("StepAppended = %q, want %q", roles, expected)
+		t.Fatalf("EventStepAppended = %q, want %q", roles, expected)
 	}
 }
 
@@ -189,7 +189,7 @@ func TestAbortCauseIsAbort(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonAborted {
+		if e := last(evs); e.Kind != agent.EventDone || e.Reason != session.ReasonAborted {
 			t.Fatalf("done = %+v", e)
 		}
 		msgs := sess.State().Messages
@@ -226,7 +226,7 @@ func TestAbortCauseBeforeRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonAborted {
+	if e := last(evs); e.Kind != agent.EventDone || e.Reason != session.ReasonAborted {
 		t.Fatalf("done = %+v", e)
 	}
 	want := session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}
@@ -247,7 +247,7 @@ func TestModelErrorEndsTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a model error is reported in Done only, Run yielded %v", err)
 	}
-	if done := last(evs); done.Kind != agent.Done || done.Reason != session.ReasonError || !errors.Is(done.Err, boom) {
+	if done := last(evs); done.Kind != agent.EventDone || done.Reason != session.ReasonError || !errors.Is(done.Err, boom) {
 		t.Fatalf("done = %+v", done)
 	}
 	if !sess.State().Settled {
@@ -316,8 +316,8 @@ func TestParallelReadOnly(t *testing.T) {
 	if highest < 2 {
 		t.Fatalf("read-only batch peak concurrency = %d", highest)
 	}
-	if !slices.ContainsFunc(evs, func(e agent.Event) bool { return e.Kind == agent.ToolUpdate }) {
-		t.Fatal("no ToolUpdate event")
+	if !slices.ContainsFunc(evs, func(e agent.Event) bool { return e.Kind == agent.EventToolUpdate }) {
+		t.Fatal("no EventToolUpdate event")
 	}
 	if highest, _ := run(false); highest != 1 {
 		t.Fatalf("mixed batch peak concurrency = %d", highest)
@@ -429,12 +429,12 @@ func TestNestedExecuteTool(t *testing.T) {
 	}
 	var nested int
 	for _, e := range evs {
-		if e.Kind == agent.ToolDone && e.ParentCallID == "c1" {
+		if e.Kind == agent.EventToolDone && e.ParentCallID == "c1" {
 			nested++
 		}
 	}
 	if nested != 3 {
-		t.Fatalf("nested ToolDone events = %d", nested)
+		t.Fatalf("nested EventToolDone events = %d", nested)
 	}
 	if tl := m.Requests()[0].Tools; len(tl) != 1 || tl[0].Name != "outer" {
 		t.Fatalf("declared tools = %+v", tl)

@@ -380,9 +380,9 @@ func (e *Executor) recordResult(
 	emit func(Event),
 ) (ToolResult, error) {
 	callID, name := s.bc.Call.ID, s.bc.Call.Name
-	// invoke emits ToolDone for calls that ran; observers must see the others too.
+	// invoke emits EventToolDone for calls that ran; observers must see the others too.
 	if s.output == nil {
-		emit(Event{Kind: ToolDone, Tool: name, CallID: callID, Args: s.args, Result: new(res)})
+		emit(Event{Kind: EventToolDone, Tool: name, CallID: callID, Args: s.args, Result: new(res)})
 	}
 	id, err := env.Commit(ctx, toolResultFact(callID, name, res))
 	if err != nil {
@@ -620,12 +620,12 @@ func (e *Executor) invoke(ctx context.Context, s *slot, emit func(Event), maxPar
 	callCtx = context.WithValue(callCtx, scopeKey{}, scope)
 	callCtx = WithEmitter(callCtx, guard.emit)
 
-	guard.emit(Event{Kind: ToolStart, Tool: scope.name, CallID: scope.callID, Args: s.args})
+	guard.emit(Event{Kind: EventToolStart, Tool: scope.name, CallID: scope.callID, Args: s.args})
 	startedAt := time.Now()
 	res := e.safeRun(callCtx, s.call())
 	res = withNestedUsage(res, scope)
 	guard.emit(Event{
-		Kind:     ToolDone,
+		Kind:     EventToolDone,
 		Tool:     scope.name,
 		CallID:   scope.callID,
 		Args:     s.args,
@@ -654,7 +654,7 @@ func (e *Executor) runNested(ctx context.Context, parent *callScope, name string
 	emit := emitterFrom(ctx)
 	callID := parent.nextID()
 	finishEarly := func(r Result) Result {
-		emit(Event{Kind: ToolDone, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args, Result: &r})
+		emit(Event{Kind: EventToolDone, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args, Result: &r})
 		return r
 	}
 	spec, ok := e.callable(name, nil)
@@ -680,7 +680,7 @@ func (e *Executor) runNested(ctx context.Context, parent *callScope, name string
 	scope := newCallScope(e, name, callID, parent.callID, parent.maxParallel)
 	nestedCtx := WithStep(ctx, StepInfo{StepID: StepFrom(ctx).StepID, CallID: callID})
 	nestedCtx = context.WithValue(nestedCtx, scopeKey{}, scope)
-	emit(Event{Kind: ToolStart, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args})
+	emit(Event{Kind: EventToolStart, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args})
 	startedAt := time.Now()
 	res := e.safeRun(nestedCtx, Call{ID: callID, Name: name, Args: args, Spec: spec})
 	if res.Suspend != nil {
@@ -691,7 +691,7 @@ func (e *Executor) runNested(ctx context.Context, parent *callScope, name string
 		parent.addUsage(*res.Usage)
 	}
 	emit(Event{
-		Kind:         ToolDone,
+		Kind:         EventToolDone,
 		Tool:         name,
 		CallID:       callID,
 		ParentCallID: parent.callID,

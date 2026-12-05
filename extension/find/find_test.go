@@ -50,7 +50,7 @@ func results(t *testing.T, e session.Extension, calls ...ai.ToolCall) (map[strin
 	}
 	got := map[string]*agent.Result{}
 	for _, ev := range evs {
-		if ev.Kind == agent.ToolDone {
+		if ev.Kind == agent.EventToolDone {
 			got[ev.CallID] = ev.Result
 		}
 	}

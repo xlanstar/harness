@@ -101,7 +101,7 @@ func open(t *testing.T, m *Model, exts ...session.Extension) *session.Session {
 func done(evs []agent.Event) map[string]*agent.Result {
 	out := map[string]*agent.Result{}
 	for _, e := range evs {
-		if e.Kind == agent.ToolDone {
+		if e.Kind == agent.EventToolDone {
 			out[e.CallID] = e.Result
 		}
 	}
@@ -236,7 +236,7 @@ func TestDirectCalls(t *testing.T) {
 	}
 	var progress []string
 	for _, e := range evs {
-		if e.Kind == agent.ToolUpdate && e.Tool == "mcp__test_srv__slow" {
+		if e.Kind == agent.EventToolUpdate && e.Tool == "mcp__test_srv__slow" {
 			progress = append(progress, e.Result.Text())
 		}
 	}

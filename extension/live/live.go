@@ -21,7 +21,7 @@
 //	hub := live.NewHub(0)
 //	bridge := &live.Bridge{
 //		Publish: hub.Publish,
-//		Filter:  func(ev agent.Event) bool { return ev.Kind != agent.Done }, // Close sends it
+//		Filter:  func(ev agent.Event) bool { return ev.Kind != agent.EventDone }, // Close sends it
 //	}
 //	sess, err := session.Open(ctx, store, head, assistant, tools, bridge)
 //
@@ -30,7 +30,7 @@
 //	for ev, err := range sess.Run(ctx) {
 //		final = ev // Done comes last
 //		if err != nil {
-//			final = agent.Event{Kind: agent.Done, Err: err}
+//			final = agent.Event{Kind: agent.EventDone, Err: err}
 //		}
 //	}
 //	hub.Close(final)
@@ -81,9 +81,9 @@ const (
 // Bridge is the extension that publishes the events of a session as they
 // happen, with deltas coalesced.
 //
-// Coalescing: consecutive TextDelta events of the same part (Iteration,
+// Coalescing: consecutive EventTextDelta events of the same part (Iteration,
 // Part, Thinking and Redacted) are joined into one, with the text
-// concatenated. A ToolUpdate is a snapshot that replaces the previous one
+// concatenated. An EventToolUpdate is a snapshot that replaces the previous one
 // of the same call (docs/design.md §4.3), so only the latest of each call
 // is kept. Deltas wait at most Window after the first of them, and text is
 // published once MaxBytes of it waits. Any other event first publishes the
@@ -193,16 +193,16 @@ func (s *stream) observe(_ context.Context, ev agent.Event) {
 	defer s.mu.Unlock()
 	if filter := s.bridge.Filter; filter == nil || filter(ev) {
 		switch ev.Kind {
-		case agent.TextDelta:
+		case agent.EventTextDelta:
 			s.addText(ev)
-		case agent.ToolUpdate:
+		case agent.EventToolUpdate:
 			s.addUpdate(ev)
 		default:
 			s.flush()
 			s.publish(ev)
 		}
 	}
-	if ev.Kind == agent.Done {
+	if ev.Kind == agent.EventDone {
 		s.flush() // the Run is over; nothing may be published after it by a timer
 	}
 }
@@ -235,7 +235,7 @@ func (s *stream) endJoin() {
 }
 
 func sameTextStream(a, b agent.Event) bool {
-	return a.Kind == agent.TextDelta && a.Iteration == b.Iteration && a.Part == b.Part &&
+	return a.Kind == agent.EventTextDelta && a.Iteration == b.Iteration && a.Part == b.Part &&
 		a.Thinking == b.Thinking && a.Redacted == b.Redacted
 }
 
@@ -244,7 +244,7 @@ func sameTextStream(a, b agent.Event) bool {
 func (s *stream) addUpdate(ev agent.Event) {
 	s.endJoin()
 	s.pending = slices.DeleteFunc(s.pending, func(p agent.Event) bool {
-		return p.Kind == agent.ToolUpdate && p.CallID == ev.CallID
+		return p.Kind == agent.EventToolUpdate && p.CallID == ev.CallID
 	})
 	s.pending = append(s.pending, ev)
 	s.armTimer()

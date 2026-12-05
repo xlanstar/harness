@@ -9,7 +9,7 @@
 //	sess, err := session.Open(ctx, store, head, assistant, limit.Limit{MaxModelCalls: 20, MaxTurnUSD: 1})
 //	for ev, err := range sess.Run(ctx) {
 //		...
-//		if ev.Kind == agent.Done && ev.Reason == limit.ReasonModelCalls {
+//		if ev.Kind == agent.EventDone && ev.Reason == limit.ReasonModelCalls {
 //			// the answer is the best the model could do within the limit
 //		}
 //	}

@@ -91,16 +91,16 @@ func observe(b *live.Bridge) (func(agent.Event), *clock) {
 }
 
 func text(iteration int, s string) agent.Event {
-	return agent.Event{Kind: agent.TextDelta, Iteration: iteration, Text: s}
+	return agent.Event{Kind: agent.EventTextDelta, Iteration: iteration, Text: s}
 }
 
 func thinking(iteration int, s string) agent.Event {
-	return agent.Event{Kind: agent.TextDelta, Iteration: iteration, Text: s, Thinking: true}
+	return agent.Event{Kind: agent.EventTextDelta, Iteration: iteration, Text: s, Thinking: true}
 }
 
 func update(callID, s string) agent.Event {
 	r := agent.TextResult(s)
-	return agent.Event{Kind: agent.ToolUpdate, CallID: callID, Result: &r}
+	return agent.Event{Kind: agent.EventToolUpdate, CallID: callID, Result: &r}
 }
 
 // show renders events compactly: kind, call or text.
@@ -108,13 +108,13 @@ func show(evs []agent.Event) string {
 	var out []string
 	for _, ev := range evs {
 		switch ev.Kind {
-		case agent.TextDelta:
+		case agent.EventTextDelta:
 			var mark string
 			if ev.Thinking {
 				mark = "~"
 			}
 			out = append(out, fmt.Sprintf("%d%s%q", ev.Iteration, mark, ev.Text))
-		case agent.ToolUpdate:
+		case agent.EventToolUpdate:
 			out = append(out, ev.CallID+"="+ev.Result.Text())
 		default:
 			out = append(out, string(ev.Kind)+":"+ev.CallID)
@@ -209,8 +209,8 @@ func TestOtherEventsPublishDeltasFirst(t *testing.T) {
 	emit, c := observe(&live.Bridge{Publish: r.publish})
 	emit(update("a", "1"))
 	emit(text(1, "x"))
-	emit(agent.Event{Kind: agent.ToolDone, CallID: "a"})
-	emit(agent.Event{Kind: agent.StepAppended})
+	emit(agent.Event{Kind: agent.EventToolDone, CallID: "a"})
+	emit(agent.Event{Kind: agent.EventStepAppended})
 	wantShown(t, r, `a=1 1"x" tool_done:a step_appended:`)
 	if c.running() != 0 {
 		t.Fatalf("%d timers running after the flush", c.running())
@@ -221,7 +221,7 @@ func TestStaleTimerDoesNothing(t *testing.T) {
 	r := &recorder{}
 	emit, c := observe(&live.Bridge{Publish: r.publish})
 	emit(text(1, "a"))
-	emit(agent.Event{Kind: agent.StepAppended})
+	emit(agent.Event{Kind: agent.EventStepAppended})
 	emit(text(1, "b"))
 	// The first timer fired just as the flush stopped it, and gets the
 	// lock only now: it must not publish the deltas of the next window.
@@ -238,7 +238,7 @@ func TestRunEndFlushes(t *testing.T) {
 			emit, c := observe(&live.Bridge{Publish: r.publish})
 			emit(text(1, "a"))
 			emit(update("a", "1"))
-			emit(agent.Event{Kind: agent.Done, Reason: reason})
+			emit(agent.Event{Kind: agent.EventDone, Reason: reason})
 			want := `1"a" a=1 done:`
 			wantShown(t, r, want)
 			if c.running() != 0 {
@@ -254,13 +254,13 @@ func TestRunEndFlushes(t *testing.T) {
 
 func TestFilter(t *testing.T) {
 	r := &recorder{}
-	deltas := func(ev agent.Event) bool { return ev.Kind == agent.TextDelta }
+	deltas := func(ev agent.Event) bool { return ev.Kind == agent.EventTextDelta }
 	emit, c := observe(&live.Bridge{Publish: r.publish, Filter: deltas})
 	emit(text(1, "a"))
-	emit(agent.Event{Kind: agent.StepAppended})
+	emit(agent.Event{Kind: agent.EventStepAppended})
 	emit(text(1, "b"))
 	wantShown(t, r, "")
-	emit(agent.Event{Kind: agent.Done}) // filtered out, but still ends the run
+	emit(agent.Event{Kind: agent.EventDone}) // filtered out, but still ends the run
 	wantShown(t, r, `1"ab"`)
 	if c.running() != 0 {
 		t.Fatalf("%d timers running after Done", c.running())
@@ -274,7 +274,7 @@ func TestDropped(t *testing.T) {
 	emit(text(1, "a"))
 	emit(text(1, "b"))
 	c.fire()
-	emit(agent.Event{Kind: agent.Done})
+	emit(agent.Event{Kind: agent.EventDone})
 	if b.Dropped() != 2 {
 		t.Fatalf("Dropped = %d, want 2 (one coalesced delta, Done)", b.Dropped())
 	}
@@ -284,9 +284,9 @@ func TestChan(t *testing.T) {
 	ch := make(chan agent.Event, 1)
 	b := &live.Bridge{Publish: live.Chan(ch)}
 	emit, _ := observe(b)
-	emit(agent.Event{Kind: agent.RunStart})
-	emit(agent.Event{Kind: agent.Done})
-	if ev := <-ch; ev.Kind != agent.RunStart || b.Dropped() != 1 {
+	emit(agent.Event{Kind: agent.EventRunStart})
+	emit(agent.Event{Kind: agent.EventDone})
+	if ev := <-ch; ev.Kind != agent.EventRunStart || b.Dropped() != 1 {
 		t.Fatalf("got %v, Dropped = %d", ev.Kind, b.Dropped())
 	}
 }
@@ -353,7 +353,7 @@ func TestSession(t *testing.T) {
 			if window == time.Nanosecond {
 				time.Sleep(5 * time.Millisecond) // a late timer would publish now
 			}
-			if got := r.events(); got[len(got)-1].Kind != agent.Done {
+			if got := r.events(); got[len(got)-1].Kind != agent.EventDone {
 				t.Fatalf("published after Done: %s", show(got))
 			}
 		})
@@ -387,7 +387,7 @@ func wantCoalesced(t *testing.T, emitted, published []agent.Event) {
 func split(evs []agent.Event) (others []agent.Event, deltas [][]agent.Event) {
 	var run []agent.Event
 	for _, ev := range evs {
-		if ev.Kind == agent.TextDelta || ev.Kind == agent.ToolUpdate {
+		if ev.Kind == agent.EventTextDelta || ev.Kind == agent.EventToolUpdate {
 			run = append(run, ev)
 			continue
 		}
@@ -404,7 +404,7 @@ func summary(deltas []agent.Event) string {
 	texts := map[string]string{}
 	latest := map[string]string{}
 	for _, ev := range deltas {
-		if ev.Kind == agent.TextDelta {
+		if ev.Kind == agent.EventTextDelta {
 			texts[fmt.Sprint(ev.Iteration, ev.Thinking)] += ev.Text
 		} else {
 			latest[ev.CallID] = ev.Result.Text()

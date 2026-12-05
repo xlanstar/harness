@@ -50,7 +50,7 @@ func newRunsFixture(m ai.ChatModel, exts ...session.Extension) *runsFixture {
 			}
 			bridge := &live.Bridge{
 				Publish: run.Hub().Publish,
-				Filter:  func(ev agent.Event) bool { return ev.Kind != agent.Done },
+				Filter:  func(ev agent.Event) bool { return ev.Kind != agent.EventDone },
 			}
 			all := slices.Concat([]session.Extension{agentExt(m)}, exts, []session.Extension{run.Queue(), bridge})
 			sess, err := session.Open(ctx, f.store(key), head, all...)
@@ -180,7 +180,7 @@ func TestRunsPush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newRunsFixture(Script(Reply("hi")))
 		f.push(t, "c", msg("u", "hello", session.ModePrompt))
-		if final := f.wait(0); final.Kind != agent.Done || final.Reason != agent.ReasonStop || final.Text != "hi" {
+		if final := f.wait(0); final.Kind != agent.EventDone || final.Reason != agent.ReasonStop || final.Text != "hi" {
 			t.Fatalf("final %+v, want the Done of the reply", final)
 		}
 		if got := f.reasons(); !slices.Equal(got, []string{agent.ReasonStop}) {
@@ -222,7 +222,7 @@ func TestRunsPushJoinsRun(t *testing.T) {
 		for ev := range events {
 			last = ev
 		}
-		if last.Kind != agent.Done || last.Text != "second" {
+		if last.Kind != agent.EventDone || last.Text != "second" {
 			t.Fatalf("the stream ended with %+v, want the final Done", last)
 		}
 		if f.openCount() != 1 || !slices.Equal(f.reasons(), []string{agent.ReasonStop}) {

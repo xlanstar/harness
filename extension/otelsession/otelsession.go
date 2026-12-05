@@ -269,11 +269,11 @@ func observe(ctx context.Context, ev agent.Event) {
 	}
 	var attrs []attribute.KeyValue
 	switch ev.Kind {
-	case agent.RunStart:
+	case agent.EventRunStart:
 		attrs = append(attrs, attribute.String(keyRunCause, ev.Reason))
-	case agent.Compacted:
+	case agent.EventCompacted:
 		attrs = append(attrs, attribute.String(keyStepID, ev.StepID))
-	case agent.Done:
+	case agent.EventDone:
 		attrs = append(attrs, attribute.String(keyDoneReason, ev.Reason))
 		if len(ev.Pending) > 0 {
 			attrs = append(attrs, attribute.StringSlice(keyPendingCalls, ev.Pending))
@@ -313,7 +313,7 @@ func (t Tracing) Run(ctx context.Context, sess *session.Session) iter.Seq2[agent
 			switch {
 			case err != nil:
 				runErr = err
-			case ev.Kind == agent.Done && ev.Err != nil:
+			case ev.Kind == agent.EventDone && ev.Err != nil:
 				runErr = ev.Err
 			}
 			if !yield(ev, err) {

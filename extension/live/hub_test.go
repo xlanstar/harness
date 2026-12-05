@@ -17,7 +17,7 @@ import (
 
 // numbered returns an event that tells its position by Iteration.
 func numbered(i int) agent.Event {
-	return agent.Event{Kind: agent.IterationStart, Iteration: i}
+	return agent.Event{Kind: agent.EventIterationStart, Iteration: i}
 }
 
 // received drains a closed or closing channel.
@@ -29,7 +29,7 @@ func received(ch <-chan agent.Event) []agent.Event {
 	return got
 }
 
-var final = agent.Event{Kind: agent.Done, Reason: agent.ReasonStop}
+var final = agent.Event{Kind: agent.EventDone, Reason: agent.ReasonStop}
 
 func TestHubPublishFansOutInOrder(t *testing.T) {
 	hub := live.NewHub(0)
@@ -51,7 +51,7 @@ func TestHubPublishFansOutInOrder(t *testing.T) {
 				t.Fatalf("%s: event %d is %d", name, i, ev.Iteration)
 			}
 		}
-		if got[10].Kind != agent.Done {
+		if got[10].Kind != agent.EventDone {
 			t.Fatalf("%s: last event %s, want final", name, got[10].Kind)
 		}
 	}
@@ -70,7 +70,7 @@ func TestHubPublishWithoutSubscribers(t *testing.T) {
 func TestHubSubscribeSnapshot(t *testing.T) {
 	hub := live.NewHub(0)
 	hub.Publish(text(1, "old"))
-	hub.Publish(agent.Event{Kind: agent.StepAppended})
+	hub.Publish(agent.Event{Kind: agent.EventStepAppended})
 	hub.Publish(thinking(2, "hmm"))
 	hub.Publish(text(2, "Hel"))
 	hub.Publish(update("c1", "50%"))
@@ -78,10 +78,10 @@ func TestHubSubscribeSnapshot(t *testing.T) {
 
 	snapshot, events, _ := hub.Subscribe()
 	if snapshot != "Hello" {
-		t.Fatalf("snapshot %q, want the text since StepAppended without thinking", snapshot)
+		t.Fatalf("snapshot %q, want the text since EventStepAppended without thinking", snapshot)
 	}
 	hub.Publish(text(2, "!"))
-	hub.Publish(agent.Event{Kind: agent.StepAppended})
+	hub.Publish(agent.Event{Kind: agent.EventStepAppended})
 	hub.Close(final)
 	if got, want := show(received(events)), `2"!" step_appended: done:`; got != want {
 		t.Fatalf("received %s, want %s", got, want)
@@ -89,7 +89,7 @@ func TestHubSubscribeSnapshot(t *testing.T) {
 
 	snapshot, _, _ = hub.Subscribe()
 	if snapshot != "" {
-		t.Fatalf("snapshot after StepAppended %q, want empty", snapshot)
+		t.Fatalf("snapshot after EventStepAppended %q, want empty", snapshot)
 	}
 }
 
@@ -105,7 +105,7 @@ func TestHubSubscribeSnapshotReasoningAndTools(t *testing.T) {
 		redacted, thinking(1, "x"), thinking(1, "y"), reply, second, text(1, "!"),
 		update("c1", "10%"), update("c2", "1/3"), update("c1", "50%"),
 		update("c3", "started"),
-		{Kind: agent.ToolDone, CallID: "c3"},
+		{Kind: agent.EventToolDone, CallID: "c3"},
 	} {
 		hub.Publish(ev)
 	}
@@ -123,12 +123,12 @@ func TestHubSubscribeSnapshotReasoningAndTools(t *testing.T) {
 	if got := snapshot.Text(); got != "Hi!" {
 		t.Fatalf("Text() = %q, want the text without thinking", got)
 	}
-	hub.Publish(agent.Event{Kind: agent.StepAppended})
+	hub.Publish(agent.Event{Kind: agent.EventStepAppended})
 	snapshot, _, _ = hub.SubscribeSnapshot()
 	if len(snapshot.Deltas) != 0 || len(snapshot.Tools) != 2 {
-		t.Fatalf("after StepAppended = %+v, want no deltas and the running tools", snapshot)
+		t.Fatalf("after EventStepAppended = %+v, want no deltas and the running tools", snapshot)
 	}
-	hub.Publish(agent.Event{Kind: agent.Done})
+	hub.Publish(agent.Event{Kind: agent.EventDone})
 	if snapshot, _, _ = hub.SubscribeSnapshot(); len(snapshot.Tools) != 0 {
 		t.Fatalf("Tools after Done = %s, want none", show(snapshot.Tools))
 	}
@@ -145,7 +145,7 @@ func TestHubFinal(t *testing.T) {
 	default:
 	}
 	appErr := errors.New("app: quota exceeded")
-	hub.Close(agent.Event{Kind: agent.Done, Reason: session.ReasonError, Err: appErr})
+	hub.Close(agent.Event{Kind: agent.EventDone, Reason: session.ReasonError, Err: appErr})
 	<-hub.Done()
 	got, ok := hub.Final()
 	if !ok || got.Reason != session.ReasonError || !errors.Is(got.Err, appErr) {
@@ -215,7 +215,7 @@ func TestHubSlowSubscriber(t *testing.T) {
 	}
 	hub.Close(final)
 	got := received(slow)
-	if len(got) != 3 || got[0].Iteration != 0 || got[1].Iteration != 1 || got[2].Kind != agent.Done {
+	if len(got) != 3 || got[0].Iteration != 0 || got[1].Iteration != 1 || got[2].Kind != agent.EventDone {
 		t.Fatalf("slow subscriber received %s, want the first 2 and final", show(got))
 	}
 }
@@ -225,7 +225,7 @@ func TestHubClose(t *testing.T) {
 	_, full, _ := hub.Subscribe()
 	hub.Publish(numbered(0))
 	hub.Close(final)
-	hub.Close(agent.Event{Kind: agent.Done, Reason: session.ReasonAborted}) // does nothing
+	hub.Close(agent.Event{Kind: agent.EventDone, Reason: session.ReasonAborted}) // does nothing
 	if hub.Publish(numbered(1)) {
 		t.Fatal("Publish after Close = true")
 	}
@@ -285,7 +285,7 @@ func TestHubConcurrent(t *testing.T) {
 					if !ok {
 						break
 					}
-					if ev.Kind == agent.Done {
+					if ev.Kind == agent.EventDone {
 						unsubscribe()
 						return
 					}
@@ -308,7 +308,7 @@ func TestHubConcurrent(t *testing.T) {
 // TestHubBridge publishes a session's events through a Bridge.
 func TestHubBridge(t *testing.T) {
 	hub := live.NewHub(0)
-	notDone := func(ev agent.Event) bool { return ev.Kind != agent.Done }
+	notDone := func(ev agent.Event) bool { return ev.Kind != agent.EventDone }
 	bridge := &live.Bridge{Publish: hub.Publish, Filter: notDone}
 	model := func(bd *session.Builder) error {
 		bd.AddModel("m", Script(Reply("hello there")))
@@ -335,10 +335,10 @@ func TestHubBridge(t *testing.T) {
 	var reply strings.Builder
 	var dones int
 	for ev := range events {
-		if ev.Kind == agent.TextDelta {
+		if ev.Kind == agent.EventTextDelta {
 			reply.WriteString(ev.Text)
 		}
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			dones++
 		}
 	}

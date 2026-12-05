@@ -29,7 +29,7 @@ func results(t *testing.T, e session.Extension, calls ...ai.ToolCall) (map[strin
 	evs, tools := turn(t, e, calls...)
 	got := map[string]*agent.Result{}
 	for _, ev := range evs {
-		if ev.Kind == agent.ToolDone {
+		if ev.Kind == agent.EventToolDone {
 			got[ev.CallID] = ev.Result
 		}
 	}
@@ -88,7 +88,7 @@ func TestProgress(t *testing.T) {
 		Call("2", "bash", `{"command":"i=0; while [ $i -lt 30000 ]; do echo line $i; i=$((i+1)); done"}`))
 	snapshots := map[string][]string{}
 	for _, ev := range evs {
-		if ev.Kind == agent.ToolUpdate {
+		if ev.Kind == agent.EventToolUpdate {
 			snapshots[ev.CallID] = append(snapshots[ev.CallID], ev.Result.Text())
 		}
 	}

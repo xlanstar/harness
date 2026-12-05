@@ -658,27 +658,27 @@ func headLines(s string, n int) (head string, more int) {
 
 func (t *term) show(ev agent.Event) {
 	switch ev.Kind {
-	case agent.TextDelta:
+	case agent.EventTextDelta:
 		if !ev.Thinking && ev.Text != "" {
 			t.printf("%s", ev.Text)
 			t.isMidLine = !strings.HasSuffix(ev.Text, "\n")
 		}
-	case agent.ToolUpdate:
+	case agent.EventToolUpdate:
 		if ev.Result != nil { // progress notifications of the server
 			t.endLine()
 			t.printf("  … %s: %s\n", ev.Tool, oneLine(ev.Result.Text(), 100))
 		}
-	case agent.ToolDone:
+	case agent.EventToolDone:
 		t.endLine()
 		mark := "✓"
 		if ev.Result.IsError {
 			mark = "✗"
 		}
 		t.printf("  %s %s: %s\n", mark, ev.Tool, oneLine(ev.Result.Text(), 100))
-	case agent.Compacted:
+	case agent.EventCompacted:
 		t.endLine()
 		t.printf("  (older messages summarized to fit the context window)\n")
-	case agent.Done:
+	case agent.EventDone:
 		t.endLine()
 		switch ev.Reason {
 		case session.ReasonAborted:

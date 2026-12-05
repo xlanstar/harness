@@ -51,10 +51,10 @@ func run(ctx context.Context, prompt string) error {
 		if err != nil {
 			return err
 		}
-		if ev.Kind == agent.TextDelta && !ev.Thinking {
+		if ev.Kind == agent.EventTextDelta && !ev.Thinking {
 			fmt.Print(ev.Text)
 		}
-		if ev.Kind == agent.Done && ev.Err != nil {
+		if ev.Kind == agent.EventDone && ev.Err != nil {
 			return ev.Err
 		}
 	}

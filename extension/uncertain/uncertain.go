@@ -12,7 +12,7 @@
 //
 //	sess, err := session.Open(ctx, store, head, uncertain.Stop{}, assistant, tools)
 //	for ev, err := range sess.Run(ctx) {
-//		if ev.Kind == agent.Done && ev.Reason == uncertain.Reason {
+//		if ev.Kind == agent.EventDone && ev.Reason == uncertain.Reason {
 //			fmt.Println("a tool's outcome is unknown; check it before going on")
 //		}
 //	}
@@ -57,7 +57,7 @@ const skippedResult = "not run: another call of this batch has an unknown outcom
 // extension/otelsession registered before it traces the skipped calls too.
 //
 // Skipping needs the results of the running batch too. Stop learns of
-// them from ToolDone events and keeps that in memory, per session (each
+// them from EventToolDone events and keeps that in memory, per session (each
 // Open installs its own) and reset when a Run starts and after each batch;
 // results recorded before the batch started (before a crash or a pause)
 // are read from the Path. Two limits: after a crash, a call recovery finds
@@ -90,12 +90,12 @@ func (Stop) Install(b *session.Builder) error {
 			return next(context.WithValue(ctx, running, true), call)
 		}
 	})
-	// ToolDone carries the final result of every call of the batch,
+	// EventToolDone carries the final result of every call of the batch,
 	// including those the kernel records without running them (a call
 	// recovery finds uncertain). Observers get it before the next call
 	// starts or a waiting one gets its slot.
 	b.Observe(func(_ context.Context, ev agent.Event) {
-		isTopLevelResult := ev.Kind == agent.ToolDone && ev.ParentCallID == "" && ev.Result != nil
+		isTopLevelResult := ev.Kind == agent.EventToolDone && ev.ParentCallID == "" && ev.Result != nil
 		if isTopLevelResult && agent.IsAmbiguous(*ev.Result) {
 			running.trip()
 		}

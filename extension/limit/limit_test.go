@@ -64,7 +64,7 @@ func turn(t *testing.T, sess *session.Session, id string) (agent.Event, error) {
 		t.Fatal(err)
 	}
 	evs, err := Drain(t.Context(), sess)
-	if len(evs) == 0 || evs[len(evs)-1].Kind != agent.Done {
+	if len(evs) == 0 || evs[len(evs)-1].Kind != agent.EventDone {
 		t.Fatalf("run did not end with Done: %v", err)
 	}
 	return evs[len(evs)-1], err

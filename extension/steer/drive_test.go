@@ -27,7 +27,7 @@ type driven struct {
 func (d driven) dones() []string {
 	var reasons []string
 	for _, ev := range d.events {
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			reasons = append(reasons, ev.Reason)
 		}
 	}
@@ -85,7 +85,7 @@ func TestDrivePushWhileStreaming(t *testing.T) {
 	push(t, q, msg("u", "go", session.ModePrompt))
 	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.TextDelta && !pushed {
+		if ev.Kind == agent.EventTextDelta && !pushed {
 			pushed = true
 			push(t, q, msg("f", "more", session.ModeFollowUp))
 			close(release)
@@ -116,7 +116,7 @@ func TestDriveLateMessage(t *testing.T) {
 	push(t, q, msg("u", "go", session.ModePrompt))
 	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.StepAppended && ev.StepKind == string(session.KindSettled) && !pushed {
+		if ev.Kind == agent.EventStepAppended && ev.StepKind == string(session.KindSettled) && !pushed {
 			pushed = true
 			push(t, q, msg("late", "and then?", session.ModeSteer))
 		}
@@ -153,7 +153,7 @@ func TestDriveDeliveredAtSafePoint(t *testing.T) {
 		t.Fatalf("delivered %s, want u,s", got)
 	}
 	answered := slices.IndexFunc(d.events, func(ev agent.Event) bool {
-		return ev.Kind == agent.ModelDone && ev.Message.Text() == "done"
+		return ev.Kind == agent.EventModelDone && ev.Message.Text() == "done"
 	})
 	if d.deliveredAt["u"] != 0 || d.deliveredAt["s"] >= answered {
 		t.Fatalf(
@@ -171,7 +171,7 @@ func TestDriveStopsWhenSuspended(t *testing.T) {
 	sess := open(t, memstore.New(), agentExt(m, work(func() {})), suspendGate, q)
 	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.RunStart {
+		if ev.Kind == agent.EventRunStart {
 			push(t, q, msg("s", "steer", session.ModeSteer))
 		}
 		return true
@@ -213,7 +213,7 @@ func TestDriveStopsWhenAborted(t *testing.T) {
 	sess := open(t, memstore.New(), agentExt(Script(Hang(), Reply("unused"))), q)
 	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.IterationStart {
+		if ev.Kind == agent.EventIterationStart {
 			push(t, q, msg("f", "more", session.ModeFollowUp))
 			if err := sess.Do(t.Context(), session.Abort{}); err != nil {
 				t.Error(err)
@@ -246,7 +246,7 @@ func TestDriveAbortedBeforeFlush(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			dones = append(dones, ev)
 		}
 	}
@@ -264,7 +264,7 @@ func TestDriveStopsOnModelError(t *testing.T) {
 	sess := open(t, memstore.New(), agentExt(Script(Fail(errors.New("boom")), Reply("unused"))), q)
 	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.RunStart {
+		if ev.Kind == agent.EventRunStart {
 			push(t, q, msg("f", "more", session.ModeFollowUp))
 		}
 		return true
@@ -286,7 +286,7 @@ func TestDriveStopsOnError(t *testing.T) {
 	sess := open(t, &CrashStore{Store: memstore.New(), Limit: 1}, agentExt(Script(Reply("unused"))), q)
 	push(t, q, msg("u", "go", session.ModePrompt))
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.RunStart {
+		if ev.Kind == agent.EventRunStart {
 			push(t, q, msg("f", "more", session.ModeFollowUp))
 		}
 		return true
@@ -303,7 +303,7 @@ func TestDriveBreakAborts(t *testing.T) {
 	q := &steer.Queue{}
 	sess := open(t, memstore.New(), agentExt(Script(Gate(make(chan struct{}), Reply("never finished")))), q)
 	push(t, q, msg("u", "go", session.ModePrompt))
-	d := drive(t, q, sess, func(ev agent.Event) bool { return ev.Kind != agent.TextDelta })
+	d := drive(t, q, sess, func(ev agent.Event) bool { return ev.Kind != agent.EventTextDelta })
 	if d.err != nil {
 		t.Fatal(d.err)
 	}
@@ -338,7 +338,7 @@ func TestDriveMessageAfterEnd(t *testing.T) {
 	push(t, q, msg("u", "go", session.ModePrompt))
 	var pushed bool
 	d := drive(t, q, sess, func(ev agent.Event) bool {
-		if ev.Kind == agent.TextDelta && !pushed {
+		if ev.Kind == agent.EventTextDelta && !pushed {
 			pushed = true
 			push(t, q, msg("s", "more", session.ModeSteer))
 			close(release)

@@ -305,7 +305,7 @@ Documentation-lift 的實驗設計很嚴謹：
 ## 對照本框架
 
 - **UI 的位置**：Pi 把 TUI 做成一級 package，extension 透過 `ctx.ui` 貢獻元件；本框架第 10 章明列「UI、slash 指令、快捷鍵屬於應用層」，Kernel 只送出事件，examples 用 `golang.org/x/term` 自行處理 raw mode 與行編輯。Pi 的 `ExtensionUIContext` 依 mode 各自實作（RPC 的 `custom()` 直接回傳 undefined），本框架則用 Observer 加 `extension/live` 把事件推到任何前端，並以可恢復的 `Suspend`／`Resume` 取代「在 hook 裡同步等 `ctx.ui.confirm`」。這是決策紀錄裡已經寫明、從 Pi 改過來的部分。
-- **事件到畫面的合併**：Pi 讓 TUI 在 render 端合併（`requestRender` 合併請求加 16ms 節流，輸入改走 immediate）；本框架的 `live.Bridge` 在傳輸端合併（delta 40ms／2 KiB 視窗，`ToolUpdate` 只留最新的快照）。目的都是讓高頻串流不壓垮消費端；Pi 的「輸入優先於節流」若之後要做 Go 端 TUI，值得照搬。
+- **事件到畫面的合併**：Pi 讓 TUI 在 render 端合併（`requestRender` 合併請求加 16ms 節流，輸入改走 immediate）；本框架的 `live.Bridge` 在傳輸端合併（delta 40ms／2 KiB 視窗，`EventToolUpdate` 只留最新的快照）。目的都是讓高頻串流不壓垮消費端；Pi 的「輸入優先於節流」若之後要做 Go 端 TUI，值得照搬。
 - **遙測契約**：Pi 自訂 vendor-neutral 的 `TelemetryContext`，明確傳遞 span，不用 `AsyncLocalStorage`；本框架的 `ai/otelmodel` 與 `extension/otelsession` 直接依賴 OTel API，經 `context.Context` 傳遞（Go 的 ctx 本來就是明確參數，所以「不依賴 ambient context」這一點兩邊等價）。本框架用 GenAI semconv 命名，Pi 用自有的 `pi.ai.*` vocabulary，交給 adapter 轉換。
 - **內容與 cardinality 政策**：兩邊都預設不記 prompt、completion 與工具 I/O。Pi 把政策寫進 schema（`sensitive`、`cardinality`，metric 禁止 high），並在編譯期檢查；本框架靠 `RecordContent` 開關與 `MaxContentBytes` 截斷，屬性 key 是 package 內的常數，沒有 schema 檢查。
 - **仍值得借鑑 1：adapter conformance**。本框架的 otelsession 測試手寫一個 fake `TracerProvider`。若之後支援非 OTel 後端或自訂 Recorder，可以仿照 `createTelemetryAdapterConformance` 提供一組 runner 無關的語意測試（callback 單次進入、落定後無效、status 以最後一次為準）。

@@ -109,12 +109,12 @@ func TestSimpleTurn(t *testing.T) {
 	do(t, sess, send("u1", "hi"))
 	evs := drain(t, sess)
 
-	if e := last(evs); e.Kind != agent.Done || e.Text != "hello there" || e.Reason != agent.ReasonStop {
+	if e := last(evs); e.Kind != agent.EventDone || e.Text != "hello there" || e.Reason != agent.ReasonStop {
 		t.Fatalf("last event = %+v", e)
 	}
 	var text strings.Builder
 	for _, e := range evs {
-		if e.Kind == agent.TextDelta {
+		if e.Kind == agent.EventTextDelta {
 			text.WriteString(e.Text)
 		}
 	}
@@ -136,7 +136,7 @@ func TestSimpleTurn(t *testing.T) {
 	// Settled and no new input: Done at once, nothing written.
 	n := st.Len()
 	evs = drain(t, open(t, st, model(m), persona))
-	if e := last(evs); e.Kind != agent.Done || e.Reason != session.ReasonSettled || e.Text != "hello there" {
+	if e := last(evs); e.Kind != agent.EventDone || e.Reason != session.ReasonSettled || e.Text != "hello there" {
 		t.Fatalf("rerun = %+v", e)
 	}
 	if st.Len() != n {
@@ -239,13 +239,13 @@ func TestGateSuspendResume(t *testing.T) {
 		do(t, sess, send("u", "clean up"))
 		evs := drain(t, sess)
 		e := last(evs)
-		if e.Kind != agent.Done ||
+		if e.Kind != agent.EventDone ||
 			e.Reason != session.ReasonSuspended ||
 			len(e.Pending) != 1 ||
 			e.Pending[0] != "c1" {
 			t.Fatalf("expected suspension, got %+v", e)
 		}
-		isDone := func(ev agent.Event) bool { return ev.Kind == agent.Done }
+		isDone := func(ev agent.Event) bool { return ev.Kind == agent.EventDone }
 		if i := slices.IndexFunc(evs, isDone); i != len(evs)-1 {
 			t.Fatalf("Done at %d of %d events", i, len(evs))
 		}
@@ -265,7 +265,7 @@ func TestGateSuspendResume(t *testing.T) {
 		sess = open(t, st, exts(m)...)
 		do(t, sess, session.Resume{CallID: "c1", Payload: agent.JSON(map[string]bool{"Approved": approve})})
 		evs = drain(t, sess)
-		if e := last(evs); e.Kind != agent.Done || e.Text != "finished" {
+		if e := last(evs); e.Kind != agent.EventDone || e.Text != "finished" {
 			t.Fatalf("after resume = %+v", e)
 		}
 		s = sess.State()
@@ -310,7 +310,7 @@ func TestToolSuspendResume(t *testing.T) {
 		t.Fatal("resume of unknown call accepted")
 	}
 	do(t, sess, session.Resume{CallID: "c1", Payload: json.RawMessage(`"blue"`)})
-	if e := last(drain(t, sess)); e.Kind != agent.Done || sess.State().Messages[3].Text() != `"blue"` {
+	if e := last(drain(t, sess)); e.Kind != agent.EventDone || sess.State().Messages[3].Text() != `"blue"` {
 		t.Fatalf("after resume = %+v", e)
 	}
 
@@ -322,7 +322,7 @@ func TestToolSuspendResume(t *testing.T) {
 	m := Script(Calls("", Call("c1", "ask", `{}`), Call("c2", "slow", `{}`)), Reply("end"))
 	sess = open(t, memstore.New(), model(m), tools(ask, slow))
 	do(t, sess, send("u", "go"))
-	if e := last(drain(t, sess)); e.Kind != agent.Done || e.Text != "end" {
+	if e := last(drain(t, sess)); e.Kind != agent.EventDone || e.Text != "end" {
 		t.Fatalf("last = %+v", e)
 	}
 	if got := sess.State().Messages[3].Text(); got != `"yes"` {

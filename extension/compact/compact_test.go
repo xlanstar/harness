@@ -81,7 +81,7 @@ func roles(msgs []ai.Message) string {
 func countCompacted(evs []agent.Event) int {
 	var n int
 	for _, e := range evs {
-		if e.Kind == agent.Compacted {
+		if e.Kind == agent.EventCompacted {
 			n++
 		}
 	}

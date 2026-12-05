@@ -173,11 +173,11 @@ func run(ctx context.Context, opts options) (err error) {
 		if err != nil {
 			return err
 		}
-		if ev.Kind == agent.IterationStart {
+		if ev.Kind == agent.EventIterationStart {
 			shownPlan = showPlan(shownPlan, todo.List(sess.State()))
 		}
 		logProgress(ev)
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			final = ev
 		}
 	}
@@ -197,22 +197,22 @@ func logf(format string, args ...any) {
 
 func logProgress(ev agent.Event) {
 	switch ev.Kind {
-	case agent.ModelDone:
+	case agent.EventModelDone:
 		// Text the model writes between tool calls is its reasoning so far.
 		if ev.Message != nil && len(ev.Message.ToolCalls()) > 0 {
 			if text := strings.TrimSpace(ev.Message.Text()); text != "" {
 				logf("%s\n", text)
 			}
 		}
-	case agent.ToolStart:
+	case agent.EventToolStart:
 		logf("  → %s %s\n", ev.Tool, ev.Args)
-	case agent.ToolDone:
+	case agent.EventToolDone:
 		if ev.Result.IsError {
 			logf("  ✗ %s\n", firstLine(ev.Result.Text()))
 		}
-	case agent.Compacted:
+	case agent.EventCompacted:
 		logf("  (older steps summarized to fit the context window)\n")
-	case agent.Done:
+	case agent.EventDone:
 		switch ev.Reason {
 		case limit.ReasonModelCalls, limit.ReasonToolCalls, limit.ReasonCost:
 			logf("  (%s reached: the answer is what was found so far)\n", strings.ReplaceAll(ev.Reason, "_", " "))

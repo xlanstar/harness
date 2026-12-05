@@ -29,7 +29,7 @@ type Hub struct {
 	mu      sync.Mutex
 	subs    map[*subscriber]struct{}
 	reply   []*partText   // the reply in progress, for Subscribe
-	tools   []agent.Event // the latest ToolUpdate of each running call, for Subscribe
+	tools   []agent.Event // the latest EventToolUpdate of each running call, for Subscribe
 	closed  bool
 	final   agent.Event
 	dropped int64
@@ -51,15 +51,15 @@ func (p *partText) isOf(ev agent.Event) bool {
 // Snapshot is what a client joining mid-run has not seen and the Store does
 // not have yet.
 type Snapshot struct {
-	// Deltas is the reply in progress: the TextDelta events published since
-	// the last StepAppended, one per part (Iteration, Part, Thinking,
+	// Deltas is the reply in progress: the EventTextDelta events published since
+	// the last EventStepAppended, one per part (Iteration, Part, Thinking,
 	// Redacted) in the order the parts started, with the part's text so
 	// far. Thinking and redacted thinking are included, flagged as their
 	// deltas are.
 	Deltas []agent.Event
-	// Tools is the latest ToolUpdate of each call without a ToolDone since,
+	// Tools is the latest EventToolUpdate of each call without an EventToolDone since,
 	// in the order the calls first reported progress. A Done clears it. A
-	// Bridge.Filter that keeps ToolUpdate must keep ToolDone too, or
+	// Bridge.Filter that keeps EventToolUpdate must keep EventToolDone too, or
 	// finished calls stay here until the Run's Done.
 	Tools []agent.Event
 }
@@ -94,9 +94,9 @@ func NewHub(buffer int) *Hub {
 // true when nobody is subscribed. After Close it does nothing and reports
 // false.
 //
-// A TextDelta adds to the snapshot Subscribe returns and a StepAppended
-// clears its reply, since the reply is then in the Store. A ToolUpdate
-// replaces the call's progress in the snapshot, a ToolDone removes it, and
+// An EventTextDelta adds to the snapshot Subscribe returns and an EventStepAppended
+// clears its reply, since the reply is then in the Store. An EventToolUpdate
+// replaces the call's progress in the snapshot, an EventToolDone removes it, and
 // a Done removes every call's: no tool runs after the Run ended.
 func (h *Hub) Publish(ev agent.Event) bool {
 	h.mu.Lock()
@@ -105,15 +105,15 @@ func (h *Hub) Publish(ev agent.Event) bool {
 		return false
 	}
 	switch ev.Kind {
-	case agent.TextDelta:
+	case agent.EventTextDelta:
 		h.addDelta(ev)
-	case agent.StepAppended:
+	case agent.EventStepAppended:
 		h.reply = nil
-	case agent.ToolUpdate:
+	case agent.EventToolUpdate:
 		h.setToolUpdate(ev)
-	case agent.ToolDone:
+	case agent.EventToolDone:
 		h.dropToolUpdate(ev.CallID)
-	case agent.Done:
+	case agent.EventDone:
 		h.tools = nil
 	}
 	all := true
@@ -156,7 +156,7 @@ func (h *Hub) dropToolUpdate(callID string) {
 }
 
 // Subscribe is SubscribeSnapshot with the snapshot's Text only: the
-// non-thinking text published since the last StepAppended.
+// non-thinking text published since the last EventStepAppended.
 func (h *Hub) Subscribe() (snapshot string, events <-chan agent.Event, unsubscribe func()) {
 	full, events, unsubscribe := h.SubscribeSnapshot()
 	return full.Text(), events, unsubscribe

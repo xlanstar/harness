@@ -50,7 +50,7 @@ func Drive(
 					yield(agent.Event{}, err)
 					return
 				}
-				if ev.Kind == agent.StepAppended && ev.StepKind == string(session.KindMessage) {
+				if ev.Kind == agent.EventStepAppended && ev.StepKind == string(session.KindMessage) {
 					report(q.Delivered(sess.State()))
 				}
 				if !yield(ev, nil) {

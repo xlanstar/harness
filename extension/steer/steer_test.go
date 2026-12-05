@@ -195,7 +195,7 @@ func TestQueueClearKeepsTakenMessages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == agent.StepAppended && sess.State().LastUserText() == "steer" && cleared == nil {
+		if ev.Kind == agent.EventStepAppended && sess.State().LastUserText() == "steer" && cleared == nil {
 			cleared = ids(q.Clear())
 			delivered = ids(q.Delivered(sess.State()))
 		}

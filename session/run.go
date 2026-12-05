@@ -206,7 +206,7 @@ func pendingCallIDs(st State) []string {
 
 func (r *runner) execute() {
 	s := r.session
-	r.emit(agent.Event{Kind: agent.RunStart, Reason: string(r.cause)})
+	r.emit(agent.Event{Kind: agent.EventRunStart, Reason: string(r.cause)})
 	if r.exitIfNothingToDo(s.State()) {
 		return
 	}
@@ -258,12 +258,12 @@ func (r *runner) runLoop(st State) (agent.Outcome, error) {
 func (r *runner) exitIfNothingToDo(st State) bool {
 	switch _, kind := planStart(st); kind {
 	case startSettled:
-		r.emit(agent.Event{Kind: agent.Done, Text: st.LastAnswer(), Reason: ReasonSettled})
+		r.emit(agent.Event{Kind: agent.EventDone, Text: st.LastAnswer(), Reason: ReasonSettled})
 	case startNoInput:
-		r.emit(agent.Event{Kind: agent.Done, Reason: ReasonIdle})
+		r.emit(agent.Event{Kind: agent.EventDone, Reason: ReasonIdle})
 	case startSuspended:
 		r.emit(agent.Event{
-			Kind:    agent.Done,
+			Kind:    agent.EventDone,
 			Text:    st.LastAnswer(),
 			Reason:  ReasonSuspended,
 			Pending: pendingCallIDs(st),
@@ -283,7 +283,7 @@ func (r *runner) finish(outcome agent.Outcome) error {
 	switch outcome.Status {
 	case agent.StatusSuspended:
 		st := r.session.State()
-		r.emit(agent.Event{Kind: agent.Done, Text: st.LastAnswer(), Reason: ReasonSuspended, Pending: outcome.Pending})
+		r.emit(agent.Event{Kind: agent.EventDone, Text: st.LastAnswer(), Reason: ReasonSuspended, Pending: outcome.Pending})
 		return nil
 	case agent.StatusSettled:
 		return r.settle(ctx, SettledBody{Reason: outcome.Reason}, nil)
@@ -346,7 +346,7 @@ func (r *runner) settle(ctx context.Context, body SettledBody, failure error) er
 // done emits the Done that ends the run. A model failure is reported only
 // in Done.Err: the turn is settled, so the run did not fail to record it.
 func (r *runner) done(body SettledBody, failure error) {
-	r.emit(agent.Event{Kind: agent.Done, Text: r.session.State().LastAnswer(), Reason: body.Reason, Err: failure})
+	r.emit(agent.Event{Kind: agent.EventDone, Text: r.session.State().LastAnswer(), Reason: body.Reason, Err: failure})
 }
 
 // failureText is how a model error is recorded. It is never empty, since an

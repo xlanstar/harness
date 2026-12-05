@@ -105,7 +105,7 @@ func isSkipped(r agent.Result) bool {
 
 func wantEnded(t *testing.T, ev agent.Event) {
 	t.Helper()
-	if ev.Kind != agent.Done || ev.Reason != uncertain.Reason {
+	if ev.Kind != agent.EventDone || ev.Reason != uncertain.Reason {
 		t.Fatalf("last event = %v %q, want Done %q", ev.Kind, ev.Reason, uncertain.Reason)
 	}
 }
@@ -139,7 +139,7 @@ func TestCertainBatchGoesOn(t *testing.T) {
 	var runs atomic.Int32
 	m := Script(Calls("", Call("c1", "write", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), uncertain.Stop{}, setup(m, counter("write", false, &runs)))
-	if ev := turn(t, sess, "go"); ev.Kind != agent.Done || ev.Reason == uncertain.Reason {
+	if ev := turn(t, sess, "go"); ev.Kind != agent.EventDone || ev.Reason == uncertain.Reason {
 		t.Fatalf("last event = %v %q", ev.Kind, ev.Reason)
 	}
 	if n := len(m.Requests()); n != 2 {
@@ -200,7 +200,7 @@ func onUncertain(ch chan struct{}) session.Extension {
 	var once sync.Once
 	return ext(func(b *session.Builder) error {
 		b.Observe(func(_ context.Context, ev agent.Event) {
-			if ev.Kind == agent.ToolDone && ev.Result != nil && agent.IsAmbiguous(*ev.Result) {
+			if ev.Kind == agent.EventToolDone && ev.Result != nil && agent.IsAmbiguous(*ev.Result) {
 				once.Do(func() { close(ch) })
 			}
 		})
@@ -243,7 +243,7 @@ func TestNextTurnAfterAbort(t *testing.T) {
 		t.Fatalf("last event = %v %q, want aborted", ev.Kind, ev.Reason)
 	}
 	// The run ended inside the batch; the next one starts afresh.
-	if ev := turn(t, sess, "again"); ev.Kind != agent.Done || ev.Reason == uncertain.Reason || runs.Load() != 1 {
+	if ev := turn(t, sess, "again"); ev.Kind != agent.EventDone || ev.Reason == uncertain.Reason || runs.Load() != 1 {
 		t.Fatalf("last event = %v %q, write runs = %d", ev.Kind, ev.Reason, runs.Load())
 	}
 }
@@ -303,7 +303,7 @@ func TestNestedUncertainBelongsToCaller(t *testing.T) {
 	m := Script(Calls("", Call("c1", "script", `{}`), Call("c2", "write", `{}`)), Reply("done"))
 	sess := open(t, memstore.New(), uncertain.Stop{},
 		setup(m, script, unsure("send", false), Echo("echo"), counter("write", false, &runs)))
-	if ev := turn(t, sess, "go"); ev.Kind != agent.Done || ev.Reason == uncertain.Reason {
+	if ev := turn(t, sess, "go"); ev.Kind != agent.EventDone || ev.Reason == uncertain.Reason {
 		t.Fatalf("last event = %v %q", ev.Kind, ev.Reason)
 	}
 	if r := results(sess.State())["c1"]; !strings.HasSuffix(r.Text(), " / after") || runs.Load() != 1 {

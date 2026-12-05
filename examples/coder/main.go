@@ -822,7 +822,7 @@ func (t *term) turn(ctx context.Context, sess *session.Session) error {
 				t.printf("error: %v\n", err)
 				return nil
 			}
-			if ev.Kind == agent.IterationStart {
+			if ev.Kind == agent.EventIterationStart {
 				plan = t.showPlan(plan, todo.List(sess.State()))
 			}
 			t.showEvent(ev)
@@ -1007,12 +1007,12 @@ func turnUsage(before, after ai.Usage) string {
 
 func (t *term) showEvent(ev agent.Event) {
 	switch ev.Kind {
-	case agent.TextDelta:
+	case agent.EventTextDelta:
 		if !ev.Thinking && ev.Text != "" {
 			t.printf("%s", ev.Text)
 			t.isMidLine = !strings.HasSuffix(ev.Text, "\n")
 		}
-	case agent.ToolDone:
+	case agent.EventToolDone:
 		t.endLine()
 		mark := "✓"
 		if ev.Result.IsError {
@@ -1023,10 +1023,10 @@ func (t *term) showEvent(ev agent.Event) {
 			indent = "      " // a call made by a codemode script
 		}
 		t.printf("%s%s %s %s\n", indent, mark, ev.Tool, callSummary(ev))
-	case agent.Compacted:
+	case agent.EventCompacted:
 		t.endLine()
 		t.printf("  (older messages summarized to fit the context window)\n")
-	case agent.Done:
+	case agent.EventDone:
 		t.endLine()
 		switch ev.Reason {
 		case session.ReasonAborted:

@@ -135,7 +135,7 @@ func TestCutReply(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sess := open(t, Script(tt.responses...), tt.v)
-			if ev := turn(t, sess, "u"); ev.Kind != agent.Done || ev.Reason != tt.reason {
+			if ev := turn(t, sess, "u"); ev.Kind != agent.EventDone || ev.Reason != tt.reason {
 				t.Fatalf("last event = %v %q, want done %q", ev.Kind, ev.Reason, tt.reason)
 			}
 			if n := countPrompts(sess.State(), "cut off"); n != tt.continues {
@@ -181,7 +181,7 @@ func TestEmptyReply(t *testing.T) {
 			m := Script(emptyThen(tt.empties, "hello"))
 			sess := open(t, m, tt.v)
 			ev := turn(t, sess, "u")
-			if ev.Kind != agent.Done || ev.Reason != tt.reason {
+			if ev.Kind != agent.EventDone || ev.Reason != tt.reason {
 				t.Fatalf("last event = %v %q, want done %q", ev.Kind, ev.Reason, tt.reason)
 			}
 			st := sess.State()

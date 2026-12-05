@@ -74,7 +74,7 @@ func emitterFrom(ctx context.Context) func(Event) {
 	return fn
 }
 
-// Progress reports partial output of a running tool (a ToolUpdate event).
+// Progress reports partial output of a running tool (an EventToolUpdate event).
 // partial is a snapshot of the output so far that replaces the previous
 // one, not a delta: events may be lost, and a live view only needs to show
 // the latest. Tools with long output send a window of the tail.
@@ -84,7 +84,7 @@ func Progress(ctx context.Context, partial Result) {
 		return
 	}
 	emitterFrom(ctx)(Event{
-		Kind:         ToolUpdate,
+		Kind:         EventToolUpdate,
 		Tool:         scope.name,
 		CallID:       scope.callID,
 		ParentCallID: scope.parentCallID,

@@ -32,7 +32,7 @@ func TestWatchAbort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ev.Kind == agent.IterationStart {
+			if ev.Kind == agent.EventIterationStart {
 				isRequested.Store(true)
 			}
 			last = ev

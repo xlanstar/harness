@@ -196,8 +196,8 @@ Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O
 ### 4.8 `session`：Session
 
 - `Do` 可從任何 goroutine 呼叫；Run 進行中送來的 Command 先排隊，在安全點套用。同一個 Session 同一時間只能有一個 `Run`。
-- 沒有回傳 error 的 `Run` 以恰好一個 `Done` 結束，它是最後一個事件，`Reason` 說明原因（`agent.Reason*`、`session.Reason*`，暫停也是）。應用程式只看最後一個事件就知道 Run 怎麼結束，不必另外辨認暫停的事件。
-- 模型錯誤（包括 `PrepareModel` 的 `FailTurn` 與恢復時補寫的錯誤）以 `Settled{Reason: "error"}` 結束 Turn，只記在 `Done.Err`，`Run` 不另外回傳 error：Turn 已經結束並記錄，是結果而不是失敗，同一個失敗不報兩次。`Run` 回傳的 error 只留給**沒有結束 Turn 就停下**的失敗，之後沒有 `Done`：記錄失敗（`*StoreError`，不再寫入任何 Step，之後以 `Open` + `Run` 恢復）、Hook 回傳不合法的 Command（Extension 的錯誤）、`ErrRunning`。中途 `break` 出 `Run` 的迴圈等同 `Abort`。
+- 沒有回傳 error 的 `Run` 以恰好一個 `EventDone` 結束，它是最後一個事件，`Reason` 說明原因（`agent.Reason*`、`session.Reason*`，暫停也是）。應用程式只看最後一個事件就知道 Run 怎麼結束，不必另外辨認暫停的事件。
+- 模型錯誤（包括 `PrepareModel` 的 `FailTurn` 與恢復時補寫的錯誤）以 `Settled{Reason: "error"}` 結束 Turn，只記在 `EventDone` 的 `Err`，`Run` 不另外回傳 error：Turn 已經結束並記錄，是結果而不是失敗，同一個失敗不報兩次。`Run` 回傳的 error 只留給**沒有結束 Turn 就停下**的失敗，之後沒有 `EventDone`：記錄失敗（`*StoreError`，不再寫入任何 Step，之後以 `Open` + `Run` 恢復）、Hook 回傳不合法的 Command（Extension 的錯誤）、`ErrRunning`。中途 `break` 出 `Run` 的迴圈等同 `Abort`。
 - 換分支用 `Checkout`（6.3），不是 Command；開新對話用另一個 Store 命名空間。
 
 ### 4.9 `session`：Compact
@@ -264,10 +264,10 @@ crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`
 | 有 `ToolStarted`，沒有 result | `ReplaySafe`：重跑；`ReplayNever`：記為 ambiguous 錯誤結果，不重跑 |
 | 有 `Suspend`，沒有 `Resume` | 立即以 `Done{Reason: "suspended"}` 結束，等待 Resume |
 | 有 `Resume`，沒有 result | 從暫停的那一層重新進入（6.2） |
-| assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`、以帶該錯誤的 `Done` 結束，不呼叫模型 |
+| assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`、以帶該錯誤的 `EventDone` 結束，不呼叫模型 |
 | Path 剛好停在某個 Iteration 的結尾 | `AfterIteration` 可能還沒執行：先執行它與安全點 ②，再照常前進 |
 | assistant 沒有 tool call，之後還有其他 Step，也沒有 `Settled` | 執行安全點 ③ 與 `BeforeSettle` |
-| `Settled` | 立即回傳 `Done`；有新輸入才繼續 |
+| `Settled` | 立即回傳 `EventDone`；有新輸入才繼續 |
 
 **Hook 回傳的 `End` 與 `Continue`。** 只有 Path 剛好停在 Iteration 的結尾，恢復時才會再執行 `AfterIteration`；所以同一次 `AfterIteration` 寫入第一個 Step 之後 crash，其餘的 Command（含之後的 hook）不再執行，是至多一次（`session/hookend_test.go`）。
 
@@ -460,7 +460,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4）。
 
-- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`ToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`Done` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到 Store 還沒有的部分當快照：上一個 `StepAppended` 之後的文字與 thinking（依 part 合併，之前的已在 Store），以及執行中各工具最新的 `ToolUpdate`（`ToolDone` 或 `Done` 清除，所以 `Bridge.Filter` 保留 `ToolUpdate` 時也要保留 `ToolDone`）；快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達，`Final`、`Done` 也把它交給不訂閱的程式（例如等這個 Run 結束再開下一個），應用程式自己的結果放在它的 `Err`、`Reason`，不必另外保存。thinking 的 `TextDelta` 帶 `Redacted`（provider 的不透明資料，不是可以顯示的推理）與 `Part`（同一個回覆裡不同的 part），合併 delta 時不跨 part。
+- **`extension/live`**：Observer 在 Kernel 發出事件的鎖內同步執行，所以 `Publish` 不得阻塞，送不出就丟棄並計數。文字 delta 合併、`EventToolUpdate` 只留最新的快照（4.3），其餘事件依原順序送出。`EventDone` 是 Run 唯一的結束事件（4.8），收到時送出所有等待中的 delta，不留下計時器。重新連線的 client 先從 Store 讀對話，再接即時事件。`Hub` 把一個 Run 的事件分送給多個 client：中途加入的拿到 Store 還沒有的部分當快照：上一個 `EventStepAppended` 之後的文字與 thinking（依 part 合併，之前的已在 Store），以及執行中各工具最新的 `EventToolUpdate`（`EventToolDone` 或 `EventDone` 清除，所以 `Bridge.Filter` 保留 `EventToolUpdate` 時也要保留 `EventToolDone`）；快照與註冊在同一個鎖內，事件不重複也不遺漏；送不出只丟那個 client 的；`Close` 的結束事件在每個 channel 保留一格，一定送達，`Final`、`Done` 也把它交給不訂閱的程式（例如等這個 Run 結束再開下一個），應用程式自己的結果放在它的 `Err`、`Reason`，不必另外保存。thinking 的 `EventTextDelta` 帶 `Redacted`（provider 的不透明資料，不是可以顯示的推理）與 `Part`（同一個回覆裡不同的 part），合併 delta 時不跨 part。
 - **`extension/analyzer`**（本機診斷 context 組成與 prompt cache 前綴）註冊在所有 `WrapModel` 之後：只有最內層看得到真正送出的 request；它沒有其他 hook，所以這不限制別的。呼叫只與同一 `Scope`、同一 label 的上一次呼叫比較：輔助呼叫以 `Purpose` 為 label，不與 Agent 的呼叫比較；`Scope` 由應用程式給（例如對話 ID），因為 Step ID 以內容定址，開頭相同的兩個對話從 Path 分不出來，一個 Recorder 服務多個 Session 時各給自己的 `Scope`。provider 的 cache 依內容前綴、跨對話共用，所以另外在保留的紀錄中（最多 `Max` 筆）預測可用的 cache 前綴：同一 Model 與 `CacheKey`、在 cache 存活時間（`CacheTTL`，預設 5 分鐘，只是估計）內結束的呼叫中，工具宣告相同、開頭訊息相同最多的一個，不分 Scope；再與回報的 cache 讀取比較，說明命中、該中未中或無從命中。頁面與 JSON API 回傳整段對話，只聽 loopback 不夠：DNS rebinding 讓瀏覽器裡的網頁以自己的 host 名稱連到 127.0.0.1，所以檢查放在 `Handler` 裡，掛在哪裡都成立：Host 不是 loopback 名稱（`localhost`、`*.localhost`、`127.0.0.0/8`、`::1`）也不在 `AllowedHosts` 的請求一律 403。`Serve` 另外檢查 listener 實際綁定的位址，不是 loopback 就拒絕（`:9000` 綁在所有介面）；`Recorder.OpenLog` 先載入舊紀錄再接著寫入同一個檔案，重啟後仍與上一次比較，寫入錯誤在關閉時回報。
 - **`extension/otelsession`**（OpenTelemetry）註冊在它的 span 要涵蓋的 middleware 之前（通常是全部），span 才涵蓋其他 middleware 的作為（例如 `uncertain.Stop` 略過的 call）。`error.type` 用 `ai` 的錯誤分類，跨 provider 一致；內容預設不記。只依賴 OTel API，SDK 由應用程式選。`Conversation`（應用程式給的對話 ID）記為 Run span 與模型 span 的 `gen_ai.conversation.id`；輔助呼叫的模型 span 帶 `agent.call.purpose`，壓縮摘要才不會被當成 Agent 的呼叫。這些屬性加在 `otelmodel` 交給內層的 ctx 裡的 span 上，`ai` module 不必知道 Session。
 - Extension 代 Session 發出的模型呼叫（例如壓縮的摘要）經 `session.AuxModel` 同樣經過 `WrapModel`（7.3），觀察的 middleware 不必另外包住那個模型，以 `StepFrom(ctx).Purpose` 分辨它們。
@@ -505,7 +505,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 - **Queue 跨 Run 保留**：Run 暫停時留下的訊息等下一個 Run（`Resume` 之後才送得進去），只屬於留下時的分支：下一個 Run 開在別的 head 時丟棄，應用程式換分支時以 `Drop` 丟棄。中止、模型錯誤與失敗的 Run 丟棄留下的訊息：它們是送給被中斷的那次工作的，留到之後的 Run 會在使用者沒預期的時候進入對話。
 - **應用程式的事交給 hook**：`Open` 開 Session（同時取得跨 instance 的 lease，例如資料庫的租約；失敗就不開始），`Ended` 在下一個 Run 能開始之前釋放它，選用的 `WatchAbort` 讓另一個 instance 停止 Run，`MaxDuration` 以 `AbortError` 中止過長的 Run。`Stop` 中止並等它結束，`Close` 拒絕新的 Run、中止全部並等待。`Open` 與輸入的 ctx 也隨 Run 的停止取消，所以等待 lease 的 `Open` 不會拖住 `Stop`、`Close`。應用程式每個 Run 的狀態以 `*Run` 為 key：`Ended` 收到 `*Run`，而 `Current` 可能在新 Run 的 `Open` 完成前就回傳它。
 - **開始失敗也結束 Run**：`Open` 或輸入失敗（例如有 call 等待 `Resume` 時的 `ErrPending`）、甚至 panic 時，Run 一樣解除登記、關閉 Hub，否則這個 key 會一直被佔住；panic 與 Tool、Compact 的一樣轉成錯誤，由 `Push`、`Start` 回傳。
-- **Hub 的結束事件**是最後一個 `Done`，或 Reason 為 `steer.ReasonFailed`、帶錯誤的 `Done`（`Drive` 回報的失敗，例如 `*StoreError`，或 `Open`、輸入的錯誤），應用程式依它的 Reason 與 `Err` 對應自己的結果；已在開啟時訂閱的 client 因此看得到開始失敗。開始時失敗的 Run 不丟棄等待的訊息：Session 沒有跑，訊息仍屬於原本的分支。
+- **Hub 的結束事件**是最後一個 `EventDone`，或 Reason 為 `steer.ReasonFailed`、帶錯誤的 `EventDone`（`Drive` 回報的失敗，例如 `*StoreError`，或 `Open`、輸入的錯誤），應用程式依它的 Reason 與 `Err` 對應自己的結果；已在開啟時訂閱的 client 因此看得到開始失敗。開始時失敗的 Run 不丟棄等待的訊息：Session 沒有跑，訊息仍屬於原本的分支。
 - **Queue 由 Runs 擁有**：封印是 Runs 判斷「有沒有 Run 接受訊息」的依據，應用程式只能經由 `Push` 送訊息、列出、修改與撤回，不能 `Seal`、`Reopen`、`PushReopen`、`Flush`。Runs 建立的 Queue 沒有 `Journal`，`Open` 也不能 `Restore`：分支檢查會把放回的訊息當成別的分支留下的而丟棄，而清除在 Runs 的全域鎖內進行，慢的 Journal 會拖住所有對話。
 - 不做：保存 Head（目前位置仍由應用程式保存，第 10 章）、跨 instance 共用 Queue（9.11）、Runs 的訊息耐久（Journal）。
 

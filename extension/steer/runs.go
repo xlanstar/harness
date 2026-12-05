@@ -52,7 +52,7 @@ var ErrClosed = errors.New("steer: runs closed")
 type Runs[K comparable] struct {
 	// Open opens the session of key for run. It must install run.Queue(),
 	// and to publish the run's events a live.Bridge whose Publish is
-	// run.Hub().Publish; leave agent.Done out with the Bridge's Filter, as
+	// run.Hub().Publish; leave agent.EventDone out with the Bridge's Filter, as
 	// the Hub's final event ends the stream. Required.
 	//
 	// It is where the application claims the conversation, for example a
@@ -260,7 +260,7 @@ func (rs *Runs[K]) start(
 	defer func() {
 		if r := recover(); r != nil { // the key would stay taken by a run that never ends
 			err = fmt.Errorf("steer: panic while starting a run: %v", r)
-			rs.end(runCtx, key, c, run, agent.Event{Kind: agent.Done, Reason: ReasonFailed, Err: err}, isOpened)
+			rs.end(runCtx, key, c, run, agent.Event{Kind: agent.EventDone, Reason: ReasonFailed, Err: err}, isOpened)
 		}
 	}()
 	ctx, stopStarting := context.WithCancelCause(ctx)
@@ -276,7 +276,7 @@ func (rs *Runs[K]) start(
 	}
 	isOpened = true
 	if runCtx.Err() != nil { // stopped or closed while opening
-		rs.end(runCtx, key, c, run, agent.Event{Kind: agent.Done, Reason: session.ReasonAborted}, true)
+		rs.end(runCtx, key, c, run, agent.Event{Kind: agent.EventDone, Reason: session.ReasonAborted}, true)
 		return context.Cause(runCtx)
 	}
 	rs.mu.Lock()
@@ -303,9 +303,9 @@ func (rs *Runs[K]) start(
 // when it was stopped meanwhile, as that is what interrupted them.
 func startFailed(runCtx context.Context, err error) (agent.Event, error) {
 	if runCtx.Err() != nil {
-		return agent.Event{Kind: agent.Done, Reason: session.ReasonAborted}, context.Cause(runCtx)
+		return agent.Event{Kind: agent.EventDone, Reason: session.ReasonAborted}, context.Cause(runCtx)
 	}
-	return agent.Event{Kind: agent.Done, Reason: ReasonFailed, Err: err}, err
+	return agent.Event{Kind: agent.EventDone, Reason: ReasonFailed, Err: err}, err
 }
 
 // drive runs Drive until a run ends with no message waiting, or stops.
@@ -336,12 +336,12 @@ func (rs *Runs[K]) drive(runCtx context.Context, key K, c *conversation, run *Ru
 // driveOnce ranges over Drive and returns its last Done, or a Done with
 // ReasonFailed and the error it yielded.
 func driveOnce(ctx context.Context, q *Queue, sess *session.Session, delivered func([]Message)) agent.Event {
-	final := agent.Event{Kind: agent.Done, Reason: session.ReasonIdle}
+	final := agent.Event{Kind: agent.EventDone, Reason: session.ReasonIdle}
 	for ev, err := range Drive(ctx, q, sess, delivered) {
 		if err != nil {
-			return agent.Event{Kind: agent.Done, Reason: ReasonFailed, Err: err}
+			return agent.Event{Kind: agent.EventDone, Reason: ReasonFailed, Err: err}
 		}
-		if ev.Kind == agent.Done {
+		if ev.Kind == agent.EventDone {
 			final = ev
 		}
 	}

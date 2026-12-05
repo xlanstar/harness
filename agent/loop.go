@@ -145,7 +145,7 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 				if l.MaxIterations > 0 && iterations > l.MaxIterations {
 					return Outcome{Status: StatusSettled, Reason: ReasonMaxIterations}, nil
 				}
-				emit(Event{Kind: IterationStart})
+				emit(Event{Kind: EventIterationStart})
 			}
 			prepared, err := l.Hooks.PrepareModel(ctx, overflow)
 			overflow = nil
@@ -168,7 +168,7 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 			if err != nil {
 				return Outcome{}, err
 			}
-			emit(Event{Kind: ModelDone, Message: new(msg)})
+			emit(Event{Kind: EventModelDone, Message: new(msg)})
 			if len(msg.ToolCalls()) == 0 {
 				it, next = Iteration{Assistant: msg, AssistantID: id}, phaseAfter
 				continue
@@ -288,7 +288,7 @@ func accumulate(ctx context.Context, prepared Prepared, acc *ai.Accumulator, emi
 		switch partType := acc.TypeAt(chunk.Index); partType {
 		case ai.PartText, ai.PartThinking:
 			emit(Event{
-				Kind:     TextDelta,
+				Kind:     EventTextDelta,
 				Text:     chunk.Text,
 				Thinking: partType == ai.PartThinking,
 				Redacted: isRedacted[chunk.Index],

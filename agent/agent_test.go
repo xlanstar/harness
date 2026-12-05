@@ -259,7 +259,7 @@ func TestLoopStandalone(t *testing.T) {
 	if strings.Join(kinds, "") != "ASRA" || result != "2" || string(started) != `{"a":2}` || h.settles != 1 {
 		t.Fatalf("facts = %v result=%q started=%s", kinds, result, started)
 	}
-	if events[0] != IterationStart {
+	if events[0] != EventIterationStart {
 		t.Fatalf("events = %v", events)
 	}
 }

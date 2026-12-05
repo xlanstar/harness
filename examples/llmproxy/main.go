@@ -1303,20 +1303,20 @@ func (t *term) turn(ctx context.Context, sess *session.Session) error {
 			return nil
 		}
 		switch ev.Kind {
-		case agent.TextDelta:
+		case agent.EventTextDelta:
 			if !ev.Thinking && ev.Text != "" {
 				t.printf("%s", ev.Text)
 				t.isMidLine = !strings.HasSuffix(ev.Text, "\n")
 			}
-		case agent.ModelDone:
+		case agent.EventModelDone:
 			if msg := ev.Message; msg != nil && msg.Usage != nil {
 				t.endLine()
 				t.printf("  [%s/%s · %d tokens]\n", msg.Provider, msg.Model, totalTokens(*msg.Usage))
 			}
-		case agent.Compacted:
+		case agent.EventCompacted:
 			t.endLine()
 			t.printf("  (older messages summarized to fit the context window)\n")
-		case agent.Done:
+		case agent.EventDone:
 			t.endLine()
 			switch ev.Reason {
 			case session.ReasonAborted:

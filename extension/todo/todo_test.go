@@ -152,7 +152,7 @@ func TestGuardRemindsUntilDone(t *testing.T) {
 		Reply("all done"),
 	)
 	sess := open(t, memstore.New(), model(m), todo.Tool{}, todo.Guard{})
-	if ev := turn(t, sess, "u"); ev.Kind != agent.Done || ev.Text != "all done" {
+	if ev := turn(t, sess, "u"); ev.Kind != agent.EventDone || ev.Text != "all done" {
 		t.Fatalf("last event = %+v", ev)
 	}
 	st := sess.State()
