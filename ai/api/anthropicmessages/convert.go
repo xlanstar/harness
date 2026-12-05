@@ -31,8 +31,8 @@ func (m *Model) convert(req ai.ChatRequest) (sdk.MessageNewParams, []string) {
 	if len(out.Tools) > 0 { // Anthropic rejects tool_choice without tools
 		out.ToolChoice = toolChoice(req.ToolChoice)
 	}
-	forced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
-	thinking := claude.ThinkingFor(m.ID, req.Thinking, forced)
+	isForced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
+	thinking := claude.ThinkingFor(m.ID, req.Thinking, isForced)
 	betas := setThinking(&out, thinking)
 	setSampling(&out, m.ID, thinking, req)
 	if s := req.OutputSchema; s != nil {

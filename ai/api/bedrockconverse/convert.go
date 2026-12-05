@@ -68,8 +68,8 @@ func (m *Model) inferenceConfig(req ai.ChatRequest, conv converter, maxTokens in
 	temperature, topP := req.Temperature, req.TopP
 	switch {
 	case conv.isClaude:
-		forced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
-		temperature, topP = claude.Sampling(m.ID, claude.ThinkingFor(m.ID, req.Thinking, forced), temperature, topP)
+		isForced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
+		temperature, topP = claude.Sampling(m.ID, claude.ThinkingFor(m.ID, req.Thinking, isForced), temperature, topP)
 	case isGPT(m.ID):
 		temperature, topP = nil, nil
 	}
@@ -466,8 +466,8 @@ func (m *Model) additionalFields(req ai.ChatRequest, conv converter, maxTokens i
 	fields := map[string]any{}
 	switch {
 	case conv.isClaude:
-		forced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
-		t := claude.ThinkingFor(m.ID, req.Thinking, forced)
+		isForced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
+		t := claude.ThinkingFor(m.ID, req.Thinking, isForced)
 		t.Interleaved = t.Interleaved && conv.hasToolConfig
 		maps.Copy(fields, t.Fields())
 		if maxTokens > 0 {
