@@ -79,22 +79,22 @@ func (t Tool) Install(b *session.Builder) error {
 // local edits on the local file system; files keep their permissions.
 type local string
 
-func (dir local) ReadFile(ctx context.Context, path string) ([]byte, error) {
+func (l local) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	resolved, err := workdir.Resolve(string(dir), path)
+	resolved, err := workdir.Resolve(string(l), path)
 	if err != nil {
 		return nil, err
 	}
 	return os.ReadFile(resolved) //nolint:gosec // G304: editing the model's path is this tool's purpose
 }
 
-func (dir local) WriteFile(ctx context.Context, path string, data []byte) error {
+func (l local) WriteFile(ctx context.Context, path string, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	resolved, err := workdir.Resolve(string(dir), path)
+	resolved, err := workdir.Resolve(string(l), path)
 	if err != nil {
 		return err
 	}

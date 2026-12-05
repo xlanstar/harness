@@ -75,11 +75,11 @@ func (t Tool) Install(b *session.Builder) error {
 
 type local string
 
-func (dir local) ReadFile(ctx context.Context, path string) ([]byte, error) {
+func (l local) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	resolved, err := workdir.Resolve(string(dir), path)
+	resolved, err := workdir.Resolve(string(l), path)
 	if err != nil {
 		return nil, err
 	}

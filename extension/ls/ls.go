@@ -92,11 +92,11 @@ func (t Tool) maxBytes() int { return cmp.Or(t.MaxBytes, defaultMaxBytes) }
 
 type local string
 
-func (dir local) ReadDir(ctx context.Context, path string) ([]Entry, error) {
+func (l local) ReadDir(ctx context.Context, path string) ([]Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	abs, err := workdir.Resolve(string(dir), path)
+	abs, err := workdir.Resolve(string(l), path)
 	if err != nil {
 		return nil, err
 	}

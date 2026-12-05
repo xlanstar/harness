@@ -63,11 +63,11 @@ func (t Tool) Install(b *session.Builder) error {
 // permissions.
 type local string
 
-func (dir local) WriteFile(ctx context.Context, path string, data []byte) error {
+func (l local) WriteFile(ctx context.Context, path string, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	resolved, err := workdir.Resolve(string(dir), path)
+	resolved, err := workdir.Resolve(string(l), path)
 	if err != nil {
 		return err
 	}
