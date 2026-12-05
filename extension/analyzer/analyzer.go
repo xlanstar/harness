@@ -143,7 +143,7 @@ func (r *Recorder) observe(
 			Start:         time.Now(),
 		}
 		var acc ai.Accumulator
-		var gotChunk bool
+		var hasChunk bool
 		defer func() {
 			rec.DurationMS = time.Since(rec.Start).Milliseconds()
 			resp := acc.Message()
@@ -162,8 +162,8 @@ func (r *Recorder) observe(
 			case err != nil && rec.Error == "":
 				rec.Error = err.Error()
 			case err == nil:
-				if !gotChunk {
-					gotChunk = true
+				if !hasChunk {
+					hasChunk = true
 					rec.FirstChunkMS = time.Since(rec.Start).Milliseconds()
 				}
 				acc.Add(c)

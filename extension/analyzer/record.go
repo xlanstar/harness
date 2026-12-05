@@ -247,10 +247,10 @@ type Section struct {
 	Tokens int    `json:"tokens"` // estimated
 }
 
-// missing reports a placeholder for a value missing from a loaded log.
-func (m Message) missing() bool { return m.Role == "" }
-func (t Tool) missing() bool    { return t.Name == "" }
-func (s Section) missing() bool { return s.Name == "" }
+// isMissing reports a placeholder for a value missing from a loaded log.
+func (m Message) isMissing() bool { return m.Role == "" }
+func (t Tool) isMissing() bool    { return t.Name == "" }
+func (s Section) isMissing() bool { return s.Name == "" }
 
 // Recorder keeps the latest model calls. Messages, tool declarations and
 // sections are stored once however many requests repeat them. Set the
@@ -290,9 +290,9 @@ type Recorder struct {
 	needsNewline bool
 }
 
-// poolValue is a value a pool stores; missing reports a placeholder for a
-// value missing from a loaded log.
-type poolValue interface{ missing() bool }
+// poolValue is a value a pool stores; isMissing reports a placeholder for
+// a value missing from a loaded log.
+type poolValue interface{ isMissing() bool }
 
 // pool stores values by hash, counting the kept records that use them.
 type pool[T poolValue] map[string]*entry[T]
@@ -312,7 +312,7 @@ func (p pool[T]) ref(h []byte, view func(h string) T) (string, *T) {
 		e = &entry[T]{hash: string(h)}
 		e.v = view(e.hash)
 		p[e.hash] = e
-	} else if e.v.missing() {
+	} else if e.v.isMissing() {
 		e.v = view(e.hash)
 	}
 	e.refs++
@@ -330,7 +330,7 @@ func (p pool[T]) unref(h string) {
 // get returns the value of h unless it is unknown or a placeholder.
 func (p pool[T]) get(h string) (T, bool) {
 	e, ok := p[h]
-	if !ok || e.v.missing() {
+	if !ok || e.v.isMissing() {
 		var zero T
 		return zero, false
 	}
@@ -570,7 +570,7 @@ func (r *Recorder) Load(rd io.Reader) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.init()
-	read := loaded{messages: map[string]Message{}, tools: map[string]Tool{}, sections: map[string]Section{}}
+	read := loadedValues{messages: map[string]Message{}, tools: map[string]Tool{}, sections: map[string]Section{}}
 	br := bufio.NewReader(rd)
 	for lineNo := 1; ; lineNo++ {
 		line, readErr := br.ReadBytes('\n')
@@ -616,7 +616,7 @@ func (r *Recorder) OpenLog(path string) (closeLog func() error, err error) {
 
 // loadLine adds a line of the log. It fails only on a malformed line, not
 // on one cut off by a crash.
-func (r *Recorder) loadLine(line []byte, isLast bool, read loaded) error {
+func (r *Recorder) loadLine(line []byte, isLast bool, read loadedValues) error {
 	if len(bytes.TrimSpace(line)) == 0 {
 		return nil
 	}
@@ -624,7 +624,7 @@ func (r *Recorder) loadLine(line []byte, isLast bool, read loaded) error {
 	if err := json.Unmarshal(line, &l); err != nil {
 		// Cut off by a crash: the last line, or one a later run ended with
 		// the newline of needsNewline.
-		if isLast || torn(line, err) {
+		if isLast || isTorn(line, err) {
 			return nil
 		}
 		return err
@@ -645,15 +645,15 @@ func (r *Recorder) loadLine(line []byte, isLast bool, read loaded) error {
 	return nil
 }
 
-// torn reports whether err is the JSON of line ending too early, as a
+// isTorn reports whether err is the JSON of line ending too early, as a
 // write cut off by a crash does, rather than being malformed.
-func torn(line []byte, err error) bool {
+func isTorn(line []byte, err error) bool {
 	var syntaxErr *json.SyntaxError
 	return errors.As(err, &syntaxErr) && syntaxErr.Offset >= int64(len(bytes.TrimRight(line, " \t\r\n")))
 }
 
-// loaded holds the values read from a log, by hash.
-type loaded struct {
+// loadedValues holds the values read from a log, by hash.
+type loadedValues struct {
 	messages map[string]Message
 	tools    map[string]Tool
 	sections map[string]Section
@@ -678,7 +678,7 @@ func refLoaded[T poolValue](p pool[T], hashes []string, view func(h string) T) {
 	}
 }
 
-func (r *Recorder) load(rec Record, read loaded) {
+func (r *Recorder) load(rec Record, read loadedValues) {
 	if rec.Seq <= r.seq { // records are kept in ascending order
 		rec.Seq = r.seq + 1
 	}
@@ -830,8 +830,8 @@ func (r *Recorder) comparePrefix(prev lastRequest, rec Record, msgTokens []int, 
 	}
 	p.Dropped = len(prev.messages) - p.Kept
 	p.Added = len(rec.Messages) - p.Kept
-	toolsChanged := !slices.Equal(prev.tools, rec.Tools)
-	if toolsChanged {
+	hasToolsChanged := !slices.Equal(prev.tools, rec.Tools)
+	if hasToolsChanged {
 		p.ToolsAdded, p.ToolsRemoved, p.ToolsModified, p.ToolsMoved = r.diffTools(prev.tools, rec.Tools)
 	} else {
 		p.KeptTokens = toolTokens
@@ -840,7 +840,7 @@ func (r *Recorder) comparePrefix(prev lastRequest, rec Record, msgTokens []int, 
 		}
 	}
 	switch {
-	case toolsChanged:
+	case hasToolsChanged:
 		p.Status = StatusToolsChanged
 	case p.Dropped > 0:
 		p.Status = StatusRewritten
@@ -878,8 +878,8 @@ func (r *Recorder) diffTools(prev, cur []string) (added, removed, modified []str
 			removed = append(removed, name)
 		}
 	}
-	sameSet := len(added) == 0 && len(removed) == 0 && len(modified) == 0
-	if sameSet {
+	isSameSet := len(added) == 0 && len(removed) == 0 && len(modified) == 0
+	if isSameSet {
 		moved = !slices.Equal(prevOrder, curOrder)
 	}
 	return added, removed, modified, moved

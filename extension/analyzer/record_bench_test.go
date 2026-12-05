@@ -51,11 +51,11 @@ func benchConversation(n int) ([]ai.Message, []ai.ToolDecl) {
 // prefix among the kept records, which share their leading messages.
 func BenchmarkRecorder(b *testing.B) {
 	for _, n := range []int{50, 200} {
-		for _, logged := range []bool{false, true} {
-			b.Run(fmt.Sprintf("messages=%d/log=%t", n, logged), func(b *testing.B) {
+		for _, isLogged := range []bool{false, true} {
+			b.Run(fmt.Sprintf("messages=%d/log=%t", n, isLogged), func(b *testing.B) {
 				msgs, tools := benchConversation(n)
 				rec := &analyzer.Recorder{}
-				if logged {
+				if isLogged {
 					rec.Log = io.Discard
 				}
 				m := auxModel(b, rec, "agent", replyModel{reply: ai.AssistantText("Done.")})
