@@ -40,11 +40,19 @@ func TestHTTP_Fetch(t *testing.T) {
 		expected      web.Page
 		expectedError string
 	}{
-		{name: "html", url: srv.URL + "/html", expected: web.Page{URL: srv.URL + "/html", Title: "T", Text: "# Hi\n\n[x](" + srv.URL + "/x)"}},
+		{
+			name:     "html",
+			url:      srv.URL + "/html",
+			expected: web.Page{URL: srv.URL + "/html", Title: "T", Text: "# Hi\n\n[x](" + srv.URL + "/x)"},
+		},
 		{name: "markdown", url: srv.URL + "/md", expected: web.Page{URL: srv.URL + "/md", Text: "# Already *markdown*"}},
 		{name: "json", url: srv.URL + "/json", expected: web.Page{URL: srv.URL + "/json", Text: `{"a": 1}`}},
 		{name: "charset", url: srv.URL + "/latin1", expected: web.Page{URL: srv.URL + "/latin1", Text: "café"}},
-		{name: "charset in html", url: srv.URL + "/latin1-meta", expected: web.Page{URL: srv.URL + "/latin1-meta", Text: "café"}},
+		{
+			name:     "charset in html",
+			url:      srv.URL + "/latin1-meta",
+			expected: web.Page{URL: srv.URL + "/latin1-meta", Text: "café"},
+		},
 		{name: "untyped text", url: srv.URL + "/untyped", expected: web.Page{URL: srv.URL + "/untyped", Text: "plain"}},
 		{name: "redirect", url: srv.URL + "/moved", expected: web.Page{URL: srv.URL + "/md", Text: "# Already *markdown*"}},
 		{

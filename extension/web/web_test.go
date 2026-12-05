@@ -71,6 +71,7 @@ func pageServer(t *testing.T, body string) (*httptest.Server, *atomic.Int32) {
 }
 
 func TestTools_Install(t *testing.T) {
+	noHits := web.SearcherFunc(func(context.Context, web.Query) ([]web.Hit, error) { return nil, nil })
 	tests := []struct {
 		name     string
 		tools    web.Tools
@@ -79,7 +80,7 @@ func TestTools_Install(t *testing.T) {
 		{name: "fetch only", tools: web.Tools{}, expected: []string{web.FetchToolName}},
 		{
 			name:     "search and fetch",
-			tools:    web.Tools{Search: web.SearcherFunc(func(context.Context, web.Query) ([]web.Hit, error) { return nil, nil })},
+			tools:    web.Tools{Search: noHits},
 			expected: []string{web.SearchToolName, web.FetchToolName},
 		},
 	}

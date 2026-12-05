@@ -62,7 +62,8 @@ func TestBrave_Search(t *testing.T) {
 			return
 		}
 		_, _ = fmt.Fprint(w, `{"web": {"results": [
-			{"title": "The <strong>Go</strong> site", "url": "https://go.dev", "description": "Build &amp; <strong>ship</strong>"},
+			{"title": "The <strong>Go</strong> site", "url": "https://go.dev",
+				"description": "Build &amp; <strong>ship</strong>"},
 			{"title": "", "url": "ftp://files.example"},
 			{"title": "", "url": "https://pkg.go.dev"},
 			{"title": "More", "url": "https://more.example"}
@@ -108,7 +109,8 @@ func TestSearXNG_Search(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if expected := []web.Hit{{Title: "Gophers", URL: "https://gophers.example", Snippet: "Cute."}}; !slices.Equal(hits, expected) {
+	expected := []web.Hit{{Title: "Gophers", URL: "https://gophers.example", Snippet: "Cute."}}
+	if !slices.Equal(hits, expected) {
 		t.Errorf("hits = %+v", hits)
 	}
 
@@ -123,7 +125,9 @@ func TestDuckDuckGo_Search(t *testing.T) {
 	const results = `<html><body>
 		<div class="result results_links result--ad"><a class="result__a" href="https://ads.example">Ad</a></div>
 		<div class="result results_links">
-			<h2><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgo.dev%2Fdoc%3Fa%3D1&amp;rut=x">The  Go docs</a></h2>
+			<h2>
+				<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgo.dev%2Fdoc%3Fa%3D1&amp;rut=x">The  Go docs</a>
+			</h2>
 			<a class="result__snippet" href="#">Read <b>the</b> docs.</a>
 		</div>
 		<div class="result"><a class="result__a" href="https://direct.example/">Direct</a></div>

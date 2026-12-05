@@ -316,7 +316,8 @@ func findPassages(page Page, query string, maxBytes int) string {
 	}
 	header := pageHeader(page)
 	if matches == 0 {
-		return header + fmt.Sprintf("No match for %q in the page (%d bytes). Try other words, or read it with offset.", query, len(text))
+		return header + fmt.Sprintf("No match for %q in the page (%d bytes). "+
+			"Try other words, or read it with offset.", query, len(text))
 	}
 	summary := "1 match for " + strconv.Quote(query) + ":"
 	if matches > 1 {

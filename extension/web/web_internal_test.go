@@ -13,7 +13,11 @@ func TestFetchDetailJSON(t *testing.T) {
 		requested string
 		page      Page
 	}{
-		{name: "page", requested: "https://example.com/a", page: Page{URL: "https://example.com/b", Title: "T", Text: "body"}},
+		{
+			name:      "page",
+			requested: "https://example.com/a",
+			page:      Page{URL: "https://example.com/b", Title: "T", Text: "body"},
+		},
 		{name: "no title", requested: "https://example.com", page: Page{URL: "https://example.com/", Text: ""}},
 		{
 			name:      "escaped text",
