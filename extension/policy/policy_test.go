@@ -20,7 +20,7 @@ type ext func(b *session.Builder) error
 
 func (f ext) Install(b *session.Builder) error { return f(b) }
 
-func readOnly(s agent.ToolSpec) bool { return s.Annotations.ReadOnly }
+func isReadOnly(s agent.ToolSpec) bool { return s.Annotations.ReadOnly }
 
 func TestAllows(t *testing.T) {
 	read := agent.ToolSpec{Name: "mcp__fs__read", Annotations: agent.Annotations{ReadOnly: true}}
@@ -78,20 +78,20 @@ func TestAllows(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "If matches",
-			gate: policy.Gate{Rules: []policy.Rule{{If: readOnly, Decision: policy.DecisionAllow}}},
+			name: "if matches",
+			gate: policy.Gate{Rules: []policy.Rule{{If: isReadOnly, Decision: policy.DecisionAllow}}},
 			spec: read,
 			want: true,
 		},
 		{
-			name: "If does not match",
-			gate: policy.Gate{Rules: []policy.Rule{{If: readOnly, Decision: policy.DecisionAllow}}},
+			name: "if does not match",
+			gate: policy.Gate{Rules: []policy.Rule{{If: isReadOnly, Decision: policy.DecisionAllow}}},
 			spec: write,
 			want: false,
 		},
 		{
-			name: "pattern and If both needed",
-			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__github__*", If: readOnly, Decision: policy.DecisionAllow}}},
+			name: "pattern and if both needed",
+			gate: policy.Gate{Rules: []policy.Rule{{Tool: "mcp__github__*", If: isReadOnly, Decision: policy.DecisionAllow}}},
 			spec: read,
 			want: false,
 		},

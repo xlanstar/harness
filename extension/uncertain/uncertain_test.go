@@ -26,12 +26,12 @@ func (f ext) Install(b *session.Builder) error { return f(b) }
 var object = json.RawMessage(`{"type":"object"}`)
 
 // unsure is a replay-safe tool whose outcome is always unknown.
-func unsure(name string, readOnly bool) Tool {
+func unsure(name string, isReadOnly bool) Tool {
 	return Tool{
 		ToolSpec: agent.ToolSpec{
 			Name:        name,
 			Schema:      object,
-			Annotations: agent.Annotations{ReadOnly: readOnly},
+			Annotations: agent.Annotations{ReadOnly: isReadOnly},
 			Replay:      agent.ReplaySafe,
 		},
 		Fn: func(context.Context, json.RawMessage) agent.Result {
@@ -41,12 +41,12 @@ func unsure(name string, readOnly bool) Tool {
 }
 
 // counter is a replay-safe tool counting its runs.
-func counter(name string, readOnly bool, runs *atomic.Int32) Tool {
+func counter(name string, isReadOnly bool, runs *atomic.Int32) Tool {
 	return Tool{
 		ToolSpec: agent.ToolSpec{
 			Name:        name,
 			Schema:      object,
-			Annotations: agent.Annotations{ReadOnly: readOnly},
+			Annotations: agent.Annotations{ReadOnly: isReadOnly},
 			Replay:      agent.ReplaySafe,
 		},
 		Fn: func(context.Context, json.RawMessage) agent.Result {
@@ -383,7 +383,7 @@ func TestResumedCallSkipped(t *testing.T) {
 	m := Script(Calls("", Call("c1", "send", `{}`), Call("c2", "write", `{}`)), Reply("never"))
 	pause := ext(func(b *session.Builder) error {
 		b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
-			if _, resumed := agent.ResumeFrom(ctx); call.Name != "write" || resumed {
+			if _, isResumed := agent.ResumeFrom(ctx); call.Name != "write" || isResumed {
 				return agent.Allow()
 			}
 			return agent.Verdict{Suspend: &agent.Suspend{Reason: "approve"}}

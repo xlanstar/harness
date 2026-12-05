@@ -122,13 +122,13 @@ func TestSetSectionUpdatesRules(t *testing.T) {
 		t.Fatalf("prefix changed:\n%q\n%q", first, second)
 	}
 	msgs := reqs[1].Messages
-	var found bool
+	var isFound bool
 	for _, msg := range msgs[1:] {
 		if msg.Role == ai.RoleSystem && msg.Text() == text {
-			found = true
+			isFound = true
 		}
 	}
-	if !found {
+	if !isFound {
 		t.Fatalf("updated rules not in context: %+v", msgs)
 	}
 }
