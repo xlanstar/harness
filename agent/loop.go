@@ -49,9 +49,10 @@ type Start struct {
 // Status is how a run ended.
 type Status int
 
-// Statuses of an Outcome.
+// Statuses of an Outcome. They start at 1 so that a zero Outcome is not
+// mistaken for a settled one.
 const (
-	StatusSettled Status = iota
+	StatusSettled Status = iota + 1
 	StatusSuspended
 	StatusAborted
 	StatusFailed
