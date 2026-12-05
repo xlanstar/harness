@@ -127,7 +127,8 @@ func (Limit) Name() string { return Name }
 func (l Limit) Install(b *session.Builder) error {
 	hasNegativeCount := l.MaxModelCalls < 0 || l.MaxToolCalls < 0 || l.MaxTurnTokens < 0 || l.MaxTokens < 0
 	hasNegativeCost := l.MaxTurnUSD < 0 || l.MaxUSD < 0
-	if hasNegativeCount || hasNegativeCost || l.ToolTimeout < 0 {
+	hasNegativeTimeout := l.ToolTimeout < 0
+	if hasNegativeCount || hasNegativeCost || hasNegativeTimeout {
 		return errors.New("negative limit")
 	}
 	b.WrapModel(l.wrapModel)
@@ -309,7 +310,8 @@ func assistantOf(st session.State, id string) (ai.Message, int) {
 		// The parts, not ToolCalls: a nested call is looked for in every
 		// message, and ToolCalls allocates a slice for each.
 		for _, p := range msg.Content {
-			if p.Type == ai.PartToolCall && p.ToolCall != nil && p.ToolCall.ID == id {
+			isCall := p.Type == ai.PartToolCall && p.ToolCall != nil
+			if isCall && p.ToolCall.ID == id {
 				return msg, i
 			}
 		}
