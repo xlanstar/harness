@@ -261,7 +261,7 @@ func (s *slot) result() Result {
 
 func (e *Executor) callable(name string, active func(string) bool) (ToolSpec, bool) {
 	spec, ok := e.specs[name]
-	if !ok || spec.Exposure == Hidden {
+	if !ok || spec.Exposure == ExposureHidden {
 		return spec, false
 	}
 	if active != nil && !active(name) {

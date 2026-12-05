@@ -385,7 +385,7 @@ func TestNestedExecuteTool(t *testing.T) {
 	inner := Tool{
 		ToolSpec: agent.ToolSpec{
 			Name:     "inner",
-			Exposure: agent.Deferred,
+			Exposure: agent.ExposureDeferred,
 			Schema:   json.RawMessage(`{"type":"object","properties":{"x":{"type":"string"}}}`),
 		},
 		Fn: func(ctx context.Context, args json.RawMessage) agent.Result {
@@ -406,7 +406,7 @@ func TestNestedExecuteTool(t *testing.T) {
 		},
 	}
 	hidden := Echo("hidden")
-	hidden.ToolSpec.Exposure = agent.Hidden
+	hidden.ToolSpec.Exposure = agent.ExposureHidden
 	gate := ext(func(b *session.Builder) error {
 		b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
 			if strings.Contains(string(call.Args), "bad") {
@@ -563,7 +563,7 @@ func TestNestedParallelLimit(t *testing.T) {
 	run := func(limit, fans int) (int32, string) {
 		var p peak
 		leaf := slowTool("leaf", &p, true)
-		leaf.ToolSpec.Exposure = agent.Deferred
+		leaf.ToolSpec.Exposure = agent.ExposureDeferred
 		fan := Tool{
 			ToolSpec: agent.ToolSpec{Name: "fan", Parallel: true},
 			Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {

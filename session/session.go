@@ -287,7 +287,7 @@ func (s *Session) validate(cmd Command, from origin, at point) error {
 	case SetTools:
 		for _, name := range slices.Concat(c.Enable, c.Disable) {
 			spec, ok := s.config.executor.Spec(name)
-			if !ok || spec.Exposure == agent.Hidden {
+			if !ok || spec.Exposure == agent.ExposureHidden {
 				return fmt.Errorf("session: SetTools: unknown tool %q", name)
 			}
 		}

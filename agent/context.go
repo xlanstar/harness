@@ -154,8 +154,8 @@ func scopeFrom(ctx context.Context) *callScope {
 }
 
 // CallableTools returns the specs of the tools ExecuteTool can call from
-// inside the current tool call: every registered tool that is not Hidden,
-// in registration order. It returns nil outside a tool call.
+// inside the current tool call: every registered tool that is not
+// ExposureHidden, in registration order. It returns nil outside a tool call.
 func CallableTools(ctx context.Context) []ToolSpec {
 	scope := scopeFrom(ctx)
 	if scope == nil {
@@ -163,7 +163,7 @@ func CallableTools(ctx context.Context) []ToolSpec {
 	}
 	var out []ToolSpec
 	for _, spec := range scope.exec.Specs() {
-		if spec.Exposure != Hidden {
+		if spec.Exposure != ExposureHidden {
 			out = append(out, spec)
 		}
 	}

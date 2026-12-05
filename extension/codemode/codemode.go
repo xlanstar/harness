@@ -18,10 +18,10 @@
 // tools.<name>(args) goes through agent.ExecuteTool, so argument validation,
 // every ToolGate and every WrapTool apply exactly as for calls the model
 // makes, and the usage of nested calls is added to the codemode result.
-// Scripts can call every tool that is not Hidden, including Deferred tools
-// (for example MCP tools kept out of the model's tool list), but not
-// codemode itself. A nested call cannot suspend: a gate that would ask for
-// approval blocks it instead.
+// Scripts can call every tool that is not ExposureHidden, including
+// ExposureDeferred tools (for example MCP tools kept out of the model's tool
+// list), but not codemode itself. A nested call cannot suspend: a gate that
+// would ask for approval blocks it instead.
 //
 // A call resolves to the tool's Result.Data when it has some (tools built
 // with package agent/tool return their value there; MCP tools their
@@ -93,10 +93,10 @@ type Tool struct {
 	MaxParallelCalls int
 	// Declared lists tools whose TypeScript declarations are written into
 	// the codemode description, for tools the model does not otherwise see
-	// (for example Deferred MCP tools). Scripts find every other tool with
-	// ALL_TOOLS, searchTools and describeTool.
+	// (for example ExposureDeferred MCP tools). Scripts find every other
+	// tool with ALL_TOOLS, searchTools and describeTool.
 	Declared []agent.ToolSpec
-	// Exposure of the codemode tool itself (default Direct).
+	// Exposure of the codemode tool itself (default ExposureDirect).
 	Exposure agent.Exposure
 	// Replay of the codemode tool. The default, ReplayNever, records a
 	// script interrupted by a crash as ambiguous instead of running it

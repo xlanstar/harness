@@ -314,7 +314,7 @@ func TestConfigAndLoadoutDiff(t *testing.T) {
 	big := Script(Reply("big 1"), Reply("big 2"), Reply("big 3"))
 	big.ModelInfo.Provider, big.ModelInfo.ID = "other", "big-1"
 	deferred := Echo("search")
-	deferred.ToolSpec.Exposure = agent.Deferred
+	deferred.ToolSpec.Exposure = agent.ExposureDeferred
 	exts := ext(func(b *session.Builder) error {
 		b.AddModel("small", small)
 		b.AddModel("big", big)

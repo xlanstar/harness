@@ -50,11 +50,11 @@ var (
 		Fn:       func(context.Context, json.RawMessage) agent.Result { return agent.ErrorResult("it broke") },
 	}
 	secret = Tool{
-		ToolSpec: agent.ToolSpec{Name: "secret", Exposure: agent.Hidden},
+		ToolSpec: agent.ToolSpec{Name: "secret", Exposure: agent.ExposureHidden},
 		Fn:       func(context.Context, json.RawMessage) agent.Result { return agent.TextResult("hidden") },
 	}
 	slow = Tool{
-		ToolSpec: agent.ToolSpec{Name: "slow", Exposure: agent.Deferred},
+		ToolSpec: agent.ToolSpec{Name: "slow", Exposure: agent.ExposureDeferred},
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 			<-ctx.Done()
 			return agent.ErrorResult("cancelled")
@@ -64,7 +64,7 @@ var (
 
 func echo() Tool {
 	e := Echo("echo")
-	e.ToolSpec.Exposure = agent.Deferred
+	e.ToolSpec.Exposure = agent.ExposureDeferred
 	return e
 }
 

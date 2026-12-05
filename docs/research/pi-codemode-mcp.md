@@ -279,7 +279,7 @@ interface McpTransport {           // packages/mcp/src/transports/transport.ts
 ## 對照本框架
 
 - **同樣的核心架構，不同的 VM**：本框架的 `extension/codemode` 同樣讓 `tools.<name>(args)` 經 `agent.ExecuteTool` 走「驗證 → Gate → WrapTool → Tool」，只有輸出進 context，`store`/`load` 也照 Pi 的 `codemode-store` 做法以 Custom step 跟著分支走（design.md 第 8 章）。差別在 VM：本框架用 goja 在 process 內直譯，以 `vm.Interrupt` 綁 ctx 終止，**沒有記憶體上限**（`extension/codemode/codemode.go` 明文要求不可信工作負載放在可重啟的 process）；Pi 以 QuickJS wasm + 每次一個 worker 換得 heap 上限與硬終止。
-- **Exposure 簡化**：本框架只有 `Direct`／`Deferred`／`Hidden`，把 Pi 的 `codemode` 與 `deferred` 合併成 `Deferred`，並以 `codemode.Declared` 指定要寫進描述的工具；沒有 `model-only`，改由 codemode 自己排除自己。Pi 把「描述依 exposure 而非作用中集合決定」作為 cache 穩定的不變量，本框架 7.1 也有同樣的考量。
+- **Exposure 簡化**：本框架只有 `ExposureDirect`／`ExposureDeferred`／`ExposureHidden`，把 Pi 的 `codemode` 與 `deferred` 合併成 `ExposureDeferred`，並以 `codemode.Declared` 指定要寫進描述的工具；沒有 `model-only`，改由 codemode 自己排除自己。Pi 把「描述依 exposure 而非作用中集合決定」作為 cache 穩定的不變量，本框架 7.1 也有同樣的考量。
 - **巢狀呼叫的並行與暫停**：兩者都讓巢狀呼叫繼承同一批的並行規則並避免「持有名額的呼叫等自己的子呼叫」死鎖（Pi 的 `holdsQueue`、本框架的每層各自計算）。本框架額外規定巢狀呼叫不能 `Suspend`（Gate 要審批時改為錯誤），因為本框架的暫停是可跨 process 恢復的；Pi 的確認是同步等待 UI，沒有這個問題。
 - **MCP client 的選擇相反**：本框架 `extension/mcp` 以官方 Go SDK 實作協定與 transport，且連線是應用程式在 `Open` 前做的 I/O，Extension 只註冊工具；Pi 自寫 client，並由 extension 在 session 中背景連線、依 `reachesTools` 延遲等待。本框架因此沒有 `list_changed` 動態更新與 OAuth 登入流程，換來 Kernel 無背景 goroutine 的單純性。
 - **結果不明的語意是本框架的補強**：Pi 只說「MCP 工具呼叫不重試」；本框架把送出後的逾時／斷線記為 `ErrOutcomeUnknown`，唯讀或冪等工具標 `ReplaySafe`，與 crash 恢復整合。

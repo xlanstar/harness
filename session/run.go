@@ -512,7 +512,7 @@ func (s *Session) desiredLoadout(st State, have *Loadout) Loadout {
 	active := map[string]ai.ToolDecl{}
 	var order []string
 	for _, name := range st.Tools {
-		if spec, ok := s.config.executor.Spec(name); ok && spec.Exposure != agent.Hidden {
+		if spec, ok := s.config.executor.Spec(name); ok && spec.Exposure != agent.ExposureHidden {
 			active[name] = spec.Decl()
 			order = append(order, name)
 		}

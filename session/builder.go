@@ -279,7 +279,7 @@ func buildConfig(exts []Extension) (*config, error) {
 	cfg.defaults.Model = b.models[0].ref
 	cfg.defaults.Sections = append([]Section(nil), b.sections...)
 	for _, spec := range executor.Specs() {
-		if spec.Exposure == agent.Direct {
+		if spec.Exposure == agent.ExposureDirect {
 			cfg.defaults.Tools = append(cfg.defaults.Tools, spec.Name)
 		}
 	}

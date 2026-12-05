@@ -323,11 +323,11 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 ### 7.1 Loadout：指令與工具宣告
 
-- 指令由生效的 section 依註冊順序組成；工具宣告是作用中、且不是 `Hidden` 的工具。
+- 指令由生效的 section 依註冊順序組成；工具宣告是作用中、且不是 `ExposureHidden` 的工具。
 - 第一次呼叫模型時寫入完整的 `Loadout` Step（作為前綴）；之後只在內容變化時寫入**差異**，放在對話尾端。寫入 Path 讓恢復時可重現送出的內容；前綴不變，prompt cache 就不會失效。
 - **工具宣告位在 cache 的最前面**，工具清單一變，整段 cache 都失效。因此：
   - **停用保留宣告**：工具不再作用中（停用，或重新 `Open` 時已不存在）時，宣告留在原位，並在尾端附註它已停用；模型仍呼叫它時回傳 unknown tool 錯誤結果。重新啟用時同樣只附註。工具清單不變，cache 不失效。
-  - **新增或變更宣告一定會讓整段 cache 失效**（啟用 `Deferred` 工具、Description 或 Schema 改變）。需要頻繁切換的工具應一開始就宣告，再以停用控制；大量載入的工具（例如 MCP）適合一次啟用，或改經 codemode 呼叫（第 8 章）。
+  - **新增或變更宣告一定會讓整段 cache 失效**（啟用 `ExposureDeferred` 工具、Description 或 Schema 改變）。需要頻繁切換的工具應一開始就宣告，再以停用控制；大量載入的工具（例如 MCP）適合一次啟用，或改經 codemode 呼叫（第 8 章）。
   - 壓縮本來就會重建前綴，所以 Compaction 的 Loadout 快照會丟棄已停用的宣告（7.5）。
 - **每次請求都會變的內容（時間、檢索結果）不要放進 section**：改用 `AppendCustom` 附加在新輸入之後（9.4），或用 `WrapModel` 做暫時注入。
 - **暫時不讓模型呼叫工具時，也不要拿掉工具宣告**：改設 `ToolChoiceNone`（9.3 的 `limit`）。
@@ -339,7 +339,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 3. 套用 `ContextEdit`：同一個 Target 以最新的為準，原始內容仍留在 Store。
 4. `Custom`、`Config`、`ToolStarted` 等不進 context。
 
-歷史中可能出現目前已不存在的工具：原本的呼叫與結果保留；模型只能呼叫 Loadout 中宣告給它、且未停用的工具，其他名稱（包括 `Hidden`、未啟用的 `Deferred` 與已停用的工具）一律視為 unknown tool。
+歷史中可能出現目前已不存在的工具：原本的呼叫與結果保留；模型只能呼叫 Loadout 中宣告給它、且未停用的工具，其他名稱（包括 `ExposureHidden`、未啟用的 `ExposureDeferred` 與已停用的工具）一律視為 unknown tool。
 
 `ContextEdit` 的 Omit 不會破壞 tool call 與 result 的配對：作用在 tool result 上時改為 `[omitted]`，作用在帶 tool call 的 assistant 上時只保留 tool call；沒有 tool call 的 assistant 則整則不投影。
 
@@ -383,7 +383,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 **並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。
 
-**Exposure**：註冊與宣告分開，可延後啟用。`Direct` 作用中時宣告；`Deferred` 啟用後才宣告（會讓 prompt cache 失效，7.1）；`Hidden` 不宣告，也不能被巢狀呼叫。
+**Exposure**：註冊與宣告分開，可延後啟用。`ExposureDirect` 作用中時宣告；`ExposureDeferred` 啟用後才宣告（會讓 prompt cache 失效，7.1）；`ExposureHidden` 不宣告，也不能被巢狀呼叫。
 
 **Annotations** 是提示、不經驗證，語意與預設值與 MCP 相同。
 
@@ -393,7 +393,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 **巢狀呼叫**：`agent.ExecuteTool` 走同一條「驗證 → Gate → WrapTool → Tool」，權限檢查不能被它繞過；它不寫入 transcript，用量加總到外層工具的結果，不能暫停。同時發出的巢狀呼叫套用與同一批相同的並行規則：Gate 一次只跑一個（所以 Gate 不能再呼叫 `ExecuteTool`），不可並行的呼叫獨佔執行。並行上限**每一層各自計算**：共用一個上限時，佔住名額的外層呼叫會等不到自己的巢狀呼叫而死鎖；代價是全部的並行數可能超過上限。
 
-**Codemode**：`extension/codemode` 讓模型寫 JavaScript，經 `ExecuteTool` 呼叫其他工具，只有腳本的輸出進 context；配合 `Deferred` 可把大量工具留在工具清單之外。腳本的持久資料記在結果的 `Detail`、再轉成 Custom Step，所以跟著分支走、crash 後也在。
+**Codemode**：`extension/codemode` 讓模型寫 JavaScript，經 `ExecuteTool` 呼叫其他工具，只有腳本的輸出進 context；配合 `ExposureDeferred` 可把大量工具留在工具清單之外。腳本的持久資料記在結果的 `Detail`、再轉成 Custom Step，所以跟著分支走、crash 後也在。
 
 **子 Agent**：見 9.8。
 

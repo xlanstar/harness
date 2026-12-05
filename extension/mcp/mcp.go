@@ -39,7 +39,7 @@
 //
 // # Exposure
 //
-// With Exposure Deferred, the tools are not declared to the model. Scripts
+// With ExposureDeferred, the tools are not declared to the model. Scripts
 // of extension/codemode still call them, which keeps many MCP tools out of
 // the context: pass Tools.Specs to codemode.Tool.Declared to list them in
 // the codemode description, or let scripts find them with searchTools.
@@ -186,8 +186,8 @@ func (s *Server) Close() error { return s.session.Close() }
 // Tools is the extension that registers the tools of MCP servers.
 type Tools struct {
 	Servers []*Server
-	// Exposure of the tools (default Direct). Deferred keeps them out of the
-	// model's tool list; codemode scripts still call them.
+	// Exposure of the tools (default ExposureDirect). ExposureDeferred keeps
+	// them out of the model's tool list; codemode scripts still call them.
 	Exposure agent.Exposure
 	// Timeout of one call, restarted by every progress notification
 	// (default 60s; negative: none).
@@ -256,7 +256,7 @@ func (t Tools) sectionText() string {
 			fmt.Fprintf(&instructions, "\n## %s\n%s\n", srv.name, text)
 		}
 	}
-	isDeferred := t.Exposure == agent.Deferred
+	isDeferred := t.Exposure == agent.ExposureDeferred
 	if instructions.Len() == 0 && !isDeferred {
 		return ""
 	}

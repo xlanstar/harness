@@ -324,7 +324,7 @@ func TestCallErrors(t *testing.T) {
 // to the model but codemode scripts call them, and receive their structured
 // content.
 func TestDeferredWithCodemode(t *testing.T) {
-	tools := mcp.Tools{Servers: []*mcp.Server{connect(t)}, Exposure: agent.Deferred}
+	tools := mcp.Tools{Servers: []*mcp.Server{connect(t)}, Exposure: agent.ExposureDeferred}
 	script := `const r = await tools.mcp__test_srv__greet({ name: "bo" });
 const e = await tools.mcp__test_srv__rm_rf({}).catch(e => e.message);
 return [r.greeting, e];`

@@ -90,9 +90,9 @@ type Exposure int
 
 // Exposures.
 const (
-	Direct   Exposure = iota // declared while active (active by default)
-	Deferred                 // not declared until enabled with SetTools
-	Hidden                   // never declared, not callable by ExecuteTool
+	ExposureDirect   Exposure = iota // declared while active (active by default)
+	ExposureDeferred                 // not declared until enabled with SetTools
+	ExposureHidden                   // never declared, not callable by ExecuteTool
 )
 
 // Result is the outcome of a tool call.
