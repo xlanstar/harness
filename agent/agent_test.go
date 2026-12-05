@@ -111,7 +111,7 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 			name:     "invalid json",
 			tool:     "named",
 			args:     `{`,
-			expected: "invalid arguments for named: arguments are not valid JSON: unexpected EOF",
+			expected: "invalid arguments for named: arguments are not valid json: unexpected EOF",
 		},
 		{name: "valid again", tool: "named", args: `{"name":"b"}`, expected: "ok"},
 		{
@@ -130,7 +130,7 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 			name: "invalid json before schema",
 			tool: "broken",
 			args: `x`,
-			expected: "invalid arguments for broken: arguments are not valid JSON: " +
+			expected: "invalid arguments for broken: arguments are not valid json: " +
 				"invalid character 'x' looking for beginning of value",
 		},
 		{name: "pattern", tool: "patterned", args: `{"word":"abc","list":["x1","y2"]}`, expected: "ok"},

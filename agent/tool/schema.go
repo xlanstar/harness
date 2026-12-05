@@ -78,7 +78,7 @@ func inputSchema[T any]() (json.RawMessage, error) {
 			return nil, err
 		}
 		if n.Type != "object" {
-			return nil, fmt.Errorf("input type %v does not encode as a JSON object", t)
+			return nil, fmt.Errorf("input type %v does not encode as a json object", t)
 		}
 	default:
 		return nil, fmt.Errorf("input must be a struct, a map, json.RawMessage or an interface, not %v", t)
@@ -198,7 +198,7 @@ func (g *generator) addFields(t reflect.Type, n *node, seen map[string]bool) err
 			return fmt.Errorf("field %s.%s: the json \",string\" option is not supported", t, f.Name)
 		}
 		if seen[name] {
-			return fmt.Errorf("field %s.%s: duplicate JSON name %q", t, f.Name, name)
+			return fmt.Errorf("field %s.%s: duplicate json name %q", t, f.Name, name)
 		}
 		seen[name] = true
 		child, err := g.node(f.Type)

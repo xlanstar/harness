@@ -61,7 +61,7 @@ func New[In, Out any](spec agent.ToolSpec, fn Func[In, Out]) (*Typed[In, Out], e
 		}
 		spec.Schema = schema
 	case !json.Valid(spec.Schema):
-		return nil, fmt.Errorf("tool %q: schema is not valid JSON", spec.Name)
+		return nil, fmt.Errorf("tool %q: schema is not valid json", spec.Name)
 	}
 	return &Typed[In, Out]{spec: spec, fn: fn}, nil
 }

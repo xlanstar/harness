@@ -73,7 +73,7 @@ func (a *argsSchema) validateArgs(args json.RawMessage) error {
 	}
 	value, err := decodeJSON(args)
 	if err != nil {
-		return fmt.Errorf("arguments are not valid JSON: %w", err)
+		return fmt.Errorf("arguments are not valid json: %w", err)
 	}
 	if a.err != nil {
 		return fmt.Errorf("invalid schema: %w", a.err)
