@@ -27,7 +27,7 @@ func model(m *Model) session.Extension {
 	})
 }
 
-// write is a todo_write call with items given as "status content".
+// writeCall is a todo_write call with items given as "status content".
 func writeCall(id string, items ...string) ai.ToolCall {
 	todos := []todo.Item{}
 	for _, s := range items {
