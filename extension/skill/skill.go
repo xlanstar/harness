@@ -214,7 +214,7 @@ func readFile(ctx context.Context, sk Skill, name string) (string, error) {
 		}
 	}
 	name = path.Clean(strings.TrimPrefix(name, "./"))
-	if !validPath(name) {
+	if !isValidPath(name) {
 		return "", fmt.Errorf("%q is not a file inside skill %q; use a path relative to its directory", name, sk.Name)
 	}
 	data, err := fr.ReadFile(ctx, name)
@@ -236,10 +236,10 @@ func readFile(ctx context.Context, sk Skill, name string) (string, error) {
 // binary from text.
 const binarySniffLen = 8000
 
-// validPath reports whether name is a file path inside a skill's directory.
+// isValidPath reports whether name is a file path inside a skill's directory.
 // Backslashes are rejected: on Windows, an fs.FS may treat them as
 // separators.
-func validPath(name string) bool {
+func isValidPath(name string) bool {
 	return name != "." && fs.ValidPath(name) && !strings.Contains(name, "\\")
 }
 
@@ -274,12 +274,12 @@ func Render(skills []Skill) string {
 		sb.WriteString(skillMid)
 		// Collapse whitespace runs to single spaces without building the
 		// intermediate slice and string of strings.Join(strings.Fields(...)).
-		first := true
+		isFirst := true
 		for f := range strings.FieldsSeq(sk.Description) {
-			if !first {
+			if !isFirst {
 				sb.WriteByte(' ')
 			}
-			first = false
+			isFirst = false
 			writeEscaped(&sb, f)
 		}
 		sb.WriteString(skillEnd)

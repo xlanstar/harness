@@ -142,27 +142,27 @@ func (r raw) scalar() (string, error) {
 // blank lines become line breaks.
 func fold(lines []string) string {
 	var sb strings.Builder
-	var blank bool
+	var wasBlank bool
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
 		switch {
 		case l == "":
-			blank = true
+			wasBlank = true
 			if sb.Len() > 0 {
 				sb.WriteByte('\n')
 			}
 			continue
-		case sb.Len() > 0 && !blank:
+		case sb.Len() > 0 && !wasBlank:
 			sb.WriteByte(' ')
 		}
-		blank = false
+		wasBlank = false
 		sb.WriteString(l)
 	}
 	return strings.TrimSpace(sb.String())
 }
 
 // block returns a literal (|) or folded (>) block scalar.
-func block(folded bool, lines []string) string {
+func block(isFolded bool, lines []string) string {
 	indent := -1
 	for _, l := range lines {
 		if isBlank(l) {
@@ -178,7 +178,7 @@ func block(folded bool, lines []string) string {
 			text[i] = strings.TrimRight(l[indent:], " \t")
 		}
 	}
-	if folded {
+	if isFolded {
 		return fold(text)
 	}
 	return strings.Join(text, "\n")
