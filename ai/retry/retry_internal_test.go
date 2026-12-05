@@ -24,5 +24,10 @@ func TestPolicy_delay(t *testing.T) {
 				t.Fatalf("%+v: delay(%d) = %v, want in [%v, %v]", tc.p, tc.n, d, tc.want/2, tc.want)
 			}
 		}
+		fixed := tc.p
+		fixed.Jitter = NoJitter
+		if d := fixed.delay(tc.n); d != tc.want {
+			t.Fatalf("%+v: NoJitter delay(%d) = %v, want %v", tc.p, tc.n, d, tc.want)
+		}
 	}
 }

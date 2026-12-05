@@ -51,12 +51,17 @@ type Policy struct {
 	// MaxRetries is how many times a call is repeated (default 3).
 	MaxRetries int
 	// BaseDelay is the wait before the first retry, doubled for each next
-	// one (default 2s); MaxDelay caps it (default 60s). A random part of up
-	// to half of each wait keeps clients that failed together from
-	// retrying together. A failure whose ai.APIError asks for a longer
-	// wait (RetryAfter) waits that long, or, past MaxDelay, is not
-	// repeated.
+	// one (default 2s); MaxDelay caps it (default 60s). Jitter then turns
+	// this backoff into the wait. A failure whose ai.APIError asks for a
+	// longer wait than that (RetryAfter) waits RetryAfter as it is, or,
+	// past MaxDelay, is not repeated.
 	BaseDelay, MaxDelay time.Duration
+	// Jitter maps the backoff, already capped at MaxDelay, to the wait.
+	// Nil means HalfJitter; NoJitter keeps a fixed schedule. A result
+	// outside [0, MaxDelay] is clamped to it, so no wait exceeds
+	// MaxDelay. Jitter never sees RetryAfter. One wrapped model may run
+	// calls at once, so Jitter must be safe for concurrent use.
+	Jitter func(backoff time.Duration) time.Duration
 	// Retryable reports whether a call that failed with err (for a chat
 	// call, before the reply started) may succeed if repeated. Nil means
 	// IsTransient. A context overflow is never repeated, whatever Retryable
@@ -66,6 +71,19 @@ type Policy struct {
 	// logs and UIs.
 	OnRetry func(ctx context.Context, n int, delay time.Duration, err error)
 }
+
+// HalfJitter returns backoff less a random part of up to half, so that
+// clients that failed together do not retry together. It is the default
+// Jitter.
+func HalfJitter(backoff time.Duration) time.Duration {
+	if backoff <= 0 {
+		return backoff
+	}
+	return backoff - rand.N(backoff/2+1) //nolint:gosec // G404: jitter, not a secret
+}
+
+// NoJitter returns backoff unchanged, for a fixed, reproducible schedule.
+func NoJitter(backoff time.Duration) time.Duration { return backoff }
 
 // IsTransient reports whether err is ai.ErrTransient or ai.ErrIncomplete.
 // A stream that ends before anything was sent is a dropped connection.
@@ -203,9 +221,9 @@ func (p Policy) retryable(err error) bool {
 	return IsTransient(err)
 }
 
-// wait returns the wait before retry n after err: the backoff (delay), or
-// the RetryAfter of err's ai.APIError when longer. It reports false when
-// the service asked for more than MaxDelay.
+// wait returns the wait before retry n after err: the jittered backoff
+// (delay), or the RetryAfter of err's ai.APIError when longer. It reports
+// false when the service asked for more than MaxDelay.
 func (p Policy) wait(n int, err error) (time.Duration, bool) {
 	d := p.delay(n)
 	apiErr, ok := errors.AsType[*ai.APIError](err)
@@ -226,8 +244,16 @@ func (p Policy) maxDelay() time.Duration {
 }
 
 // delay returns the wait before retry n: BaseDelay·2ⁿ⁻¹ up to MaxDelay,
-// less a random part of up to half.
+// through Jitter.
 func (p Policy) delay(n int) time.Duration {
+	jitter := p.Jitter
+	if jitter == nil {
+		jitter = HalfJitter
+	}
+	return min(max(jitter(p.backoff(n)), 0), p.maxDelay())
+}
+
+func (p Policy) backoff(n int) time.Duration {
 	limit := p.maxDelay()
 	d := p.BaseDelay
 	if d <= 0 {
@@ -240,8 +266,7 @@ func (p Policy) delay(n int) time.Duration {
 		}
 		d *= 2
 	}
-	d = min(d, limit)
-	return d - rand.N(d/2+1) //nolint:gosec // G404: jitter, not a secret
+	return min(d, limit)
 }
 
 // sleep waits d, or returns the reason ctx ended first.

@@ -188,6 +188,138 @@ func TestGivesUpWhenRetryAfterExceedsMaxDelay(t *testing.T) {
 	}
 }
 
+func TestNoJitter_fixedSchedule(t *testing.T) {
+	want := []time.Duration{time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond, 4 * time.Millisecond}
+	policy := func(delays *[]time.Duration) retry.Policy {
+		return retry.Policy{
+			MaxRetries: 4,
+			BaseDelay:  time.Millisecond,
+			MaxDelay:   4 * time.Millisecond,
+			Jitter:     retry.NoJitter,
+			OnRetry: func(_ context.Context, _ int, d time.Duration, _ error) {
+				*delays = append(*delays, d)
+			},
+		}
+	}
+	t.Run("chat", func(t *testing.T) {
+		var delays []time.Duration
+		f := &fake{replies: []reply{{err: errTransient}}}
+		_, err := drain(retry.Wrap(f, policy(&delays)).Stream(context.Background(), ai.ChatRequest{}))
+		if !errors.Is(err, ai.ErrTransient) || f.calls != 5 || !reflect.DeepEqual(delays, want) {
+			t.Fatalf("err = %v, calls = %d, delays = %v, want %v", err, f.calls, delays, want)
+		}
+	})
+	for _, kind := range unaryKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			var delays []time.Duration
+			u := &unary{errs: []error{errTransient}}
+			_, err := kind.call(context.Background(), u, policy(&delays))
+			if !errors.Is(err, ai.ErrTransient) || u.calls != 5 || !reflect.DeepEqual(delays, want) {
+				t.Fatalf("err = %v, calls = %d, delays = %v, want %v", err, u.calls, delays, want)
+			}
+		})
+	}
+}
+
+// Jitter gets the backoff capped at MaxDelay; its result is clamped to
+// [0, MaxDelay].
+func TestPolicy_jitter(t *testing.T) {
+	const maxDelay = 4 * time.Millisecond
+	for _, tc := range []struct {
+		name   string
+		jitter func(time.Duration) time.Duration
+		want   []time.Duration
+	}{
+		{
+			name:   "applied",
+			jitter: func(d time.Duration) time.Duration { return d / 2 },
+			want:   []time.Duration{time.Millisecond, 2 * time.Millisecond, 2 * time.Millisecond},
+		},
+		{
+			name:   "negative waits nothing",
+			jitter: func(time.Duration) time.Duration { return -time.Hour },
+			want:   []time.Duration{0, 0, 0},
+		},
+		{
+			name:   "past max delay waits max delay",
+			jitter: func(d time.Duration) time.Duration { return d + 50*time.Millisecond },
+			want:   []time.Duration{maxDelay, maxDelay, maxDelay},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var backoffs, delays []time.Duration
+			p := retry.Policy{
+				BaseDelay: 2 * time.Millisecond,
+				MaxDelay:  maxDelay,
+				Jitter: func(d time.Duration) time.Duration {
+					backoffs = append(backoffs, d)
+					return tc.jitter(d)
+				},
+				OnRetry: func(_ context.Context, _ int, d time.Duration, _ error) { delays = append(delays, d) },
+			}
+			f := &fake{replies: []reply{{err: errTransient}}}
+			if _, err := drain(retry.Wrap(f, p).Stream(context.Background(), ai.ChatRequest{})); !errors.Is(err, ai.ErrTransient) {
+				t.Fatal(err)
+			}
+			if want := []time.Duration{2 * time.Millisecond, maxDelay, maxDelay}; !reflect.DeepEqual(backoffs, want) {
+				t.Errorf("backoffs = %v, want %v", backoffs, want)
+			}
+			if !reflect.DeepEqual(delays, tc.want) {
+				t.Errorf("delays = %v, want %v", delays, tc.want)
+			}
+		})
+	}
+}
+
+// RetryAfter is compared with the jittered backoff and waited as it is.
+func TestPolicy_jitterAndRetryAfter(t *testing.T) {
+	half := func(d time.Duration) time.Duration { return d / 2 }
+	for _, tc := range []struct {
+		name       string
+		retryAfter time.Duration
+		want       []time.Duration // nil: gives up without a retry
+	}{
+		{name: "longer than the jittered backoff", retryAfter: 7 * time.Millisecond, want: []time.Duration{7 * time.Millisecond}},
+		{name: "shorter than the jittered backoff", retryAfter: 3 * time.Millisecond, want: []time.Duration{5 * time.Millisecond}},
+		{name: "past max delay", retryAfter: time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errLimited := rateLimited(tc.retryAfter)
+			f := &fake{replies: []reply{{err: errLimited}, {chunks: []ai.Chunk{text, final}}}}
+			var delays []time.Duration
+			p := retry.Policy{
+				BaseDelay: 10 * time.Millisecond,
+				MaxDelay:  20 * time.Millisecond,
+				Jitter:    half,
+				OnRetry:   func(_ context.Context, _ int, d time.Duration, _ error) { delays = append(delays, d) },
+			}
+			_, err := drain(retry.Wrap(f, p).Stream(context.Background(), ai.ChatRequest{}))
+			if tc.want == nil {
+				if !errors.Is(err, errLimited) || f.calls != 1 || delays != nil {
+					t.Fatalf("err = %v, calls = %d, delays = %v", err, f.calls, delays)
+				}
+				return
+			}
+			if err != nil || f.calls != 2 || !reflect.DeepEqual(delays, tc.want) {
+				t.Fatalf("err = %v, calls = %d, delays = %v, want %v", err, f.calls, delays, tc.want)
+			}
+		})
+	}
+}
+
+func TestHalfJitter(t *testing.T) {
+	for range 100 {
+		if d := retry.HalfJitter(10 * time.Second); d < 5*time.Second || d > 10*time.Second {
+			t.Fatalf("HalfJitter(10s) = %v, want in [5s, 10s]", d)
+		}
+	}
+	for _, d := range []time.Duration{0, -time.Second} {
+		if got := retry.HalfJitter(d); got != d {
+			t.Errorf("HalfJitter(%v) = %v", d, got)
+		}
+	}
+}
+
 func TestCancelStopsTheWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

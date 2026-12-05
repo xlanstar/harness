@@ -433,6 +433,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 - 對話只在**第一個帶內容的 Chunk 交出之前**重來：內容一交出，Accumulator 與畫面都已看到，重來會讓回覆重複或前後不一。ctx 已結束或 overflow（交給 Kernel 壓縮）一律不重來。重試沿用同一個 ctx，冪等鍵不變。
 - `retry` 依 `RetryAfter` 等待：早送只會再被拒。要求超過上限時**立即放棄**而不是截短：截短的等待注定失敗，放棄則讓外層的 fallback 換另一家。
+- 隨機量（`Policy.Jitter`）只作用在退避上，讓同時失敗的 client 錯開；預設 `HalfJitter` 扣掉最多一半。`RetryAfter` 是服務的指示，照原值等待，只和加上隨機量後的退避比較長短。需要固定時程的應用（等價測試、與上游重試協調）用 `NoJitter`，不必為此放棄 `RetryAfter`。`Jitter` 的結果夾在 `[0, MaxDelay]`，所以任何等待都不超過 `MaxDelay`。
 - `fallback` 的 `Info()` 取保守值（window 與輸出上限取最小、能力取交集、價格取最高），因為 Kernel 依它決定壓縮與 `MaxTokens`。
 
 **經 LLM Proxy**：Agent 不持有 provider 金鑰時，模型由持有金鑰的服務提供。
