@@ -25,7 +25,7 @@
 2. **Everything is an Extension**：官方功能和自訂功能用同一套 API，地位相同。
 3. **每次 Open 從 Path 重建**：Session 是便宜的值物件，每次 `Open` 都由 Extension 組裝、從 Path 重建狀態。設定變更也是 Step，不需要管理生命週期。
 4. **錯誤是資料**：失敗、阻擋、暫停都以回傳值表達。Model 與 Tool 不得 panic。
-5. **先記錄再前進**：每個會影響後續行為的事實都先寫入 Store，再進行下一步；非冪等的工具在執行**前**先寫入 `ToolStarted`。crash 後可以從最後一步接續。
+5. **先記錄再前進**：每個會影響後續行為的事實都先寫入 Store（直接使用 `agent` 時是呼叫者的 `Commit`，第 3 章），再進行下一步；非冪等的工具在執行**前**先寫入 `ToolStarted`。`session` 在 crash 後可以從最後一步接續。
 6. **組合順序就是註冊順序**：沒有優先級、Band 這類隱性規則。
 7. **狀態 = fold(Path)**：Kernel 不持有任何無法由 Path 推導出來的狀態（串流中的 delta 與排隊中的 Command 除外）。
 8. **操作就是值**：使用者能在一次 Run 內做的事，Extension 都能用回傳 Command 做到。唯一的例外是在樹上移動（`Session.Checkout`）：只由應用程式在閒置時呼叫，Extension 不能從 hook 觸發，所以不會重入。
@@ -46,7 +46,20 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 **Module 切分**：`ai/` 是獨立的 module，只用 LLM 的服務依賴它時不會帶進框架其他部分的依賴（goja、MCP…）。框架 module 依賴 `ai`，反過來不行（`layering_test.go` 的 `TestAIModule`）。`ai` package 本身不依賴外部套件。
 
-**Kernel = `agent` + `session`。** `agent` 不讀寫 Store、也不認識 Command：每產生一個要記錄的事實，就呼叫 `session` 提供的 `Commit` 回呼，成功才前進。因此 Loop 可以單獨測試，`session` 是它唯一的正式呼叫者。
+**Kernel = `agent` + `session`。** `agent` 不讀寫 Store、也不認識 Command：每產生一個要記錄的事實，就呼叫呼叫者提供的 `Commit` 回呼，成功才前進。因此 Loop 可以單獨測試，也可以不經 `session` 使用。
+
+**兩個入口**：
+
+| 入口 | 給誰 | 紀錄與恢復 |
+|---|---|---|
+| `session`：對話執行環境 | 自己持有對話歷史的應用程式 | Path 寫在 Store，crash 後從 Path 恢復。紀錄放在別處時實作自己的 Store，以 `sessiontest.CheckStore`、`CheckRecovery` 驗證（4.4、6.5） |
+| `agent`：turn executor | 歷史由上游（例如 controller）持有、每個請求跑一個 Turn 的服務 | 以自己的 `Commit` 記錄事實（例如送出後等外部 ACK 才回傳），不從 harness 的 Step 恢復 |
+
+怎麼選：自己持有歷史，或要從自己的紀錄恢復 → `session`（紀錄在別處時用自訂 Store）。歷史由上游持有、一個請求跑一個 Turn → `agent`。
+
+- **turn executor 放棄的**是 `session` 的一切：State、Command、壓縮、分支、從 Path 恢復（包括暫停後的 `Resume`：要接續就自己從紀錄組出 `agent.Start`），以及 4.7 的 hook 點，只剩 `agent.Hooks` 的三個安全點、Gate 與 middleware。官方 Extension 多半只以 `session.Extension` 提供（少數另外匯出 middleware，例如 `toolresult`、`analyzer`）；之後改為各自匯出不需要 `session` 的 Kernel 層元件（Gate、middleware），`session.Extension` 只是把它們裝進 Builder 的薄包裝（尚未提供）。
+- **turn executor 必須提供的**：`Commit`，事實耐久之後才回傳（回傳 error 時 Loop 停下，之後不再記錄任何事實），回傳的 ID 就是工具的冪等鍵（4.3），同一個事實重試時要回傳同一個 ID；`StatusAborted` 之後，為還沒有結果的 call（包括暫停中的）記錄 aborted 結果，如同 session 的做法（10.1 第 8 項），否則歷史中的 tool call 沒有 result，下一次請求會被 provider 拒絕；歷史的組裝，`Hooks.PrepareModel` 組出每次的請求，模型呼叫的 `StepInfo` 也由它設定（4.3）；事件的轉譯，`Event` 會遺失（6.4），對外的耐久事件從自己記錄的事實衍生。
+- 除了 godoc 寫明的 API，它能依賴的只有 10.1 的 Loop 合約；為什麼支援這個入口見 10.2。不為它新增不經 `session` 的 State、Command 或 Step 種類（第 10 章）。
 
 **放置規則**：某一層介面的實作或 helper，放在定義該介面的那一層底下（`ai/api`、`ai/provider` 實作模型；`session/memstore`、`session/filestore` 實作 Store；`agent/tool` 建構 Tool；測試 fake 在 `ai/aitest`、`session/sessiontest`）。這些子 package 不屬於 Kernel，可以使用反射、I/O 與第三方套件（provider adapter 用官方 SDK，不自行實作協定），但遵守所在層的依賴方向（例如 `agent/tool` 不得 import `session`），由 `layering_test.go` 檢查。`extension/` 放 `session.Extension`，以及使用它的 helper（例如 `live.Hub`、`steer.Drive`、`steer.Runs`）；這些 helper 不在 Kernel 內，可以開 goroutine。Store 由應用程式傳給 `Open`，不是 Extension。`examples/` 是應用程式層的組合根，任何 package 都不得 import。
 
@@ -106,7 +119,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
   - Tool（包括巢狀呼叫）的 panic 是在 `Detail` 標記的錯誤結果，`IsPanicked` 判讀，標記方式與理由同下方的結果不明；與 aborted 結果一樣，新寫入的 panic 結果與升級前的 Step ID 不同，恢復不會重寫已記錄的結果。panic 穿過 `WrapTool`，middleware 收不到這個結果；要讓它結束 Turn（而不是交給模型繼續），Extension 在 `AfterIteration` 看到它就回傳 `End`，如同 `extension/uncertain` 處理結果不明（第 8 章）。
   - Model 的 panic 以 wrap `ErrModelPanicked` 的錯誤結束 Turn（第 5 章不變量 3）。Path 只記文字（`model panicked: <值>`，所以 Step ID 不變），恢復時補寫的錯誤沒有這個標記。
   - Gate 的 panic 仍是一般的阻擋：call 沒有執行，`Verdict` 也沒有放標記的地方。`Validator` 的 panic 同理，成為 invalid arguments 錯誤結果。
-- **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`StepFrom(ctx).Purpose` 標示 Extension 為自己發出的輔助模型呼叫（例如 compaction 摘要）：它與 Agent 自己的呼叫可能接續同一個 Step，middleware、觀察者與冪等鍵要靠它分開。Agent 自己的模型與工具呼叫為空；Kernel 不自行設定，只帶上 `session.AuxModel` 的呼叫者給的值（7.3）。`StepFrom(ctx).Index` 是工具呼叫在 assistant 訊息的 tool call 中的位置（從 0 起）：call ID 可能重複（provider 的錯誤、測試資料），應用程式要對齊自己的紀錄時靠它區分；交給 `Commit` 的 `ToolStarted`、tool result、`Suspend` 事實（`Fact.Index`）也帶同一個值。0 也是有效位置，所以 `Index` 只在 `CallID` 不為空時有意義，而不另設 -1：模型呼叫（包括工具內發出的輔助呼叫）沒有 `CallID`，`Index` 為零值，`StepInfo` 與 `Fact` 的零值不必特別初始化。巢狀呼叫不屬於任何 batch，沿用所在呼叫的 `StepID` 與 `Index`。恢復與 Resume 後仍是原始位置：`Batch.Calls` 依序列出 assistant 訊息的所有 call（已完成的也在內），位置就是 `Index`。session 不記錄它：Body 不變，Step ID 也不變（4.4）。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
+- **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step（`Commit` 為它回傳的 ID）；兩者恢復後不變，可作冪等鍵。模型呼叫的不由 Loop 設定，由 `Hooks.PrepareModel` 回傳的 `Model` 以 `WithStep` 設定：session 設為 Head，turn executor 自己決定（第 3 章）。`StepFrom(ctx).Purpose` 標示 Extension 為自己發出的輔助模型呼叫（例如 compaction 摘要）：它與 Agent 自己的呼叫可能接續同一個 Step，middleware、觀察者與冪等鍵要靠它分開。Agent 自己的模型與工具呼叫為空；Kernel 不自行設定，只帶上 `session.AuxModel` 的呼叫者給的值（7.3）。`StepFrom(ctx).Index` 是工具呼叫在 assistant 訊息的 tool call 中的位置（從 0 起）：call ID 可能重複（provider 的錯誤、測試資料），應用程式要對齊自己的紀錄時靠它區分；交給 `Commit` 的 `ToolStarted`、tool result、`Suspend` 事實（`Fact.Index`）也帶同一個值。0 也是有效位置，所以 `Index` 只在 `CallID` 不為空時有意義，而不另設 -1：模型呼叫（包括工具內發出的輔助呼叫）沒有 `CallID`，`Index` 為零值，`StepInfo` 與 `Fact` 的零值不必特別初始化。巢狀呼叫不屬於任何 batch，沿用所在呼叫的 `StepID` 與 `Index`。恢復與 Resume 後仍是原始位置：`Batch.Calls` 依序列出 assistant 訊息的所有 call（已完成的也在內），位置就是 `Index`。session 不記錄它：Body 不變，Step ID 也不變（4.4）。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
 - `Annotations` 的零值代表「未標示」，套用 MCP 預設（非唯讀、可能有破壞性、接觸外部世界）。
 - **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。Kernel 因取消而補上的結果（`AbortedResult`）同樣在 `Detail` 標記，`IsAborted` 判讀，畫面才能把「被中止」和「失敗」分開；標記出現之前記錄的結果沒有它，只是一般的錯誤結果；Body 多了這個欄位，同一個 call 新寫入的 aborted 結果與升級前的 Step ID 不同（4.4）。接受這個改變：恢復不會重寫已記錄的 aborted 結果，相同的取消也幾乎不會再從同一步發生、需要合流。
 - **進度**：`Progress` 的 partial 是**到目前為止的快照**，取代前一個，不是增量。事件可能遺失（6.4），快照讓即時畫面只要顯示最新一個，不必合併；輸出很長的工具送尾端的視窗。
@@ -250,7 +263,7 @@ flowchart TD
 
 1. **每個 tool call 最終都有一個 result**，包括被阻擋、驗證失敗、取消與 ambiguous 的情況。所有 result 齊備之前不呼叫模型；暫停中的 call 以 `Suspend` Step 佔位。
 2. **先記錄再前進**：訊息、`ToolStarted`、`Suspend`、`Resume`、`Config`、`Compaction`，以及 hook 回傳的 `End`（`Settled`）都先 Append 成功才繼續；`End` 寫入後的取消不再改寫結束原因。
-3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。以 `context.WithCancelCause` 取消傳給 `Run` 的 ctx、cause 為 `session.AbortError{Reason}`，與 `Do(Abort{Reason})` 相同，記為 `Settled{Reason: "aborted", Error: cause.Error()}`；不同的是在 `Run` 開始前取消也有效，應用程式不必持有 `*Session`、也不必和 Run 的開始搶時間，就能停止它。閒置時的 `Do(Abort)` 回傳 `ErrNotRunning`：沒有 Run 可取消，默默成功會讓應用程式以為已經停住接下來的 Run。取消時，沒有完整結束（沒收到最終 chunk，或以錯誤結束）的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。被取消中斷的模型呼叫結束時回傳的錯誤原樣放在 `agent.Loop` 回傳的 `Outcome.Err`（常是 provider 回傳的 `context.Canceled`；串流直接停止時是 `ai.ErrIncomplete`），直接使用 Loop 的程式才知道取消時模型的狀況；其他時間點的取消沒有它。它不寫入 Path（訊息仍是 `stopReason=aborted`，Step 不帶錯誤），session 也不轉交：`Settled` 與 `EventDone` 說明的是取消，原因由 cause 提供，那個錯誤多半只是取消的回聲。已完整結束的回覆不因取消降級：照原 `stopReason` 記錄、照常發出 `ModelDone`，再處理取消：它的 tool call 照樣進入 batch，一個都不開始、各得 aborted 結果，與 batch 中途取消時還沒開始的 call 相同；之後不再執行 `AfterIteration`、安全點 ③ 與 `BeforeSettle`，與其他取消一樣，取消後不跑 hook。回覆已經完整送到應用程式，記成被中止會讓 Path 與畫面不一致。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
+3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。以 `context.WithCancelCause` 取消傳給 `Run` 的 ctx、cause 為 `session.AbortError{Reason}`，與 `Do(Abort{Reason})` 相同，記為 `Settled{Reason: "aborted", Error: cause.Error()}`；不同的是在 `Run` 開始前取消也有效，應用程式不必持有 `*Session`、也不必和 Run 的開始搶時間，就能停止它。閒置時的 `Do(Abort)` 回傳 `ErrNotRunning`：沒有 Run 可取消，默默成功會讓應用程式以為已經停住接下來的 Run。取消時，沒有完整結束（沒收到最終 chunk，或以錯誤結束）的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。被取消中斷的模型呼叫結束時回傳的錯誤原樣放在 `agent.Loop` 回傳的 `Outcome.Err`（常是 provider 回傳的 `context.Canceled`；串流直接停止時是 `ai.ErrIncomplete`），直接使用 Loop 的程式（turn executor，第 3 章）才知道取消時模型的狀況；其他時間點的取消沒有它。它不寫入 Path（訊息仍是 `stopReason=aborted`，Step 不帶錯誤），session 也不轉交：`Settled` 與 `EventDone` 說明的是取消，原因由 cause 提供，那個錯誤多半只是取消的回聲。已完整結束的回覆不因取消降級：照原 `stopReason` 記錄、照常發出 `ModelDone`，再處理取消：它的 tool call 照樣進入 batch，一個都不開始、各得 aborted 結果，與 batch 中途取消時還沒開始的 call 相同；之後不再執行 `AfterIteration`、安全點 ③ 與 `BeforeSettle`，與其他取消一樣，取消後不跑 hook。回覆已經完整送到應用程式，記成被中止會讓 Path 與畫面不一致。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
 4. **結果依 assistant 輸出中的原始順序寫入**，與實際執行順序無關。暫停後才回填的結果在 Path 上必然較晚寫入，投影時仍放回原始順序、緊接在它的 tool call 之後。
 5. **Run 中的 Command 只在三個安全點套用**；`Abort` 立即生效。
 6. **狀態 = `Project(Path)`**。測試要求：在任意一次 Append 之後中斷並恢復，最後的 `Project` 結果必須與不中斷時相同（`sessiontest.CheckRecovery`）。例外有二：同一次 `AfterIteration` 中與 `End` 並存的寫入，以及 `Settled{Reason: "aborted"}` 寫入前 crash 而遺失的取消：取消不在 Path 上，由應用程式在恢復時再取消一次（6.1）。
@@ -262,7 +275,7 @@ flowchart TD
 
 ### 6.1 恢復
 
-crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`（Cause = Recover），Kernel 依 Path 末端的狀態接續。
+crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`（Cause = Recover），Kernel 依 Path 末端的狀態接續。這是 `session` 的恢復；turn executor 不從 harness 的 Step 恢復（第 3 章）。
 
 | Path 末端 | 恢復行為 |
 |---|---|
@@ -307,7 +320,19 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 ### 6.4 事件的耐久性
 
-`Store.Append` 是唯一的耐久點。需要耐久的對外事件，由 Store 實作在同一個交易中從 Step 衍生、寫入 outbox（Append 以 ID 冪等，重複時不再寫）。**Observer 的事件**可能遺失或重複（它與 Append 不在同一交易），只用於即時畫面、日誌與指標。Observer 不得做耗時工作，否則會拖慢串流（9.6）。
+`Store.Append` 是唯一的耐久點（turn executor 是它的 `Commit`）。需要耐久的對外事件，由 Store 實作在同一個交易中從 Step 衍生、寫入 outbox（Append 以 ID 冪等，重複時不再寫）。**Observer 的事件**可能遺失或重複（它與 Append 不在同一交易），只用於即時畫面、日誌與指標。Observer 不得做耗時工作，否則會拖慢串流（9.6）。
+
+### 6.5 外部 journal 的 Store（設計筆記，未實作）
+
+紀錄由外部 journal（例如後端的事件服務）持有、又要用 `session` 時，可以寫成一個 Store，不新增 Step 種類：
+
+- `Append` = 送出 Step，等 journal 的 ACK 才回傳，先記錄再前進不變；同一個 ID 重送時冪等。
+- ID 仍是內容定址的 Step ID（4.4），journal 指定的序號由 Store 自己對應，Kernel 不知道序號。
+- `Path` = 從 journal replay，依 `ParentID` 組出 root → head；Body 逐位元組保存，`CheckStore`、`CheckRecovery` 照樣適用。
+- 難處一：journal 只接受固定的事件種類時，`Loadout`、`Config`、`Suspend`、`Resume`、`Compaction`、`ContextEdit`、`Custom` 沒有對應，只能包成 journal 原樣保存的不透明 Step 信封；journal 的其他讀者（例如組下一輪歷史的 controller）也要學會解開或略過它。
+- 難處二：歷史的權威。上游自己壓縮、改寫跨 Turn 的歷史時，與 `Compaction`、`SetModel`、分支衝突：兩邊都以為自己是唯一的來源。
+
+這兩點都需要 journal 的一方配合。做不到的服務用 turn executor（第 3 章、10.2）。
 
 ---
 
@@ -390,7 +415,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 4. **WrapTool** → `Tool.Call`。
 5. 依原始順序 Append 結果。
 
-**並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。不論並行或逐一執行、有沒有上限，每個 `ToolStarted` 寫入前都檢查 ctx（有上限時，等名額的期間也看 ctx）：檢查到取消的 call 與之後的 call 都不寫入、不執行，得到 aborted 結果；寫入了 `ToolStarted` 的 call 一定進入 WrapTool，即使之後才取消，Path 上的 `ToolStarted` 才能代表「已開始」（6.1）。要「先記錄開始、再排隊」見 9.2。
+**並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。不論並行或逐一執行、有沒有上限，每個 `ToolStarted` 寫入前都檢查 ctx（有上限時，等名額的期間也看 ctx）：檢查到取消的 call 與之後的 call 都不寫入、不執行，得到 aborted 結果；寫入了 `ToolStarted` 的 call 一定進入 WrapTool，即使之後才取消，Path 上的 `ToolStarted` 才能代表「已開始」（6.1）。這些是 Loop 合約（10.1）。要「先記錄開始、再排隊」見 9.2。
 
 **Exposure**：註冊與宣告分開，可延後啟用。`ExposureDirect` 作用中時宣告；`ExposureDeferred` 啟用後才宣告（會讓 prompt cache 失效，7.1）；`ExposureHidden` 不宣告，也不能被巢狀呼叫。
 
@@ -450,7 +475,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 - **完整 JSON Schema**：需要 `$ref`、`format`、`if/then/else` 時，以 `SetArgsValidator` 取代內建的子集（4.3）。工具的 `Schema` 仍原樣送給模型。
 - **`extension/mcp`**：請求送出後才逾時、取消或斷線時，server 可能已執行，結果記為不明（4.3）。
 - **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
-- **先記錄開始、再排隊**：`SetMaxParallelTools` 的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain.Stop` 也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
+- **先記錄開始、再排隊**：`SetMaxParallelTools`（直接使用 `agent` 時是 `Loop.MaxParallelTools`）的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行（10.1 第 4 項）。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain.Stop` 也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
 
 ### 9.3 權限、審批、預算、遮罩
 
@@ -543,12 +568,40 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 取樣、結構化輸出的 Command 或 Step | 每次請求的選項由 `WrapModel` 逐次設定（7.3），恢復後同樣會設定；各家不一致的參數由 adapter 的選項帶 |
 | 以 provider 的 API 計算 token | 以上一次回覆回報的用量為基準、只估算尾端；估少了由 overflow 觸發壓縮後重試。每次呼叫多一次網路往返與失敗點，且每個 wrapper 都得轉發 |
 | 需要憑證鏈或資源生命週期的 provider 功能（Vertex AI、Gemini explicit cache） | 與「API 不讀環境變數、建構模型不做 I/O」相衝，或屬於應用程式的資源管理 |
+| 不經 `session` 的 State、Command，或為 turn executor 新增 Step 種類 | turn executor 的紀錄屬於它自己的 `Commit` 與上游（第 3 章）；需要這些就用 `session`，紀錄在別處時用自訂 Store（6.5） |
+| 承諾 10.1 以外的 Loop 行為 | 其他都是內部行為，可以隨 `session` 的需要改變 |
 
 **複雜度預算**（Review 準則）：
 
 - 能用 Model、Tool、Gate、middleware、hook、Observer 實現的功能，**不修改 Kernel**。
 - 能用既有的 Command 加 Step 種類表達的功能，**不新增 Command 或 Step 種類**。
 - 取代管線中固定一步的 Executor 選項（4.3 的 `Fallback`、`Validator`）**不算 hook 點**：每個 Executor 只有一個值，沒有順序也不組合，Extension 不多一個介入流程的位置；它們處理的 call 仍經過原本的 `ToolGate`、`WrapTool`、`Observe`。只有在既有 hook 點做不到時才加這類選項（見決策紀錄）。
+
+### 10.1 Loop 合約
+
+直接使用 `agent` 的程式（turn executor，第 3 章）除了型別與 godoc 寫明的合約（例如 `Hooks` 各方法何時被呼叫、`Outcome` 各欄位），只能依賴下列行為。兩者都沒寫的是內部行為，例如 Loop 在哪些點檢查 ctx（第 4、8 項以外）、第 12 項以外的事件時機、錯誤結果的文字。改變列出的任何一項都是不相容的 API 變更（semver 的 breaking change），要和這張表、固定它的測試一起改。測試都在 `agent/agent_test.go`；寫著 `agenttest` 的項目還沒有直接固定它的測試，由之後的 `agent/agenttest` 合約測試固定（尚未提供）。
+
+| # | 保證 | 固定它的測試 |
+|---|---|---|
+| 1 | **先記錄再前進**：assistant 訊息、`ToolStarted`、tool result、`Suspend` 都先交給 `Commit`，成功才前進。一個 Iteration 的順序：assistant；Gate 暫停的 `Suspend`；並行的一批先寫完所有 `ToolStarted` 再寫 result，逐一執行時每個 call 依序寫 `ToolStarted`、result；result（或工具暫停的 `Suspend`）依原始順序。`Commit` 回傳 error 時 `Run`、`RunBatch` 以它結束，不再呼叫 `Commit` | `TestLoop_Run`、`TestExecutor_RunBatch_index`、`TestExecutor_RunBatch_started`；失敗後停下：`agenttest` |
+| 2 | **`Commit` 的呼叫方式**：一次只有一個，都在執行 `Run`、`RunBatch` 的 goroutine 上，並行的工具也不例外。ctx 是 `Run` 的 ctx（batch 中是 `ToolContext` 衍生的），記錄取消之後的事實（aborted 的回覆與結果、取消前已在執行的工具的結果）時已取消：`Commit` 不能因此拒絕記錄（session 以 `context.WithoutCancel` 寫入） | 一次一個：`TestExecutor_RunBatch_index`（`-race`，`Commit` 不加鎖）；取消後仍呼叫：`TestLoop_Run_cancelledAtFinalChunk`；ctx 已取消：`agenttest` |
+| 3 | **`StepInfo`**：工具呼叫的 `StepFrom(ctx).StepID` 是 `Commit` 為它的 `ToolStarted` 回傳的 ID，已有 `ToolStarted`、恢復時重跑的 call 是 `BatchCall.StartedID`；模型呼叫的 `StepInfo` 不由 Loop 設定（4.3） | `TestLoop_Run`；`StartedID`：`agenttest` |
+| 4 | **`ToolStarted` 依原始順序、寫入前檢查 ctx**：不論並行或逐一、有沒有 `MaxParallelTools`；檢查到取消的 call 與之後的不寫入、不執行、得 aborted 結果；寫入了 `ToolStarted` 的一定進入 WrapTool；等名額的 call 還沒有 `ToolStarted`（第 8 章） | `TestExecutor_RunBatch_started`、`TestExecutor_RunBatch_queued` |
+| 5 | **Gate**：新的 call 先驗證參數，再依註冊順序執行 Gate，改寫的參數再驗證一次；一批的 Gate 一次一個 call、依原始順序，都在任何 `ToolStarted` 之前 | 註冊順序：`TestResumeFrom`；再驗證：`TestExecutor_RunBatch_fallback`、`TestExecutor_RunBatch_argsValidator`；一批的順序：`agenttest` |
+| 6 | **空 schema 接受任何 JSON**：`Schema` 為空時合法的 JSON 都通過（空參數視為 `{}`）；`ValidateArgs` 解不開的是 invalid arguments，但不保證所有不合法的 JSON 都被拒絕（例如 `{}}` 會通過） | `TestValidateArgs_emptySchema`、`TestValidateArgs` |
+| 7 | **結果的標記**：`IsAborted`、`IsAmbiguous`（`ResultFromError` 對 wrap `ErrOutcomeUnknown` 的 error 也標記）、`IsPanicked` 讀 `Detail` 的標記，`Fact.Detail` 帶著它。`RunBatch` 回傳的 `isAborted` 就是 `ctx.Err() != nil` | `TestIsAborted`、`TestIsAmbiguous`、`TestIsPanicked`、`TestExecutor_RunBatch_started`、`TestLoop_Run_cancelledAtFinalChunk` |
+| 8 | **完整的回覆不因取消降級**：收到最終 chunk 的回覆照原 `stopReason` Commit、發出 `EventModelDone`，它的 tool call 各得 aborted 結果；沒有完整結束的以 `StopAborted` Commit（沒有內容時不 Commit），tool call 同樣各得 aborted 結果。取消後不再開始工具，也不執行 `AfterIteration` 與 `BeforeSettle`，以 `StatusAborted` 結束。Loop **不**為這些 call 補 aborted 結果：取消前已在 Gate 或工具暫停的，以及 ctx 在開始前就已取消的 `Start.Batch`、`Control.Batch`；`Outcome` 也不列出它們。第 5 章不變量 3 的「暫停中的也補上」是 session 在這之後做的（`abortUnfinishedCalls`），turn executor 要自己做（第 3 章） | `TestLoop_Run_cancelledAtFinalChunk`；沒有補上的 call：`agenttest` |
+| 9 | **取消時的模型錯誤**：`StatusAborted` 的 `Outcome.Err` 是被取消中斷的模型呼叫結束時回傳的錯誤，原樣（串流直接停止時是 `ai.ErrIncomplete`），其他時間點的取消為 nil；它不交給 `Commit` | `TestLoop_Run_abortedErr` |
+| 10 | **模型 panic**：未取消時以 `StatusFailed` 結束，`Outcome.Err` wrap `ErrModelPanicked`，文字是 `model panicked: <值>`；已收到的文字以 `StopError` Commit，`Fact.Err` 是同一個錯誤。取消時依第 8、9 項，`Outcome.Err` 同樣 wrap 它 | `TestLoop_Run_modelPanicked`；取消時：`agenttest` |
+| 11 | **`Index`**：`Fact.Index` 與 `StepInfo.Index` 是 call 在 assistant 訊息的 tool call 中的位置，`ToolStarted`、result、`Suspend` 都帶；與 call ID 是否重複、執行順序、是否恢復無關；巢狀呼叫沿用外層的（4.3） | `TestExecutor_RunBatch_index`、`TestLoop_Run_cancelledAtFinalChunk` |
+| 12 | **`EventTextDelta` 同步發出**：在交出該 chunk 的 `yield` 內、取下一個 chunk 之前呼叫 `Emit`；一次模型呼叫的所有 delta 都在它的 assistant `Commit` 與 `EventModelDone` 之前 | `agenttest` |
+| 13 | **Executor 選項**：零值的 `ExecutorOptions` 與 `NewExecutor` 相同；`Fallback` 只接住沒有註冊的名字（已註冊但不能呼叫的仍是 unknown tool），照常經過驗證、Gate、`ToolStarted`、WrapTool 與事件，恢復時依 `FallbackSpec.Replay`；`Validator` 取代 batch、巢狀、fallback 與 Gate 改寫後的內建驗證，它的 panic 是 invalid arguments（4.3） | `TestExecutor_RunBatch_fallback`、`TestExecutor_RunBatch_argsValidator` |
+
+### 10.2 為什麼支援 turn executor，而不只讓 Store 可替換
+
+另一個做法是只支援 `session`，紀錄在別處的服務實作自己的 Store（6.5）。對一類服務這是錯配：紀錄是後端持有的 journal，序號由後端指定、事件種類固定；跨 Turn 的歷史由 controller 持有、自己壓縮；服務不在本機從 crash 恢復。`session` 的核心價值（持有歷史、從 Path 恢復、分支、壓縮）在那裡不是用不到，就是與上游的權威衝突，Store 只剩把 Step 包成不透明信封的轉接。它們要的是 Loop 與 Executor，以及「先記錄再前進」，而這與「等外部 ACK 再前進」相同。`agent` 本來就不碰 Store、只靠 `Commit`（第 3 章），所以正式支援它的代價只是 10.1 的承諾與測試，`session` 不變。
+
+DeepSeek Harness 只做對話執行環境這個角色：日誌是唯一的事實來源，持久化是可替換的 seam（[research/deepseek-harness-session.md](research/deepseek-harness-session.md)），對應我們的 `session` + Store。它沒有 turn executor 的入口，外部 journal 只能寫成持久化的 provider，也就是 6.5 的路。
 
 ---
 

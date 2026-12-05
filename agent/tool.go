@@ -3,7 +3,12 @@
 //
 // agent never touches a Store and knows nothing about Commands. Every fact
 // that must be recorded is handed to a Commit callback, and the loop only
-// advances once it succeeds. session is its only regular caller.
+// advances once it succeeds. Two kinds of caller are supported: package
+// session, which records facts as Steps and recovers from them, and turn
+// executors, whose history is owned upstream and whose Commit returns once
+// the fact is durable elsewhere. A turn executor may rely only on the
+// documented API and the Loop contract in docs/design.md §10.1; any other
+// behaviour may change with session's needs.
 package agent
 
 import (

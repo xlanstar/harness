@@ -11,7 +11,8 @@ import (
 )
 
 // Hooks are the safe points the loop calls back into. session implements
-// them: applying queued Commands, Loadout and extension hooks.
+// them: applying queued Commands, Loadout and extension hooks. A turn
+// executor implements its own (design doc chapter 3).
 type Hooks interface {
 	// PrepareModel is safe point ①. overflow is non-nil when the previous
 	// call failed with ai.ErrContextOverflow: the hooks get one chance to
