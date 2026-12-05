@@ -26,7 +26,7 @@ import (
 	"github.com/xlanstar/harness/ai/retry"
 )
 
-func TestFromEnvAzureNeedsEndpointAndDeployment(t *testing.T) {
+func TestFromEnv_azureNeedsEndpointAndDeployment(t *testing.T) {
 	env(t, "AZURE_OPENAI_API_KEY", "z")
 	_, err := provider.FromEnv(provider.Azure, "dep")
 	if err == nil || !strings.Contains(err.Error(), "AZURE_OPENAI_BASE_URL") {
@@ -243,7 +243,7 @@ func TestNew_errors(t *testing.T) {
 	}
 }
 
-func TestFromEnvPicksFirstKey(t *testing.T) {
+func TestFromEnv_picksFirstKey(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		env  []string
@@ -278,14 +278,14 @@ func TestFromEnvPicksFirstKey(t *testing.T) {
 	}
 }
 
-func TestFromEnvNoKey(t *testing.T) {
+func TestFromEnv_noKey(t *testing.T) {
 	env(t)
 	if _, err := provider.FromEnv("", ""); err == nil {
 		t.Fatal("no error without a key")
 	}
 }
 
-func TestFromEnvExplicit(t *testing.T) {
+func TestFromEnv_explicit(t *testing.T) {
 	env(t,
 		"ANTHROPIC_API_KEY", "a",
 		"OPENAI_API_KEY", "o",
@@ -338,7 +338,7 @@ func TestFromEnvExplicit(t *testing.T) {
 	checkHeaderTimeout(t, b.HTTPClient, provider.ResponseHeaderTimeout)
 }
 
-func TestFromEnvGoogle(t *testing.T) {
+func TestFromEnv_google(t *testing.T) {
 	env(t, "GEMINI_API_KEY", "g", "GOOGLE_API_KEY", "o")
 	m, err := provider.FromEnv(provider.Google, "")
 	if err != nil {
@@ -357,7 +357,7 @@ func TestFromEnvGoogle(t *testing.T) {
 	}
 }
 
-func TestFromEnvRouters(t *testing.T) {
+func TestFromEnv_routers(t *testing.T) {
 	env(t, "OPENROUTER_API_KEY", "r", "AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res")
 
 	m, err := provider.FromEnv(provider.OpenRouter, "")
@@ -381,7 +381,7 @@ func TestFromEnvRouters(t *testing.T) {
 	checkHeaderTimeout(t, a.HTTPClient, provider.ResponseHeaderTimeout)
 }
 
-func TestFromEnvErrors(t *testing.T) {
+func TestFromEnv_errors(t *testing.T) {
 	env(t)
 	for name, want := range map[string]string{
 		provider.Anthropic:  "ANTHROPIC_API_KEY",
@@ -400,7 +400,7 @@ func TestFromEnvErrors(t *testing.T) {
 }
 
 // Options for New are not mixed with the environment's keys.
-func TestFromEnvRejectsNewOptions(t *testing.T) {
+func TestFromEnv_rejectsNewOptions(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o")
 	newOptions := []provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL("http://x"), provider.WithRegion("r")}
 	for _, opt := range newOptions {
@@ -423,7 +423,7 @@ func TestFromEnvRejectsNewOptions(t *testing.T) {
 	}
 }
 
-func TestFromEnvMaxRetries(t *testing.T) {
+func TestFromEnv_maxRetries(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o", "OPENROUTER_API_KEY", "r",
 		"AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res", "GEMINI_API_KEY", "g")
 	maxRetries := func(m ai.ChatModel) *int {
@@ -510,7 +510,7 @@ func TestClassifierFromEnv(t *testing.T) {
 	checkHeaderTimeout(t, c.Model.HTTPClient, provider.ResultTimeout)
 }
 
-func TestClassifierFromEnvDecisionModels(t *testing.T) {
+func TestClassifierFromEnv_decisionModels(t *testing.T) {
 	tests := []struct {
 		name         string
 		env          []string
@@ -780,7 +780,7 @@ func TestWithRetry(t *testing.T) {
 		}
 	})
 	// WithRetry overrides WithMaxRetries: the SDK does not retry by itself.
-	t.Run("no SDK retries", func(t *testing.T) {
+	t.Run("no sdk retries", func(t *testing.T) {
 		srv, n := countingServer(t, 100, "")
 		m, err := provider.New(provider.Anthropic, "claude-x", provider.WithAPIKey("k"), provider.WithBaseURL(srv.URL),
 			provider.WithRetry(fastRetry), provider.WithMaxRetries(3))
