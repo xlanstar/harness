@@ -183,7 +183,7 @@ func lastAssistantIndex(msgs []ai.Message) int {
 // cutInARow counts the cut replies ending at the last reply, with only
 // continue prompts between them.
 func cutInARow(msgs []ai.Message) int {
-	n := 0
+	var n int
 	for i := lastAssistantIndex(msgs); i >= 0; i-- {
 		switch m := msgs[i]; {
 		case m.Role == ai.RoleAssistant && m.StopReason == ai.StopLength && len(m.ToolCalls()) == 0:
@@ -199,7 +199,7 @@ func cutInARow(msgs []ai.Message) int {
 // retriedInARow counts the empty-reply prompts ending at msgs[last]. The
 // empty replies between them are omitted from the context.
 func retriedInARow(msgs []ai.Message, last int) int {
-	n := 0
+	var n int
 	for i := last; i >= 0 && isPrompt(msgs[i], emptyPrompt); i-- {
 		n++
 	}

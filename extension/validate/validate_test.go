@@ -42,7 +42,7 @@ func cut(text string) Response {
 // omitted from the context, so every retry gets this response again.
 func emptyThen(n int, text string) Response {
 	return func(req ai.ChatRequest) (ai.Message, error) {
-		retries := 0
+		var retries int
 		for i, m := range req.Messages {
 			if m.Role != ai.RoleUser {
 				continue
@@ -93,7 +93,7 @@ func open(t *testing.T, m *Model, v validate.Reply) *session.Session {
 }
 
 func countPrompts(st session.State, substr string) int {
-	n := 0
+	var n int
 	for _, m := range st.Messages {
 		if m.Role == ai.RoleUser && strings.Contains(m.Text(), substr) {
 			n++

@@ -216,7 +216,7 @@ func (g Guard) Install(b *session.Builder) error {
 // timesReminded counts the reminders of st about the same unfinished items
 // as r.
 func timesReminded(st session.State, r reminder) int {
-	n := 0
+	var n int
 	for _, raw := range st.Custom(ReminderType) {
 		var prev reminder
 		if json.Unmarshal(raw, &prev) == nil && slices.Equal(prev.Open, r.Open) {

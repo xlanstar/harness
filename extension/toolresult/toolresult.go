@@ -103,7 +103,8 @@ func (t Truncator) limits() (maxBytes, maxLines int) {
 // would copy every one of them. A final newline ends the last line rather
 // than starting an empty one.
 func measure(parts []ai.Part) (size, lines int) {
-	newlines, endsWithNewline := 0, false
+	var newlines int
+	var endsWithNewline bool
 	for _, p := range parts {
 		if p.Type != ai.PartText || p.Text == "" {
 			continue
@@ -144,7 +145,7 @@ func text(parts []ai.Part) string {
 // of s, so they are sliced from it rather than split and joined again.
 func (t Truncator) cut(s string, lines int) (kept, info string) {
 	maxBytes, maxLines := t.limits()
-	start, end, keptLines := 0, 0, 0
+	var start, end, keptLines int
 	if t.KeepTail {
 		start = len(s)
 		for start > 0 {

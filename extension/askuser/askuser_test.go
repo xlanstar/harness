@@ -191,7 +191,7 @@ func TestAnswerStopsOnError(t *testing.T) {
 	}
 	run(t, sess)
 	errQuit := errors.New("quit")
-	asked := 0
+	var asked int
 	err := askuser.Answer(t.Context(), sess, func(context.Context, askuser.Question) (askuser.Reply, error) {
 		asked++
 		if asked == 2 {

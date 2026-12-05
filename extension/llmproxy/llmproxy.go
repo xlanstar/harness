@@ -111,7 +111,7 @@ func (m Models) Install(b *session.Builder) error {
 	if len(m.Models) == 0 {
 		return errors.New("llmproxy: no Models")
 	}
-	hasChat := false
+	var hasChat bool
 	for _, info := range m.Models {
 		if info.Type != ai.ModelTypeChat {
 			continue
