@@ -523,7 +523,8 @@ func (s *server) begin(
 	}
 	// A model of another kind is unknown here: its endpoint is another.
 	rt := s.routes[*model]
-	if rt == nil || rt.info.Type != kind || !cl.allows(*model) {
+	isOfKind := rt != nil && rt.info.Type == kind
+	if !isOfKind || !cl.allows(*model) {
 		proxy.WriteError(w, http.StatusNotFound, proxy.CodeUnknownModel,
 			"no "+kindName(kind)+" model "+*model+" for this client")
 		return nil, false
@@ -1482,11 +1483,13 @@ func isNotSpace(r rune) bool { return !unicode.IsSpace(r) }
 
 // skipEscape reads the rest of an escape sequence ("\x1b[A", "\x1bOP"…).
 func skipEscape(keys *bufio.Reader) {
-	if key, _, err := keys.ReadRune(); err != nil || (key != '[' && key != 'O') {
+	key, _, err := keys.ReadRune()
+	isIntroducer := key == '[' || key == 'O'
+	if err != nil || !isIntroducer {
 		return
 	}
 	for {
-		key, _, err := keys.ReadRune()
+		key, _, err = keys.ReadRune()
 		isFinalByte := key >= 0x40 && key <= 0x7e
 		if err != nil || isFinalByte {
 			return

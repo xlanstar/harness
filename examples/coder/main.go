@@ -612,7 +612,11 @@ func lastWrite(dir string) (time.Time, bool) {
 	var last time.Time
 	for _, e := range entries {
 		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		if err != nil {
+			continue
+		}
+		hasContent := info.Mode().IsRegular() && info.Size() != 0
+		if !hasContent {
 			continue
 		}
 		if info.ModTime().After(last) {
@@ -1260,11 +1264,13 @@ func isNotSpace(r rune) bool { return !unicode.IsSpace(r) }
 
 // skipEscape reads the rest of an escape sequence ("\x1b[A", "\x1bOP"…).
 func skipEscape(keys *bufio.Reader) {
-	if key, _, err := keys.ReadRune(); err != nil || (key != '[' && key != 'O') {
+	key, _, err := keys.ReadRune()
+	isIntroducer := key == '[' || key == 'O'
+	if err != nil || !isIntroducer {
 		return
 	}
 	for {
-		key, _, err := keys.ReadRune()
+		key, _, err = keys.ReadRune()
 		isFinalByte := key >= 0x40 && key <= 0x7e
 		if err != nil || isFinalByte {
 			return
