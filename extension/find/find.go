@@ -127,7 +127,7 @@ func (l local) Find(ctx context.Context, dir, pattern string) iter.Seq2[string, 
 			yield("", fmt.Errorf("%s is not a directory", dir))
 			return
 		}
-		for e, err := range walk.Walk(ctx, root, l.ignore) {
+		for e, err := range walk.Tree(ctx, root, l.ignore) {
 			if err != nil {
 				yield("", err)
 				return

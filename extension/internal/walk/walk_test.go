@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-// tree creates files under dir: a name ending in "/" is a directory, others
+// writeTree creates files under dir: a name ending in "/" is a directory, others
 // are files with their content.
-func tree(t *testing.T, dir string, files map[string]string) {
+func writeTree(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, content := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))
@@ -37,7 +37,7 @@ func tree(t *testing.T, dir string, files map[string]string) {
 func paths(t *testing.T, root string, ignore []string) []string {
 	t.Helper()
 	got := []string{}
-	for e, err := range Walk(t.Context(), root, ignore) {
+	for e, err := range Tree(t.Context(), root, ignore) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,9 +50,9 @@ func paths(t *testing.T, root string, ignore []string) []string {
 	return got
 }
 
-func TestWalk(t *testing.T) {
+func TestTree(t *testing.T) {
 	dir := t.TempDir()
-	tree(t, dir, map[string]string{
+	writeTree(t, dir, map[string]string{
 		".git/HEAD":         "",
 		".git/info/exclude": "secret\n",
 		".gitignore":        "# comment\n*.log\n!keep.log\n/build\ncache/\ndocs/*.tmp\n\\#hash\ntrailing \n",
@@ -97,11 +97,11 @@ func TestWalk(t *testing.T) {
 	}
 }
 
-// TestWalkBelowTop checks that the ignore files above the root apply, from
+// TestTree_belowTop checks that the ignore files above the root apply, from
 // the top of the repository.
-func TestWalkBelowTop(t *testing.T) {
+func TestTree_belowTop(t *testing.T) {
 	dir := t.TempDir()
-	tree(t, dir, map[string]string{
+	writeTree(t, dir, map[string]string{
 		".git/":             "",
 		".git/info/exclude": "*.secret\n",
 		".gitignore":        "*.log\n/a/b/gen/\n",
@@ -120,12 +120,12 @@ func TestWalkBelowTop(t *testing.T) {
 	}
 }
 
-func TestWalkSymlinks(t *testing.T) {
+func TestTree_symlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links need privileges on Windows")
 	}
 	dir := t.TempDir()
-	tree(t, dir, map[string]string{"d/f": ""})
+	writeTree(t, dir, map[string]string{"d/f": ""})
 	if err := os.Symlink("..", filepath.Join(dir, "d", "loop")); err != nil {
 		t.Fatal(err)
 	}
@@ -143,12 +143,12 @@ func TestWalkSymlinks(t *testing.T) {
 	}
 }
 
-func TestWalkUnreadable(t *testing.T) {
+func TestTree_unreadable(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs Unix permissions and a non-root user")
 	}
 	dir := t.TempDir()
-	tree(t, dir, map[string]string{"locked/f": "", "open/f": ""})
+	writeTree(t, dir, map[string]string{"locked/f": "", "open/f": ""})
 	locked := filepath.Join(dir, "locked")
 	if err := os.Chmod(locked, 0); err != nil {
 		t.Fatal(err)
@@ -157,18 +157,18 @@ func TestWalkUnreadable(t *testing.T) {
 	if got, want := paths(t, dir, nil), []string{"locked/", "open/", "open/f"}; !slices.Equal(got, want) {
 		t.Fatalf("walk = %q, want %q", got, want)
 	}
-	for _, err := range Walk(t.Context(), locked, nil) {
+	for _, err := range Tree(t.Context(), locked, nil) {
 		if err == nil {
 			t.Fatal("unreadable root walked")
 		}
 	}
 }
 
-func TestWalkStops(t *testing.T) {
+func TestTree_stops(t *testing.T) {
 	dir := t.TempDir()
-	tree(t, dir, map[string]string{"a/1": "", "a/2": "", "b": ""})
+	writeTree(t, dir, map[string]string{"a/1": "", "a/2": "", "b": ""})
 	var n int
-	for _, err := range Walk(t.Context(), dir, nil) {
+	for _, err := range Tree(t.Context(), dir, nil) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,14 +181,14 @@ func TestWalkStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var last error
-	for _, err := range Walk(ctx, dir, nil) {
+	for _, err := range Tree(ctx, dir, nil) {
 		last = err
 	}
 	if !errors.Is(last, context.Canceled) {
 		t.Fatalf("err = %v, want canceled", last)
 	}
 	last = nil
-	for _, err := range Walk(t.Context(), filepath.Join(dir, "missing"), nil) {
+	for _, err := range Tree(t.Context(), filepath.Join(dir, "missing"), nil) {
 		last = err
 	}
 	if !errors.Is(last, fs.ErrNotExist) {

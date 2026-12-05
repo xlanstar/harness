@@ -31,12 +31,12 @@ type Entry struct {
 	fs.DirEntry
 }
 
-// Walk yields the entries below root, an absolute path to a directory.
+// Tree yields the entries below root, an absolute path to a directory.
 // Directories are yielded before their contents. ignore holds gitignore
 // patterns relative to root, of lowest precedence; nil means
 // DefaultIgnore. The walk ends with an error when root cannot be read or
 // ctx is done.
-func Walk(ctx context.Context, root string, ignore []string) iter.Seq2[Entry, error] {
+func Tree(ctx context.Context, root string, ignore []string) iter.Seq2[Entry, error] {
 	return func(yield func(Entry, error) bool) {
 		if ignore == nil {
 			ignore = DefaultIgnore()

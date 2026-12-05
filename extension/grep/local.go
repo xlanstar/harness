@@ -130,7 +130,7 @@ func (s *searcher) searchNamedFile(ctx context.Context, root, path string, mode 
 // searchTree searches the files below the directory root, which the model
 // named path.
 func (s *searcher) searchTree(ctx context.Context, root, path string, ignore []string) error {
-	for e, err := range walk.Walk(ctx, root, ignore) {
+	for e, err := range walk.Tree(ctx, root, ignore) {
 		if err != nil {
 			return err
 		}
