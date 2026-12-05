@@ -72,7 +72,7 @@ func FailAfter(msg ai.Message, err error) Response {
 // done, then fails with ctx.Err(): a provider that never replies, for
 // tests that abort a call.
 func Hang() Response {
-	return func(ai.ChatRequest) (ai.Message, error) { return ai.Message{}, &gate{} }
+	return func(ai.ChatRequest) (ai.Message, error) { return ai.Message{}, &gateError{} }
 }
 
 // Gate answers as r does, but holds the stream after its first chunk, a
@@ -84,19 +84,19 @@ func Hang() Response {
 func Gate(release <-chan struct{}, r Response) Response {
 	return func(req ai.ChatRequest) (ai.Message, error) {
 		msg, err := r(req)
-		return msg, &gate{release: release, err: err}
+		return msg, &gateError{release: release, err: err}
 	}
 }
 
-// gate is the error a Hang or Gate response returns to Model.Stream, which
-// holds the stream on it instead of failing: Response takes no ctx to wait
-// on itself.
-type gate struct {
+// gateError is the error a Hang or Gate response returns to Model.Stream,
+// which holds the stream on it instead of failing: Response takes no ctx to
+// wait on itself.
+type gateError struct {
 	release <-chan struct{} // nil holds until ctx is done
 	err     error           // the reply's own
 }
 
-func (g *gate) Error() string {
+func (g *gateError) Error() string {
 	return "aitest: a Hang or Gate response streams only through Model.Stream"
 }
 
@@ -155,7 +155,7 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 		return ai.ErrorStream(fmt.Errorf("aitest: no scripted response #%d", position))
 	}
 	msg, err := m.Responses[position](req)
-	var g *gate
+	var g *gateError
 	if errors.As(err, &g) {
 		err = g.err
 	}
@@ -183,7 +183,7 @@ func StreamMessage(ctx context.Context, msg ai.Message) iter.Seq2[ai.Chunk, erro
 
 // streamReply streams the content of msg, then the final chunk, or fails
 // with err instead. A non-nil g holds the stream after the first chunk.
-func streamReply(ctx context.Context, msg ai.Message, err error, g *gate) iter.Seq2[ai.Chunk, error] {
+func streamReply(ctx context.Context, msg ai.Message, err error, g *gateError) iter.Seq2[ai.Chunk, error] {
 	return func(yield func(ai.Chunk, error) bool) {
 		chunks := contentChunks(msg)
 		if g != nil {
