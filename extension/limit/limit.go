@@ -214,8 +214,8 @@ func (l Limit) wrapToolTimeout(next agent.ToolFunc) agent.ToolFunc {
 		callCtx, cancel := context.WithTimeoutCause(ctx, l.ToolTimeout, errToolTimeout)
 		defer cancel()
 		res := next(callCtx, call)
-		failedByTimeout := res.IsError && res.Suspend == nil && errors.Is(context.Cause(callCtx), errToolTimeout)
-		if !failedByTimeout {
+		hasTimedOut := res.IsError && res.Suspend == nil && errors.Is(context.Cause(callCtx), errToolTimeout)
+		if !hasTimedOut {
 			return res
 		}
 		msg := fmt.Sprintf("%s timed out after %s", call.Name, l.ToolTimeout)
