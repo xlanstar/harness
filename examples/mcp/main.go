@@ -232,15 +232,15 @@ func run(ctx context.Context, opts options) (err error) {
 func toolPolicy(allow, deny string) policy.Gate {
 	var checks []policy.Rule
 	for _, p := range splitPatterns(deny) {
-		checks = append(checks, policy.Rule{Tool: p, Decision: policy.Deny})
+		checks = append(checks, policy.Rule{Tool: p, Decision: policy.DecisionDeny})
 	}
 	if allowed := splitPatterns(allow); len(allowed) > 0 {
 		for _, p := range allowed {
-			checks = append(checks, policy.Rule{Tool: p, Decision: policy.Allow})
+			checks = append(checks, policy.Rule{Tool: p, Decision: policy.DecisionAllow})
 		}
-		checks = append(checks, policy.Rule{Tool: "mcp__*", Decision: policy.Deny}) // the other server tools
+		checks = append(checks, policy.Rule{Tool: "mcp__*", Decision: policy.DecisionDeny}) // the other server tools
 	}
-	return policy.Gate{Rules: checks, Fallback: policy.Allow}
+	return policy.Gate{Rules: checks, Fallback: policy.DecisionAllow}
 }
 
 func splitPatterns(commaSeparated string) []string {

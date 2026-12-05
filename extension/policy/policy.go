@@ -9,9 +9,9 @@
 //	// Everything but deleting on GitHub, and only read-only tools elsewhere.
 //	gate := policy.Gate{
 //		Rules: []policy.Rule{
-//			{Tool: "mcp__github__delete_*", Decision: policy.Deny},
-//			{Tool: "mcp__github__*", Decision: policy.Allow},
-//			{If: func(s agent.ToolSpec) bool { return s.Annotations.ReadOnly }, Decision: policy.Allow},
+//			{Tool: "mcp__github__delete_*", Decision: policy.DecisionDeny},
+//			{Tool: "mcp__github__*", Decision: policy.DecisionAllow},
+//			{If: func(s agent.ToolSpec) bool { return s.Annotations.ReadOnly }, Decision: policy.DecisionAllow},
 //		},
 //	}
 //	sess, err := session.Open(ctx, store, head, assistant, tools, gate)
@@ -40,8 +40,8 @@ type Decision int
 
 // Decisions.
 const (
-	Deny Decision = iota
-	Allow
+	DecisionDeny Decision = iota
+	DecisionAllow
 )
 
 // Rule matches tools and decides about their calls. A rule with neither
@@ -85,10 +85,10 @@ func (Gate) Name() string { return Name }
 func (g Gate) Allows(spec agent.ToolSpec) bool {
 	for _, r := range g.Rules {
 		if r.matches(spec) {
-			return r.Decision == Allow
+			return r.Decision == DecisionAllow
 		}
 	}
-	return g.Fallback == Allow
+	return g.Fallback == DecisionAllow
 }
 
 // Install implements session.Extension. It fails on a malformed pattern.
