@@ -60,15 +60,15 @@ type event struct {
 type span struct {
 	noop.Span
 
-	p      *provider
-	parent *span
-	name   string
-	kind   trace.SpanKind
-	attrs  map[string]attribute.Value
-	events []event
-	status codes.Code
-	desc   string
-	ended  bool
+	p       *provider
+	parent  *span
+	name    string
+	kind    trace.SpanKind
+	attrs   map[string]attribute.Value
+	events  []event
+	status  codes.Code
+	desc    string
+	isEnded bool
 }
 
 func (s *span) IsRecording() bool { return true }
@@ -103,7 +103,7 @@ func (s *span) SetStatus(c codes.Code, desc string) {
 func (s *span) End(...trace.SpanEndOption) {
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
-	s.ended = true
+	s.isEnded = true
 }
 
 func (s *span) str(key string) string { return s.attrs[key].AsString() }
@@ -124,7 +124,7 @@ func (p *provider) named(t *testing.T, name string) []*span {
 	var out []*span
 	for _, s := range p.spans {
 		if s.name == name {
-			if !s.ended {
+			if !s.isEnded {
 				t.Fatalf("span %q not ended", name)
 			}
 			out = append(out, s)
@@ -187,7 +187,7 @@ func run(t *testing.T, tracing otelsession.Tracing, exts ...session.Extension) (
 	return sess, runErr
 }
 
-func TestRun(t *testing.T) {
+func TestTracing_Run(t *testing.T) {
 	p := &provider{}
 	m := Script(Calls("", Call("c1", "echo", `{"text":"hi"}`)), Reply("done"))
 	m.Usage = ai.Usage{Input: 10, CacheRead: 5, Output: 3}
@@ -236,7 +236,7 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestRunError(t *testing.T) {
+func TestTracing_Run_error(t *testing.T) {
 	p := &provider{}
 	m := Script(Fail(fmt.Errorf("api: %w", ai.ErrTransient)))
 	if _, err := run(t, otelsession.Tracing{TracerProvider: p}, setup(m)); err != nil {
@@ -452,7 +452,7 @@ func TestNoSpanInContext(t *testing.T) {
 	}
 }
 
-func TestRecovery(t *testing.T) {
+func TestRecoveryEquivalence(t *testing.T) {
 	// Tracing writes nothing: recovery is the same with it.
 	CheckRecovery(t, Scenario{
 		Extensions: func() []session.Extension {
