@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -248,15 +249,19 @@ func (t funcTool) Spec() ToolSpec { return t.spec }
 func (t funcTool) Call(ctx context.Context, args json.RawMessage) Result { return t.fn(ctx, args) }
 
 type hooks struct {
-	model   ModelFunc
-	settles int
+	model           ModelFunc
+	afterIterations int
+	settles         int
 }
 
 func (h *hooks) PrepareModel(context.Context, error) (Prepared, error) {
 	return Prepared{Request: ai.ChatRequest{}, Model: h.model}, nil
 }
 
-func (h *hooks) AfterIteration(context.Context, Iteration) (Control, error) { return Control{}, nil }
+func (h *hooks) AfterIteration(context.Context, Iteration) (Control, error) {
+	h.afterIterations++
+	return Control{}, nil
+}
 
 func (h *hooks) BeforeSettle(context.Context) (Control, error) {
 	h.settles++
@@ -558,6 +563,128 @@ func TestLoop_Run(t *testing.T) {
 	}
 	if events[0] != EventIterationStart {
 		t.Fatalf("events = %v", events)
+	}
+}
+
+// cancellingModel streams msg and cancels the run at its final chunk: right
+// after sending it when isComplete, otherwise instead of sending it, failing
+// as a provider does when its call is cancelled.
+func cancellingModel(msg ai.Message, cancel context.CancelFunc, isComplete bool) ModelFunc {
+	return func(ctx context.Context, _ ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+		return func(yield func(ai.Chunk, error) bool) {
+			for chunk, err := range aitest.StreamMessage(ctx, msg) {
+				if chunk.StopReason != "" && !isComplete {
+					cancel()
+					yield(ai.Chunk{}, ctx.Err())
+					return
+				}
+				if !yield(chunk, err) {
+					return
+				}
+			}
+			cancel()
+		}
+	}
+}
+
+func TestLoop_Run_cancelledAtFinalChunk(t *testing.T) {
+	twoCalls, err := aitest.Calls("", aitest.Call("c1", "add", `{}`), aitest.Call("c2", "add", `{}`))(ai.ChatRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name       string
+		reply      ai.Message
+		isComplete bool
+		// expected
+		stopReason      ai.StopReason
+		facts           string // A: assistant, R: aborted tool result
+		isModelDoneSent bool
+	}{
+		{
+			name:            "text reply completed",
+			reply:           ai.AssistantText("done"),
+			isComplete:      true,
+			stopReason:      ai.StopEnd,
+			facts:           "A",
+			isModelDoneSent: true,
+		},
+		{
+			name:            "tool calls completed",
+			reply:           twoCalls,
+			isComplete:      true,
+			stopReason:      ai.StopToolUse,
+			facts:           "ARR",
+			isModelDoneSent: true,
+		},
+		{
+			name:       "text reply cut short",
+			reply:      ai.AssistantText("done"),
+			stopReason: ai.StopAborted,
+			facts:      "A",
+		},
+		{
+			name:       "tool calls cut short",
+			reply:      twoCalls,
+			stopReason: ai.StopAborted,
+			facts:      "ARR",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			add := funcTool{spec: ToolSpec{Name: "add"}, fn: func(context.Context, json.RawMessage) Result {
+				t.Error("a tool ran after the cancellation")
+				return TextResult("2")
+			}}
+			exec, err := NewExecutor([]Tool{add}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := &hooks{model: cancellingModel(tt.reply, cancel, tt.isComplete)}
+			var facts []Fact
+			isModelDoneSent := false
+			loop := Loop{
+				Exec:  exec,
+				Hooks: h,
+				Commit: func(_ context.Context, f Fact) (string, error) {
+					facts = append(facts, f)
+					return fmt.Sprint("s", len(facts)), nil
+				},
+				Emit: func(e Event) { isModelDoneSent = isModelDoneSent || e.Kind == EventModelDone },
+			}
+
+			out, err := loop.Run(ctx, Start{})
+
+			if err != nil || out.Status != StatusAborted {
+				t.Fatalf("Run = %+v, %v; want StatusAborted", out, err)
+			}
+			var kinds strings.Builder
+			for _, f := range facts {
+				switch {
+				case f.Kind == FactAssistant:
+					kinds.WriteString("A")
+				case f.Kind == FactToolResult && IsAborted(Result{IsError: f.Message.IsError, Detail: f.Detail}):
+					kinds.WriteString("R")
+				default:
+					kinds.WriteString("?")
+				}
+			}
+			if got := kinds.String(); got != tt.facts {
+				t.Fatalf("facts = %q, want %q", got, tt.facts)
+			}
+			if reply := facts[0].Message; reply.StopReason != tt.stopReason || reply.Text() != tt.reply.Text() {
+				t.Errorf("reply = %q (stop %q), want %q (stop %q)", reply.Text(), reply.StopReason, tt.reply.Text(), tt.stopReason)
+			}
+			if isModelDoneSent != tt.isModelDoneSent {
+				t.Errorf("EventModelDone sent = %v, want %v", isModelDoneSent, tt.isModelDoneSent)
+			}
+			// No hook runs after the cancellation.
+			if h.afterIterations != 0 || h.settles != 0 {
+				t.Errorf("AfterIteration ran %d times, BeforeSettle %d times; want none", h.afterIterations, h.settles)
+			}
+		})
 	}
 }
 

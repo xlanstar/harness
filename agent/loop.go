@@ -153,11 +153,13 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 			if err != nil {
 				return l.outcomeOfHookError(ctx, err)
 			}
+			// A reply that completed is recorded as it is even when the run
+			// was cancelled meanwhile: the cancellation is handled after it.
 			msg, err := l.stream(ctx, prepared, emit)
-			if ctx.Err() != nil {
-				return l.abortModel(ctx, msg)
-			}
 			if err != nil {
+				if ctx.Err() != nil {
+					return l.abortModel(ctx, msg)
+				}
 				if errors.Is(err, ai.ErrContextOverflow) && !hasRetriedOverflow {
 					hasRetriedOverflow, overflow = true, err
 					continue
@@ -174,7 +176,11 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 				it, next = Iteration{Assistant: msg, AssistantID: id}, phaseAfter
 				continue
 			}
-			batch, next = NewBatch(msg, id), phaseTools
+			batch = NewBatch(msg, id)
+			// Past the cancellation check at the top of the loop: after a
+			// cancellation the batch still records an aborted result for
+			// each call (invariant 1).
+			fallthrough
 
 		case phaseTools:
 			batchIt, wasAborted, err := l.runBatch(ctx, batch, iterations)
@@ -256,7 +262,8 @@ func (l *Loop) runBatch(ctx context.Context, batch *Batch, iteration int) (it It
 }
 
 // stream returns what the model produced even when it fails, so the caller
-// can record it.
+// can record it. It fails with ai.ErrIncomplete unless the final chunk was
+// seen, so a nil error means the reply completed.
 func (l *Loop) stream(ctx context.Context, prepared Prepared, emit func(Event)) (ai.Message, error) {
 	var acc ai.Accumulator
 	err := accumulate(ctx, prepared, &acc, emit)

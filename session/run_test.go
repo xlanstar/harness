@@ -238,6 +238,134 @@ func TestAbortCauseBeforeRun(t *testing.T) {
 	}
 }
 
+// TestAbortAfterCompleteReply: an Abort that comes after the model sent its
+// final chunk keeps the reply as it completed; its calls are not run.
+func TestAbortAfterCompleteReply(t *testing.T) {
+	tests := []struct {
+		name  string
+		reply Response
+		// expected
+		stopReason ai.StopReason
+		roles      string
+	}{
+		{name: "text reply", reply: Reply("done"), stopReason: ai.StopEnd, roles: "system,user,assistant"},
+		{
+			name:       "tool calls",
+			reply:      Calls("", Call("c1", "echo", `{"text":"a"}`), Call("c2", "echo", `{"text":"b"}`)),
+			stopReason: ai.StopToolUse,
+			roles:      "system,user,assistant,tool,tool",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sess *session.Session
+			abortAfterStream := ext(func(b *session.Builder) error {
+				b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
+					return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+						return func(yield func(ai.Chunk, error) bool) {
+							for chunk, err := range next(ctx, req) {
+								if !yield(chunk, err) {
+									return
+								}
+							}
+							if err := sess.Do(ctx, session.Abort{Reason: "user"}); err != nil {
+								t.Errorf("Do(Abort): %v", err)
+							}
+						}
+					}
+				})
+				return nil
+			})
+			var echoes atomic.Int32
+			echo := Echo("echo")
+			echo.Fn = func(context.Context, json.RawMessage) agent.Result {
+				echoes.Add(1)
+				return agent.TextResult("echoed")
+			}
+			m := Script(tt.reply, Reply("never"))
+			st := memstore.New()
+			sess = open(t, st, model(m), tools(echo), abortAfterStream)
+			do(t, sess, send("u", "go"))
+
+			evs := drain(t, sess)
+
+			if e := last(evs); e.Kind != agent.EventDone || e.Reason != session.ReasonAborted {
+				t.Fatalf("done = %+v", e)
+			}
+			want := session.SettledBody{Reason: session.ReasonAborted, Error: "aborted: user"}
+			if got := lastSettled(t, st); got != want {
+				t.Fatalf("Settled = %+v, want %+v", got, want)
+			}
+			s := sess.State()
+			if got := roles(s.Messages); got != tt.roles {
+				t.Fatalf("roles = %s, want %s", got, tt.roles)
+			}
+			if reply := s.Messages[2]; reply.StopReason != tt.stopReason {
+				t.Errorf("reply stop reason = %q, want %q", reply.StopReason, tt.stopReason)
+			}
+			for _, r := range s.ToolResults() {
+				if !agent.IsAborted(r.Result) {
+					t.Errorf("result of %s = %+v, want aborted", r.CallID, r.Result)
+				}
+			}
+			if n := echoes.Load(); n != 0 {
+				t.Errorf("echo ran %d times after the abort", n)
+			}
+			if n := len(m.Requests()); n != 1 {
+				t.Errorf("%d model calls, want 1", n)
+			}
+		})
+	}
+}
+
+// TestRecoveryEquivalenceAfterAbortOfCompleteReply crashes after every
+// append of a turn aborted after its reply with tool calls completed. The
+// abort is not on the Path, so after a crash the application aborts again
+// (BeforeRun here); the calls the crash left without a result then get the
+// same aborted results the uninterrupted run recorded.
+func TestRecoveryEquivalenceAfterAbortOfCompleteReply(t *testing.T) {
+	isReplyRecorded := func(st session.State) bool {
+		n := len(st.Messages)
+		return n > 0 && st.Messages[n-1].Role != ai.RoleUser
+	}
+	abortAfterReply := ext(func(b *session.Builder) error {
+		abort := []session.Command{session.Abort{Reason: "user"}}
+		// Aborts before the model call, which completes regardless: the
+		// abort comes after the provider has answered.
+		b.BeforeModel(func(_ context.Context, p session.ModelPoint) []session.Command {
+			if isReplyRecorded(p.State) {
+				return nil
+			}
+			return abort
+		})
+		b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
+			return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+				return next(context.WithoutCancel(ctx), req)
+			}
+		})
+		b.BeforeRun(func(_ context.Context, run session.RunInfo) []session.Command {
+			if !isReplyRecorded(run.State) {
+				return nil
+			}
+			return abort
+		})
+		return nil
+	})
+	exts := func() []session.Extension {
+		m := Script(Calls("", Call("c1", "echo", `{"text":"a"}`), Call("c2", "echo", `{"text":"b"}`)), Reply("never"))
+		return []session.Extension{model(m), tools(Echo("echo")), abortAfterReply}
+	}
+	sess := open(t, memstore.New(), exts()...)
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Reason != session.ReasonAborted {
+		t.Fatalf("done = %+v", e)
+	}
+	if reply := sess.State().Messages[2]; reply.StopReason != ai.StopToolUse {
+		t.Fatalf("reply stop reason = %q, want the completed %q", reply.StopReason, ai.StopToolUse)
+	}
+	CheckRecovery(t, Scenario{Extensions: exts, Inputs: []session.Command{send("u", "go")}})
+}
+
 func TestModelErrorEndsTurn(t *testing.T) {
 	boom := errors.New("provider down")
 	m := Script(Fail(boom))

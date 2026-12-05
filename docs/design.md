@@ -243,10 +243,10 @@ flowchart TD
 
 1. **每個 tool call 最終都有一個 result**，包括被阻擋、驗證失敗、取消與 ambiguous 的情況。所有 result 齊備之前不呼叫模型；暫停中的 call 以 `Suspend` Step 佔位。
 2. **先記錄再前進**：訊息、`ToolStarted`、`Suspend`、`Resume`、`Config`、`Compaction`，以及 hook 回傳的 `End`（`Settled`）都先 Append 成功才繼續；`End` 寫入後的取消不再改寫結束原因。
-3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。以 `context.WithCancelCause` 取消傳給 `Run` 的 ctx、cause 為 `session.AbortError{Reason}`，與 `Do(Abort{Reason})` 相同，記為 `Settled{Reason: "aborted", Error: cause.Error()}`；不同的是在 `Run` 開始前取消也有效，應用程式不必持有 `*Session`、也不必和 Run 的開始搶時間，就能停止它。閒置時的 `Do(Abort)` 回傳 `ErrNotRunning`：沒有 Run 可取消，默默成功會讓應用程式以為已經停住接下來的 Run。取消時，已收到的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
+3. **取消只透過 `ctx`**（`Abort` 也是取消 `ctx`）。以 `context.WithCancelCause` 取消傳給 `Run` 的 ctx、cause 為 `session.AbortError{Reason}`，與 `Do(Abort{Reason})` 相同，記為 `Settled{Reason: "aborted", Error: cause.Error()}`；不同的是在 `Run` 開始前取消也有效，應用程式不必持有 `*Session`、也不必和 Run 的開始搶時間，就能停止它。閒置時的 `Do(Abort)` 回傳 `ErrNotRunning`：沒有 Run 可取消，默默成功會讓應用程式以為已經停住接下來的 Run。取消時，沒有完整結束（沒收到最終 chunk，或以錯誤結束）的 assistant 輸出以 `stopReason=aborted` 記錄，未完成的 call（包括暫停中的）補上 aborted 結果，再寫入 `Settled{Reason: "aborted"}`。已完整結束的回覆不因取消降級：照原 `stopReason` 記錄、照常發出 `ModelDone`，再處理取消：它的 tool call 照樣進入 batch，一個都不開始、各得 aborted 結果，與 batch 中途取消時還沒開始的 call 相同；之後不再執行 `AfterIteration`、安全點 ③ 與 `BeforeSettle`，與其他取消一樣，取消後不跑 hook。回覆已經完整送到應用程式，記成被中止會讓 Path 與畫面不一致。模型錯誤會結束 Turn：已收到的文字以 `stopReason=error` 記錄（錯誤一併記在 Step 上，crash 後能寫出相同的 `Settled`），再寫入 `Settled{Reason: "error"}`；沒有文字時不記錄。這則訊息只留非空白的文字：未完成的 tool call 參數可能不完整，**絕不執行**；thinking 可能缺 signature，重播會被拒絕，也丟棄。唯一的例外是同一次模型呼叫首次的 `ErrContextOverflow`：丟棄輸出，再執行一次 `BeforeModel`（帶 Overflow）；hook 寫入了 Compaction 才重試一次，否則以該錯誤結束 Turn。
 4. **結果依 assistant 輸出中的原始順序寫入**，與實際執行順序無關。暫停後才回填的結果在 Path 上必然較晚寫入，投影時仍放回原始順序、緊接在它的 tool call 之後。
 5. **Run 中的 Command 只在三個安全點套用**；`Abort` 立即生效。
-6. **狀態 = `Project(Path)`**。測試要求：在任意一次 Append 之後中斷並恢復，最後的 `Project` 結果必須與不中斷時相同（`sessiontest.CheckRecovery`）。唯一的例外是同一次 `AfterIteration` 中與 `End` 並存的寫入（6.1）。
+6. **狀態 = `Project(Path)`**。測試要求：在任意一次 Append 之後中斷並恢復，最後的 `Project` 結果必須與不中斷時相同（`sessiontest.CheckRecovery`）。例外有二：同一次 `AfterIteration` 中與 `End` 並存的寫入，以及 `Settled{Reason: "aborted"}` 寫入前 crash 而遺失的取消：取消不在 Path 上，由應用程式在恢復時再取消一次（6.1）。
 7. 內建 **`MaxIterations`** 斷路器，`Continue` 也計入。
 
 ---
@@ -274,6 +274,8 @@ crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`
 - **`End` 立即寫入 `Settled`**：之後 crash，恢復時 Turn 已結束、不再呼叫模型，遺失的只有寫在 `Settled` 之後的 Step。不採用「先收集所有 hook 的 Command 再決定」：後註冊的 hook 就看不到前面寫入的結果，改變了依註冊順序疊加的語意。
 - **剩下的窗口**：`End` 之前已有寫入（先註冊的 hook，或同一個 hook 中排在 `End` 前的 Command），而 `Settled` 還沒寫入就 crash，恢復時 `End` 遺失。所以回傳 `End` 的 Extension 比在 `AfterIteration` 寫入 Step 的 Extension 先註冊（第 9 章「順序」），同一個 hook 也不在 `End` 之前回傳會寫入的 Command。
 - **`Continue` 不是 Step**：寫入之後 crash，恢復依 Path 末端決定：最後是 tool result 或 CustomMessage 時呼叫模型，與 `Continue` 相同；否則進入 `BeforeSettle`，`Continue` 遺失。要可靠地再呼叫一次模型，就先寫入 CustomMessage（9.11）。
+
+**取消也不是 Step。** `Settled{Reason: "aborted"}` 寫入前 crash，取消遺失，恢復照上表依 Path 末端前進。例如取消前已完整結束的回覆（第 5 章不變量 3）已記錄、它的 aborted 結果還沒寫完就 crash：沒有結果的 call 也沒有 `ToolStarted`，恢復時確定還沒開始、照常執行；沒有 tool call 的回覆則是 Path 停在 Iteration 的結尾，照常執行 `AfterIteration` 與之後的安全點。其他取消的窗口也一樣（batch 中途取消之後、以 `stopReason=aborted` 記錄回覆之後 crash）：取消來自 Path 之外，要記錄它就得多一種 Step（第 10 章）。要讓取消在 crash 後仍然有效，應用程式在恢復時再取消一次（以 `AbortError` 取消 `Run` 的 ctx，或由 `BeforeRun` 回傳 `Abort`）；還沒有結果的 call 會得到與沒有中斷時相同的 aborted 結果（`session/run_test.go`）。
 
 ### 6.2 暫停與恢復
 
