@@ -28,7 +28,12 @@ var object = json.RawMessage(`{"type":"object"}`)
 // unsure is a replay-safe tool whose outcome is always unknown.
 func unsure(name string, readOnly bool) Tool {
 	return Tool{
-		ToolSpec: agent.ToolSpec{Name: name, Schema: object, Annotations: agent.Annotations{ReadOnly: readOnly}, Replay: agent.ReplaySafe},
+		ToolSpec: agent.ToolSpec{
+			Name:        name,
+			Schema:      object,
+			Annotations: agent.Annotations{ReadOnly: readOnly},
+			Replay:      agent.ReplaySafe,
+		},
 		Fn: func(context.Context, json.RawMessage) agent.Result {
 			return agent.ResultFromError(fmt.Errorf("send: timeout: %w", agent.ErrOutcomeUnknown))
 		},
@@ -38,7 +43,12 @@ func unsure(name string, readOnly bool) Tool {
 // counter is a replay-safe tool counting its runs.
 func counter(name string, readOnly bool, runs *atomic.Int32) Tool {
 	return Tool{
-		ToolSpec: agent.ToolSpec{Name: name, Schema: object, Annotations: agent.Annotations{ReadOnly: readOnly}, Replay: agent.ReplaySafe},
+		ToolSpec: agent.ToolSpec{
+			Name:        name,
+			Schema:      object,
+			Annotations: agent.Annotations{ReadOnly: readOnly},
+			Replay:      agent.ReplaySafe,
+		},
 		Fn: func(context.Context, json.RawMessage) agent.Result {
 			runs.Add(1)
 			return agent.TextResult("ok")
@@ -153,7 +163,12 @@ func TestParallelWaitingCallsSkipped(t *testing.T) {
 // the uncertain result of the batch was delivered.
 func started(name string, start chan<- string, delivered <-chan struct{}, fn agent.ToolFunc) Tool {
 	return Tool{
-		ToolSpec: agent.ToolSpec{Name: name, Schema: object, Annotations: agent.Annotations{ReadOnly: true}, Replay: agent.ReplaySafe},
+		ToolSpec: agent.ToolSpec{
+			Name:        name,
+			Schema:      object,
+			Annotations: agent.Annotations{ReadOnly: true},
+			Replay:      agent.ReplaySafe,
+		},
 		Fn: func(ctx context.Context, args json.RawMessage) agent.Result {
 			start <- name
 			<-delivered
@@ -375,7 +390,8 @@ func TestResumedCallSkipped(t *testing.T) {
 		})
 		return nil
 	})
-	sess := open(t, memstore.New(), uncertain.Stop{}, pause, setup(m, unsure("send", false), counter("write", false, &runs)))
+	sess := open(t, memstore.New(), uncertain.Stop{}, pause,
+		setup(m, unsure("send", false), counter("write", false, &runs)))
 	if ev := turn(t, sess, "go"); ev.Reason != session.ReasonSuspended {
 		t.Fatalf("last event = %v, want suspended", ev.Reason)
 	}
@@ -396,7 +412,11 @@ func TestRecoveryEquivalence(t *testing.T) {
 		)
 		return []session.Extension{
 			uncertain.Stop{},
-			setup(m, counter("read", true, new(atomic.Int32)), unsure("send", false), counter("write", false, new(atomic.Int32))),
+			setup(m,
+				counter("read", true, new(atomic.Int32)),
+				unsure("send", false),
+				counter("write", false, new(atomic.Int32)),
+			),
 		}
 	}
 	CheckRecovery(t, Scenario{

@@ -166,7 +166,8 @@ func TestModels_Install(t *testing.T) {
 func TestModels_Install_mixedCatalog(t *testing.T) {
 	t.Parallel()
 	_, client := start(t)
-	sess := open(t, memstore.New(), llmproxy.Models{Client: client, Models: []ai.ModelInfo{judge, large, artist, reader, small}})
+	catalog := []ai.ModelInfo{judge, large, artist, reader, small}
+	sess := open(t, memstore.New(), llmproxy.Models{Client: client, Models: catalog})
 
 	if info, _ := sess.ModelInfo(); info != large {
 		t.Errorf("default model = %+v, want the first chat model, %+v", info, large)

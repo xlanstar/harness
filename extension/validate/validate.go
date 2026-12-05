@@ -42,8 +42,9 @@ const (
 const DefaultMaxEmpty = 2
 
 const (
-	continuePrompt = "Your reply was cut off at the output limit. Continue exactly where it stopped, without repeating anything."
-	emptyPrompt    = "Your last reply was empty. Continue: answer, or call a tool."
+	continuePrompt = "Your reply was cut off at the output limit. " +
+		"Continue exactly where it stopped, without repeating anything."
+	emptyPrompt = "Your last reply was empty. Continue: answer, or call a tool."
 )
 
 // Reply is the extension that checks the model's final replies.

@@ -142,7 +142,8 @@ func TestDuringRun(t *testing.T) {
 					return agent.TextResult("ok")
 				},
 			}
-			sess = open(t, memstore.New(), model(Script(tt.responses...), wait), inject.Inject{Sources: []inject.Source{about("ctx")}})
+			sess = open(t, memstore.New(), model(Script(tt.responses...), wait),
+				inject.Inject{Sources: []inject.Source{about("ctx")}})
 			send(t, sess, "go")
 			drain(t, sess)
 			assertMessages(t, sess.State().Messages, tt.want...)
@@ -223,7 +224,8 @@ func TestSources(t *testing.T) {
 				return
 			}
 			if len(st.Messages) != 2 || len(st.Custom("ctx")) != 1 {
-				t.Fatalf("messages %q, %d inject steps; want one message after the input", texts(st.Messages), len(st.Custom("ctx")))
+				t.Fatalf("messages %q, %d inject steps; want one message after the input",
+					texts(st.Messages), len(st.Custom("ctx")))
 			}
 			var got []string
 			for _, p := range st.Messages[1].Content {

@@ -174,7 +174,8 @@ func TestInvalidPayload(t *testing.T) {
 	m := Script(Calls("", ask("c1", databases)), Reply("ok"))
 	sess := open(t, memstore.New(), m)
 	call := start(t, sess)
-	if err := sess.Do(t.Context(), session.Resume{CallID: call.CallID, Payload: json.RawMessage(`"Postgres"`)}); err != nil {
+	resume := session.Resume{CallID: call.CallID, Payload: json.RawMessage(`"Postgres"`)}
+	if err := sess.Do(t.Context(), resume); err != nil {
 		t.Fatal(err)
 	}
 	run(t, sess)
@@ -213,7 +214,14 @@ func startMixed(t *testing.T) *session.Session {
 	t.Helper()
 	write := Echo("write")
 	write.ToolSpec.Annotations = agent.Annotations{} // may change things: needs approval
-	m := Script(Calls("", ask("c1", databases), Call("c2", "write", `{"text":"x"}`), ask("c3", askuser.Question{Text: "Name?"})), Reply("ok"))
+	m := Script(
+		Calls("",
+			ask("c1", databases),
+			Call("c2", "write", `{"text":"x"}`),
+			ask("c3", askuser.Question{Text: "Name?"}),
+		),
+		Reply("ok"),
+	)
 	tools := ext(func(b *session.Builder) error {
 		b.AddTool(write)
 		return nil
@@ -253,7 +261,8 @@ func TestQuestions(t *testing.T) {
 func TestRespondTo(t *testing.T) {
 	sess := startMixed(t)
 	for _, id := range []string{"c2", "unknown", ""} {
-		if _, err := askuser.RespondTo(sess.State(), id, askuser.Reply{Answer: "MySQL"}); !errors.Is(err, askuser.ErrNotWaiting) {
+		_, err := askuser.RespondTo(sess.State(), id, askuser.Reply{Answer: "MySQL"})
+		if !errors.Is(err, askuser.ErrNotWaiting) {
 			t.Fatalf("RespondTo(%q) err = %v, want ErrNotWaiting", id, err)
 		}
 	}
@@ -267,7 +276,8 @@ func TestRespondTo(t *testing.T) {
 	if err := sess.Do(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := askuser.RespondTo(sess.State(), "c1", askuser.Reply{Answer: "Postgres"}); !errors.Is(err, askuser.ErrNotWaiting) {
+	_, err = askuser.RespondTo(sess.State(), "c1", askuser.Reply{Answer: "Postgres"})
+	if !errors.Is(err, askuser.ErrNotWaiting) {
 		t.Fatalf("RespondTo an answered call: err = %v, want ErrNotWaiting", err)
 	}
 	cmd, err = askuser.RespondTo(sess.State(), "c3", askuser.Reply{Answer: "Ada"})

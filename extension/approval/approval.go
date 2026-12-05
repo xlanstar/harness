@@ -91,7 +91,8 @@ func (g Gate) Requires(spec agent.ToolSpec) bool {
 // Rules implements rules.Provider.
 func (Gate) Rules() []string {
 	return []string{
-		"The user approves tool calls that may change something before they run: do not make calls you do not need, and prefer one clear call over many small ones.",
+		"The user approves tool calls that may change something before they run: " +
+			"do not make calls you do not need, and prefer one clear call over many small ones.",
 		"If the user declines a call, follow their reason instead of retrying it.",
 	}
 }

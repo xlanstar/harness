@@ -114,13 +114,13 @@ func TestDeclineAndApprove(t *testing.T) {
 	if w := approval.Waiting(sess.State()); len(w) != 2 || w[0].Layer != approval.Name {
 		t.Fatalf("waiting = %+v", w)
 	}
-	err := approval.Answer(t.Context(), sess, func(_ context.Context, call session.PendingCall) (approval.Decision, error) {
+	declineC1 := func(_ context.Context, call session.PendingCall) (approval.Decision, error) {
 		if call.CallID == "c1" {
 			return approval.Decision{Reason: "keep a"}, nil
 		}
 		return approval.Decision{Approved: true}, nil
-	})
-	if err != nil {
+	}
+	if err := approval.Answer(t.Context(), sess, declineC1); err != nil {
 		t.Fatal(err)
 	}
 	if len(approval.Waiting(sess.State())) != 0 {
@@ -198,7 +198,8 @@ func TestRespondTo(t *testing.T) {
 		t.Fatalf("last event = %+v, want two calls suspended", ev)
 	}
 	for _, id := range []string{"c2", "unknown", ""} {
-		if _, err := approval.RespondTo(sess.State(), id, approval.Decision{Approved: true}); !errors.Is(err, approval.ErrNotWaiting) {
+		_, err := approval.RespondTo(sess.State(), id, approval.Decision{Approved: true})
+		if !errors.Is(err, approval.ErrNotWaiting) {
 			t.Fatalf("RespondTo(%q) err = %v, want ErrNotWaiting", id, err)
 		}
 	}

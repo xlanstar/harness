@@ -112,7 +112,8 @@ func (Tool) Name() string { return "askuser" }
 
 var argsSchema = json.RawMessage(`{"type":"object","properties":{` +
 	`"question":{"type":"string","minLength":1,"description":"One clear, self-contained question"},` +
-	`"options":{"type":"array","items":{"type":"string","minLength":1},"description":"Answers to choose from, when the answer is one of a few choices"},` +
+	`"options":{"type":"array","items":{"type":"string","minLength":1},` +
+	`"description":"Answers to choose from, when the answer is one of a few choices"},` +
 	`"options_only":{"type":"boolean","description":"Accept only one of the options as the answer"}},` +
 	`"required":["question"],"additionalProperties":false}`)
 
