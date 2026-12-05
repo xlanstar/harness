@@ -95,6 +95,9 @@ type Builder struct {
 	modelMiddleware     []agent.ModelMiddleware
 	gates               []agent.NamedGate
 	toolMiddleware      []agent.ToolMiddleware
+	toolFallback        agent.ToolFunc
+	toolFallbackSpec    agent.ToolSpec
+	argsValidator       agent.ArgsValidator
 	afterIterationHooks []AfterIterationFunc
 	beforeSettleHooks   []BeforeSettleFunc
 	observers           []agent.Observer
@@ -198,6 +201,20 @@ func (b *Builder) addGate(baseName string, fn agent.GateFunc) {
 // WrapTool wraps tool execution.
 func (b *Builder) WrapTool(mw agent.ToolMiddleware) { b.toolMiddleware = append(b.toolMiddleware, mw) }
 
+// SetToolFallback runs the calls to names no tool is registered under with
+// fn, under spec (agent.ExecutorOptions.Fallback and FallbackSpec): they go
+// through validation, the gates and WrapTool like any call. Registered
+// tools that are not active still get the "unknown tool" result. The last
+// call wins; a nil fn removes the fallback.
+func (b *Builder) SetToolFallback(spec agent.ToolSpec, fn agent.ToolFunc) {
+	b.toolFallback, b.toolFallbackSpec = fn, spec
+}
+
+// SetArgsValidator replaces the built-in validation of tool arguments
+// (agent.ExecutorOptions.Validator). The last call wins; nil restores the
+// built-in one.
+func (b *Builder) SetArgsValidator(v agent.ArgsValidator) { b.argsValidator = v }
+
 // AfterIteration runs after all results of an iteration are recorded. It may
 // return Continue or End.
 func (b *Builder) AfterIteration(fn AfterIterationFunc) {
@@ -253,7 +270,11 @@ func buildConfig(exts []Extension) (*config, error) {
 	if len(b.models) == 0 {
 		return nil, errors.New("session: no model registered")
 	}
-	executor, err := agent.NewExecutor(b.tools, b.gates, b.toolMiddleware)
+	executor, err := agent.NewExecutorWith(b.tools, b.gates, b.toolMiddleware, agent.ExecutorOptions{
+		Fallback:     b.toolFallback,
+		FallbackSpec: b.toolFallbackSpec,
+		Validator:    b.argsValidator,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("session: %w", err)
 	}

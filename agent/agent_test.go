@@ -229,6 +229,317 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 	}
 }
 
+// TestExecutor_RunBatch_fallback pins that only names no tool is registered
+// under reach ExecutorOptions.Fallback, through the gates, ToolStarted,
+// WrapTool and events like any call, batch or nested, and that a recovered
+// call follows FallbackSpec.Replay.
+func TestExecutor_RunBatch_fallback(t *testing.T) {
+	var trace eventLog // Text: what each layer saw, in order
+	seen := func(format string, args ...any) { trace.emit(Event{Text: fmt.Sprintf(format, args...)}) }
+	noop := func(context.Context, json.RawMessage) Result { return TextResult("ok") }
+	tools := []Tool{
+		funcTool{spec: ToolSpec{Name: "inactive"}, fn: noop},
+		funcTool{spec: ToolSpec{Name: "hidden", Exposure: ExposureHidden}, fn: noop},
+		funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, args json.RawMessage) Result {
+			var in struct{ Call string }
+			_ = json.Unmarshal(args, &in)
+			var callable []string
+			for _, spec := range CallableTools(ctx) {
+				callable = append(callable, spec.Name)
+			}
+			nested := ExecuteTool(ctx, in.Call, json.RawMessage(`{"x":1}`))
+			return TextResult(fmt.Sprintf("%s | callable %s", nested.Text(), strings.Join(callable, ",")))
+		}},
+	}
+	gate := NamedGate{Name: "g", Fn: func(_ context.Context, call Call) Verdict {
+		seen("gate %s/%s", call.Name, call.Spec.Name)
+		if string(call.Args) == `{"x":"drop"}` {
+			return Verdict{Args: json.RawMessage(`{}`)}
+		}
+		return Allow()
+	}}
+	wrap := func(next ToolFunc) ToolFunc {
+		return func(ctx context.Context, call Call) Result {
+			seen("wrap %s", call.Name)
+			return next(ctx, call)
+		}
+	}
+	fallback := func(_ context.Context, call Call) Result {
+		seen("fallback %s", call.Name)
+		return TextResult(fmt.Sprintf("fallback %s/%s %s", call.Name, call.Spec.Name, call.Args))
+	}
+	call := func(name, args string) ai.ToolCall {
+		return ai.ToolCall{ID: "c", Name: name, Args: json.RawMessage(args)}
+	}
+	tests := []struct {
+		name              string
+		isWithoutFallback bool
+		replay            Replay // of FallbackSpec
+		call              BatchCall
+		// expected
+		facts  string // S: ToolStarted, R: tool result
+		result string
+		trace  []string
+		events []string
+	}{
+		{
+			name:   "unregistered name",
+			call:   BatchCall{Call: call("remote", `{"x":1}`)},
+			facts:  "S R",
+			result: `fallback remote/remote {"x":1}`,
+			trace:  []string{"gate remote/remote", "wrap remote", "fallback remote"},
+			events: []string{"tool_start remote", "tool_done remote"},
+		},
+		{
+			name:   "arguments checked against FallbackSpec.Schema",
+			call:   BatchCall{Call: call("remote", `{}`)},
+			facts:  "R",
+			result: `invalid arguments for remote: $: missing required property "x"`,
+			events: []string{"tool_done remote"},
+		},
+		{
+			name:   "arguments a gate rewrote checked against FallbackSpec.Schema",
+			call:   BatchCall{Call: call("other", `{"x":"drop"}`)},
+			facts:  "R",
+			result: `invalid arguments for other after gate g: $: missing required property "x"`,
+			trace:  []string{"gate other/other"},
+			events: []string{"tool_done other"},
+		},
+		{
+			name:   "inactive registered tool",
+			call:   BatchCall{Call: call("inactive", `{}`)},
+			facts:  "R",
+			result: "unknown tool: inactive",
+			events: []string{"tool_done inactive"},
+		},
+		{
+			name:   "hidden registered tool",
+			call:   BatchCall{Call: call("hidden", `{}`)},
+			facts:  "R",
+			result: "unknown tool: hidden",
+			events: []string{"tool_done hidden"},
+		},
+		{
+			name:   "recovered started call with ReplaySafe",
+			replay: ReplaySafe,
+			call:   BatchCall{Call: call("remote", `{"x":1}`), Status: CallStarted, StartedID: "s-old"},
+			facts:  "R",
+			result: `fallback remote/remote {"x":1}`,
+			trace:  []string{"wrap remote", "fallback remote"},
+			events: []string{"tool_start remote", "tool_done remote"},
+		},
+		{
+			name:   "recovered started call with ReplayNever",
+			call:   BatchCall{Call: call("remote", `{"x":1}`), Status: CallStarted, StartedID: "s-old"},
+			facts:  "R",
+			result: AmbiguousResult().Text(),
+			events: []string{"tool_done remote"},
+		},
+		{
+			name:   "nested call",
+			call:   BatchCall{Call: call("outer", `{"call":"remote"}`)},
+			facts:  "S R",
+			result: `fallback remote/remote {"x":1} | callable inactive,outer`,
+			trace:  []string{"gate outer/outer", "wrap outer", "gate remote/remote", "wrap remote", "fallback remote"},
+			events: []string{"tool_start outer", "tool_start remote", "tool_done remote", "tool_done outer"},
+		},
+		{
+			name:   "nested call to a hidden tool",
+			call:   BatchCall{Call: call("outer", `{"call":"hidden"}`)},
+			facts:  "S R",
+			result: "unknown tool: hidden | callable inactive,outer",
+			trace:  []string{"gate outer/outer", "wrap outer"},
+			events: []string{"tool_start outer", "tool_done hidden", "tool_done outer"},
+		},
+		{
+			name:              "without fallback",
+			isWithoutFallback: true,
+			call:              BatchCall{Call: call("remote", `{"x":1}`)},
+			facts:             "R",
+			result:            "unknown tool: remote",
+			events:            []string{"tool_done remote"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := ExecutorOptions{
+				Fallback: fallback,
+				FallbackSpec: ToolSpec{
+					Name:     "ignored",
+					Schema:   json.RawMessage(`{"required":["x"]}`),
+					Exposure: ExposureHidden,
+					Replay:   tt.replay,
+				},
+			}
+			if tt.isWithoutFallback {
+				opts = ExecutorOptions{}
+			}
+			exec, err := NewExecutorWith(tools, []NamedGate{gate}, []ToolMiddleware{wrap}, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			trace = eventLog{}
+			var events eventLog
+			var facts []string
+			env := BatchEnv{
+				Commit: func(_ context.Context, f Fact) (string, error) {
+					facts = append(facts, strings.TrimSuffix(startedOrResult(f), "0"))
+					return fmt.Sprint("s", len(facts)), nil
+				},
+				Emit:   events.emit,
+				Active: func(name string) bool { return name != "inactive" },
+			}
+			parts := []ai.Part{{Type: ai.PartToolCall, ToolCall: &tt.call.Call}}
+			batch := Batch{
+				Assistant:   ai.Message{Role: ai.RoleAssistant, Content: parts},
+				AssistantID: "a",
+				Calls:       []BatchCall{tt.call},
+			}
+
+			it, _, err := exec.RunBatch(t.Context(), batch, env)
+
+			if err != nil || len(it.Results) != 1 {
+				t.Fatalf("RunBatch = %+v, %v", it, err)
+			}
+			if got := it.Results[0].Text(); got != tt.result {
+				t.Errorf("result = %q, want %q", got, tt.result)
+			}
+			if got := strings.Join(facts, " "); got != tt.facts {
+				t.Errorf("facts = %q, want %q", got, tt.facts)
+			}
+			var layers []string
+			for _, e := range trace.events {
+				layers = append(layers, e.Text)
+			}
+			if !slices.Equal(layers, tt.trace) {
+				t.Errorf("layers saw %q, want %q", layers, tt.trace)
+			}
+			var kinds []string
+			for _, e := range events.events {
+				kinds = append(kinds, fmt.Sprintf("%s %s", e.Kind, e.Tool))
+			}
+			if !slices.Equal(kinds, tt.events) {
+				t.Errorf("events = %q, want %q", kinds, tt.events)
+			}
+		})
+	}
+}
+
+// rejectingValidator rejects arguments that contain "bad" and panics on
+// those that contain "panic". It records what it checked.
+type rejectingValidator struct{ checked *eventLog }
+
+func (v rejectingValidator) Validate(spec ToolSpec, args json.RawMessage) error {
+	v.checked.emit(Event{Text: spec.Name + " " + string(args)})
+	switch {
+	case strings.Contains(string(args), "panic"):
+		panic("boom")
+	case strings.Contains(string(args), "bad"):
+		return errors.New("rejected")
+	}
+	return nil
+}
+
+// TestExecutor_RunBatch_argsValidator pins that ExecutorOptions.Validator
+// replaces the schema check of batch, nested and fallback calls, including
+// after a gate rewrites the arguments, and that nil keeps the built-in one.
+func TestExecutor_RunBatch_argsValidator(t *testing.T) {
+	noop := func(context.Context, json.RawMessage) Result { return TextResult("ok") }
+	tools := []Tool{
+		funcTool{spec: ToolSpec{Name: "named", Schema: json.RawMessage(`{"required":["name"]}`)}, fn: noop},
+		funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+			return ExecuteTool(ctx, "named", json.RawMessage(`{"bad":1}`))
+		}},
+	}
+	gate := NamedGate{Name: "g", Fn: func(_ context.Context, call Call) Verdict {
+		if string(call.Args) == `{"rewrite":1}` {
+			return Verdict{Args: json.RawMessage(`{"bad":1}`)}
+		}
+		return Allow()
+	}}
+	fallback := func(_ context.Context, call Call) Result { return TextResult("fallback " + call.Name) }
+	tests := []struct {
+		name        string
+		isBuiltIn   bool
+		tool, args  string
+		expected    string
+		validations []string // spec name and arguments the validator checked
+	}{
+		{name: "schema not checked", tool: "named", args: `{}`, expected: "ok", validations: []string{"named {}"}},
+		{
+			name:        "rejected",
+			tool:        "named",
+			args:        `{"bad":1}`,
+			expected:    "invalid arguments for named: rejected",
+			validations: []string{`named {"bad":1}`},
+		},
+		{
+			name:        "rejected after a gate rewrite",
+			tool:        "named",
+			args:        `{"rewrite":1}`,
+			expected:    "invalid arguments for named after gate g: rejected",
+			validations: []string{`named {"rewrite":1}`, `named {"bad":1}`},
+		},
+		{
+			name:        "nested call rejected",
+			tool:        "outer",
+			args:        `{}`,
+			expected:    "invalid arguments for named: rejected",
+			validations: []string{"outer {}", `named {"bad":1}`},
+		},
+		{name: "fallback call", tool: "remote", args: `{}`, expected: "fallback remote", validations: []string{"remote {}"}},
+		{
+			name:        "panic",
+			tool:        "named",
+			args:        `{"panic":1}`,
+			expected:    "invalid arguments for named: validator panicked: boom",
+			validations: []string{`named {"panic":1}`},
+		},
+		{
+			name:      "nil keeps the built-in validator",
+			isBuiltIn: true,
+			tool:      "named",
+			args:      `{}`,
+			expected:  `invalid arguments for named: $: missing required property "name"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var checked eventLog
+			opts := ExecutorOptions{Fallback: fallback, Validator: rejectingValidator{checked: &checked}}
+			if tt.isBuiltIn {
+				opts.Validator = nil
+			}
+			exec, err := NewExecutorWith(tools, []NamedGate{gate}, nil, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := ai.ToolCall{ID: "c", Name: tt.tool, Args: json.RawMessage(tt.args)}
+			msg := ai.Message{Role: ai.RoleAssistant, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &call}}}
+			env := BatchEnv{
+				Commit: func(context.Context, Fact) (string, error) { return "s", nil },
+				Emit:   func(Event) {},
+			}
+
+			it, _, err := exec.RunBatch(t.Context(), *NewBatch(msg, "a"), env)
+
+			if err != nil || len(it.Results) != 1 {
+				t.Fatalf("RunBatch = %+v, %v", it, err)
+			}
+			if got := it.Results[0].Text(); got != tt.expected {
+				t.Errorf("result = %q, want %q", got, tt.expected)
+			}
+			var validations []string
+			for _, e := range checked.events {
+				validations = append(validations, e.Text)
+			}
+			if !slices.Equal(validations, tt.validations) {
+				t.Errorf("validator checked %q, want %q", validations, tt.validations)
+			}
+		})
+	}
+}
+
 // TestExecutor_RunBatch_index pins that each fact of a call and the
 // StepInfo its tool sees carry the call's position in the assistant
 // message, whatever the call IDs (all "c" here), the order calls run in, or

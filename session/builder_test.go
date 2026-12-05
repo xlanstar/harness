@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"iter"
 	"slices"
 	"strings"
@@ -56,6 +57,67 @@ func TestOnInputAndBeforeRun(t *testing.T) {
 	if !slices.Equal(causes, []session.Cause{session.CauseInput}) {
 		t.Fatalf("causes = %v", causes)
 	}
+}
+
+// rejectBad rejects arguments that contain "bad".
+type rejectBad struct{}
+
+func (rejectBad) Validate(_ agent.ToolSpec, args json.RawMessage) error {
+	if strings.Contains(string(args), "bad") {
+		return errors.New("rejected")
+	}
+	return nil
+}
+
+// fallbackAndValidator installs a fallback twice, so the last one must win,
+// and an argument validator.
+func fallbackAndValidator() []session.Extension {
+	fallback := func(label string) session.Extension {
+		return ext(func(b *session.Builder) error {
+			spec := agent.ToolSpec{Replay: agent.ReplaySafe}
+			b.SetToolFallback(spec, func(_ context.Context, call agent.Call) agent.Result {
+				return agent.TextResult(label + " " + call.Name + " " + string(call.Args))
+			})
+			return nil
+		})
+	}
+	m := Script(
+		Calls("", Call("c1", "remote", `{"x":1}`), Call("c2", "echo", `{"text":"bad"}`)),
+		Reply("done"),
+	)
+	validator := ext(func(b *session.Builder) error {
+		b.SetArgsValidator(rejectBad{})
+		return nil
+	})
+	return []session.Extension{model(m), tools(Echo("echo")), fallback("first"), fallback("last"), validator}
+}
+
+// TestSetToolFallbackAndSetArgsValidator pins that both setters reach the
+// Executor, the last SetToolFallback winning.
+func TestSetToolFallbackAndSetArgsValidator(t *testing.T) {
+	sess := open(t, memstore.New(), fallbackAndValidator()...)
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+
+	results := sess.State().ToolResults()
+	if len(results) != 2 {
+		t.Fatalf("results = %+v, want two", results)
+	}
+	if got, expected := results[0].Text(), `last remote {"x":1}`; got != expected {
+		t.Errorf("fallback result = %q, want %q", got, expected)
+	}
+	if got, expected := results[1].Text(), "invalid arguments for echo: rejected"; got != expected {
+		t.Errorf("validated result = %q, want %q", got, expected)
+	}
+	if got := sess.State().Tools; !slices.Equal(got, []string{"echo"}) {
+		t.Errorf("active tools = %q, want only echo", got)
+	}
+}
+
+// TestRecoveryEquivalenceWithToolFallback pins that a fallback call that
+// started before a crash is replayed by FallbackSpec.Replay.
+func TestRecoveryEquivalenceWithToolFallback(t *testing.T) {
+	CheckRecovery(t, Scenario{Extensions: fallbackAndValidator, Inputs: []session.Command{send("u", "go")}})
 }
 
 func TestBeforeSettleContinue(t *testing.T) {

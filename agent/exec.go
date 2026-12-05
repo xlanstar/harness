@@ -16,12 +16,15 @@ import (
 // Executor runs tool calls: validation → gates (in order) → ToolStarted →
 // WrapTool → Tool, and records results in the original order.
 type Executor struct {
-	tools    map[string]Tool
-	specs    map[string]ToolSpec
-	order    []string
-	gates    []NamedGate
-	wraps    []ToolMiddleware
-	callTool ToolFunc // the tools behind wraps
+	tools        map[string]Tool
+	specs        map[string]ToolSpec
+	order        []string
+	gates        []NamedGate
+	wraps        []ToolMiddleware
+	fallback     ToolFunc
+	fallbackSpec ToolSpec
+	validator    ArgsValidator
+	callTool     ToolFunc // the tools behind wraps
 	// nestedGates runs the gates of concurrent nested calls one at a time,
 	// so approvals never pop up together (design doc chapter 8).
 	nestedGates sync.Mutex
@@ -32,15 +35,71 @@ type Executor struct {
 	schemas   map[string]*argsSchema
 }
 
-// NewExecutor fails if a tool name is empty or repeated, or a gate name is
-// repeated or LayerTool: gate names identify the layer a call suspended in.
+// ExecutorOptions are the optional parts of an Executor; the zero value
+// keeps NewExecutor's behaviour.
+type ExecutorOptions struct {
+	// Fallback runs the calls to names no tool is registered under, batch
+	// and nested (ExecuteTool) alike. They go through validation, the
+	// gates, ToolStarted, WrapTool and events like any call; Call.Name is
+	// the called name. Nil disables it: those calls get the "unknown tool"
+	// error result, and FallbackSpec is ignored.
+	//
+	// A registered tool the call may not reach (not active, ExposureDeferred
+	// not enabled, ExposureHidden for a nested call) still gets the
+	// "unknown tool" result: the fallback must not run what Active and
+	// Exposure withhold.
+	Fallback ToolFunc
+	// FallbackSpec is Call.Spec of the calls Fallback runs, with Name set to
+	// the called name. Its Schema validates their arguments (empty accepts
+	// any JSON); its Annotations, Replay and Parallel are their policy,
+	// Replay included when a started call is recovered. Its Name and
+	// Exposure are ignored: the fallback is never declared to the model, and
+	// CallableTools does not list it.
+	FallbackSpec ToolSpec
+	// Validator replaces the built-in validator (ValidateArgs against
+	// ToolSpec.Schema) for every call, before the gates and again after a
+	// gate rewrites the arguments. Nil keeps the built-in one.
+	Validator ArgsValidator
+}
+
+// ArgsValidator checks the arguments of a tool call before it runs. An error
+// becomes the call's "invalid arguments" error result, and the call does not
+// run.
+//
+// Validate receives the spec the call runs with (FallbackSpec under the
+// called name for a fallback call) and the arguments as sent; empty args
+// count as {}. It is called concurrently, by parallel nested calls, so it
+// must be safe for concurrent use. Like a gate, it must not panic: a panic
+// becomes an error.
+type ArgsValidator interface {
+	Validate(spec ToolSpec, args json.RawMessage) error
+}
+
+// NewExecutor is NewExecutorWith with no options.
 func NewExecutor(tools []Tool, gates []NamedGate, wraps []ToolMiddleware) (*Executor, error) {
+	return NewExecutorWith(tools, gates, wraps, ExecutorOptions{})
+}
+
+// NewExecutorWith fails if a tool name is empty or repeated, or a gate name
+// is repeated or LayerTool: gate names identify the layer a call suspended
+// in.
+func NewExecutorWith(
+	tools []Tool,
+	gates []NamedGate,
+	wraps []ToolMiddleware,
+	opts ExecutorOptions,
+) (*Executor, error) {
 	e := &Executor{
-		tools:   map[string]Tool{},
-		specs:   map[string]ToolSpec{},
-		schemas: map[string]*argsSchema{},
-		gates:   append([]NamedGate(nil), gates...),
-		wraps:   append([]ToolMiddleware(nil), wraps...),
+		tools:     map[string]Tool{},
+		specs:     map[string]ToolSpec{},
+		schemas:   map[string]*argsSchema{},
+		gates:     append([]NamedGate(nil), gates...),
+		wraps:     append([]ToolMiddleware(nil), wraps...),
+		fallback:  opts.Fallback,
+		validator: opts.Validator,
+	}
+	if e.fallback != nil {
+		e.fallbackSpec = opts.FallbackSpec
 	}
 	for _, t := range tools {
 		spec := t.Spec()
@@ -62,11 +121,13 @@ func NewExecutor(tools []Tool, gates []NamedGate, wraps []ToolMiddleware) (*Exec
 		seen[g.Name] = true
 	}
 	e.callTool = ChainTool(func(ctx context.Context, call Call) Result {
-		t, ok := e.tools[call.Name]
-		if !ok {
-			return unknownToolResult(call.Name)
+		if t, ok := e.tools[call.Name]; ok {
+			return t.Call(ctx, call.Args)
 		}
-		return t.Call(ctx, call.Args)
+		if e.fallback != nil {
+			return e.fallback(ctx, call)
+		}
+		return unknownToolResult(call.Name)
 	}, e.wraps...)
 	return e, nil
 }
@@ -204,7 +265,7 @@ type CommitFunc func(ctx context.Context, f Fact) (string, error)
 type BatchEnv struct {
 	Commit    CommitFunc
 	Emit      func(Event)       // must be safe for concurrent use
-	Active    func(string) bool // tools the model may call; nil = all non-hidden
+	Active    func(string) bool // registered tools the model may call; nil = all non-hidden
 	Iteration int
 	// MaxParallel limits the calls running at once, separately for the batch
 	// and for the nested calls of each call; 0 = unlimited. A call waiting
@@ -274,9 +335,14 @@ func (s *slot) result() Result {
 	return AbortedResult()
 }
 
+// callable looks up the spec of a new call. Active and Exposure only
+// restrict registered tools: the fallback's names are never declared.
 func (e *Executor) callable(name string, active func(string) bool) (ToolSpec, bool) {
 	spec, ok := e.specs[name]
-	if !ok || spec.Exposure == ExposureHidden {
+	if !ok {
+		return e.fallbackSpecFor(name)
+	}
+	if spec.Exposure == ExposureHidden {
 		return spec, false
 	}
 	if active != nil && !active(name) {
@@ -289,21 +355,47 @@ func (e *Executor) callable(name string, active func(string) bool) (ToolSpec, bo
 // call that started or resumed was already accepted.
 func (e *Executor) specFor(bc BatchCall, active func(string) bool) (ToolSpec, bool) {
 	if bc.Status == CallStarted || bc.Status == CallResumed {
-		spec, ok := e.specs[bc.Call.Name]
-		return spec, ok
+		if spec, ok := e.specs[bc.Call.Name]; ok {
+			return spec, true
+		}
+		return e.fallbackSpecFor(bc.Call.Name)
 	}
 	return e.callable(bc.Call.Name, active)
 }
 
-// validateArgs is ValidateArgs against the schema of spec, a registered
-// tool.
+// fallbackSpecFor returns the spec of a call to name, which no tool is
+// registered under; false without a fallback.
+func (e *Executor) fallbackSpecFor(name string) (ToolSpec, bool) {
+	if e.fallback == nil {
+		return ToolSpec{}, false
+	}
+	spec := e.fallbackSpec
+	spec.Name = name
+	return spec, true
+}
+
+// fallbackSchemaKey keys the fallback's schema in schemas: one schema serves
+// every name the fallback runs, and no tool is registered under "".
+const fallbackSchemaKey = ""
+
+// validateArgs checks args with the Validator, or with ValidateArgs against
+// the schema of spec.
 func (e *Executor) validateArgs(spec ToolSpec, args json.RawMessage) error {
+	if e.validator != nil {
+		return safeValidate(e.validator, spec, args)
+	}
+	key := spec.Name
+	if e.fallback != nil {
+		if _, ok := e.specs[key]; !ok {
+			key = fallbackSchemaKey
+		}
+	}
 	e.schemasMu.Lock()
-	schema, ok := e.schemas[spec.Name]
+	schema, ok := e.schemas[key]
 	if !ok {
 		schema = new(decodeSchema(spec.Schema))
 		schema.compilePatterns()
-		e.schemas[spec.Name] = schema
+		e.schemas[key] = schema
 	}
 	e.schemasMu.Unlock()
 	return schema.validateArgs(args)
@@ -773,4 +865,15 @@ func safeGate(ctx context.Context, gate NamedGate, call Call) (verdict Verdict) 
 		}
 	}()
 	return gate.Fn(ctx, call)
+}
+
+// safeValidate turns a Validator's panic into an error, as safeGate does for
+// gates: the call does not run.
+func safeValidate(v ArgsValidator, spec ToolSpec, args json.RawMessage) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("validator panicked: %v", r)
+		}
+	}()
+	return v.Validate(spec, args)
 }

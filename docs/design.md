@@ -98,10 +98,14 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 - **Tool** = `Spec()` + `Call(ctx, args) Result`。`ToolSpec` 的執行策略（`Annotations`、`Replay`、`Parallel`、`Exposure`）不送給模型；送給模型的是 `ai.ToolDecl`，所以 `ai` 不依賴 `agent`。Schema 在 Kernel 中是 `json.RawMessage`：MCP 等外部 schema 原樣透傳，Loadout 比對穩定；Kernel 不用反射。
 - **Result** 只有 `Content`、`Detail`、`IsError`、`Usage`、`Terminate` 寫入 Store；`Data` 給程式（巢狀呼叫、腳本），不寫入。`Suspend` 非 nil 表示暫停，等 Resume。
 - **Gate** 依序執行，判決可以允許、阻擋（成為錯誤結果）、改寫參數（會再驗證一次）或暫停。Model 與 Tool 以 middleware 包住。
+- **Executor 選項**（`NewExecutorWith`；`NewExecutor` 就是不帶選項，行為不變）。兩者都只取代管線中固定的一步，不是新的 hook 點（第 10 章）：
+  - `Fallback`（`ToolFunc`）執行**沒有註冊工具的名字**，照常經過驗證、Gate、`ToolStarted`、`WrapTool` 與事件，batch 與巢狀呼叫都是；錯誤文字也由它決定。`Call.Name` 是被呼叫的名字。`Call.Spec` 是 `FallbackSpec`，`Name` 換成這個名字：`Schema` 驗證參數（空的接受任何 JSON），`Annotations`、`Replay`、`Parallel` 是執行策略，恢復時也依這個 `Replay`（6.1）。`Name` 與 `Exposure` 不使用：fallback 不宣告給模型，`CallableTools` 也不列出。型別是 `ToolFunc` 而不是 `Tool`，因為 `Tool.Call` 拿不到被呼叫的名字。
+  - **已註冊、但這個 call 不能呼叫的工具**（不在作用中、`ExposureDeferred` 還沒啟用、巢狀呼叫的 `ExposureHidden`）**不交給 fallback**，仍是 unknown tool 結果。否則模型呼叫被停用的名字，就會落到不知道這些限制的 fallback，繞過 Active 與 Exposure 的限制。
+  - `Validator`（`ArgsValidator`）取代內建的 JSON Schema 子集。batch 與巢狀呼叫、Gate 改寫參數後的再驗證都用它，錯誤成為同樣的 invalid arguments 結果。nil 沿用內建驗證（schema 解碼一次後快取）。並行的巢狀呼叫會同時呼叫它，所以它必須能被同時呼叫。完整 JSON Schema 的 adapter 需要第三方套件，Kernel 不新增依賴；需要時另放在子 package（例如 `agent/tool/jsonschema`，尚未提供）。
 - Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。服務常把 panic 當成程式錯誤處理（告警、讓 Turn 失敗），所以轉成的錯誤可以辨認，文字與以前相同：
   - Tool（包括巢狀呼叫）的 panic 是在 `Detail` 標記的錯誤結果，`IsPanicked` 判讀，標記方式與理由同下方的結果不明；與 aborted 結果一樣，新寫入的 panic 結果與升級前的 Step ID 不同，恢復不會重寫已記錄的結果。panic 穿過 `WrapTool`，middleware 收不到這個結果；要讓它結束 Turn（而不是交給模型繼續），Extension 在 `AfterIteration` 看到它就回傳 `End`，如同 `extension/uncertain` 處理結果不明（第 8 章）。
   - Model 的 panic 以 wrap `ErrModelPanicked` 的錯誤結束 Turn（第 5 章不變量 3）。Path 只記文字（`model panicked: <值>`，所以 Step ID 不變），恢復時補寫的錯誤沒有這個標記。
-  - Gate 的 panic 仍是一般的阻擋：call 沒有執行，`Verdict` 也沒有放標記的地方。
+  - Gate 的 panic 仍是一般的阻擋：call 沒有執行，`Verdict` 也沒有放標記的地方。`Validator` 的 panic 同理，成為 invalid arguments 錯誤結果。
 - **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`StepFrom(ctx).Purpose` 標示 Extension 為自己發出的輔助模型呼叫（例如 compaction 摘要）：它與 Agent 自己的呼叫可能接續同一個 Step，middleware、觀察者與冪等鍵要靠它分開。Agent 自己的模型與工具呼叫為空；Kernel 不自行設定，只帶上 `session.AuxModel` 的呼叫者給的值（7.3）。`StepFrom(ctx).Index` 是工具呼叫在 assistant 訊息的 tool call 中的位置（從 0 起）：call ID 可能重複（provider 的錯誤、測試資料），應用程式要對齊自己的紀錄時靠它區分；交給 `Commit` 的 `ToolStarted`、tool result、`Suspend` 事實（`Fact.Index`）也帶同一個值。0 也是有效位置，所以 `Index` 只在 `CallID` 不為空時有意義，而不另設 -1：模型呼叫（包括工具內發出的輔助呼叫）沒有 `CallID`，`Index` 為零值，`StepInfo` 與 `Fact` 的零值不必特別初始化。巢狀呼叫不屬於任何 batch，沿用所在呼叫的 `StepID` 與 `Index`。恢復與 Resume 後仍是原始位置：`Batch.Calls` 依序列出 assistant 訊息的所有 call（已完成的也在內），位置就是 `Index`。session 不記錄它：Body 不變，Step ID 也不變（4.4）。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
 - `Annotations` 的零值代表「未標示」，套用 MCP 預設（非唯讀、可能有破壞性、接觸外部世界）。
 - **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。Kernel 因取消而補上的結果（`AbortedResult`）同樣在 `Detail` 標記，`IsAborted` 判讀，畫面才能把「被中止」和「失敗」分開；標記出現之前記錄的結果沒有它，只是一般的錯誤結果；Body 多了這個欄位，同一個 call 新寫入的 aborted 結果與升級前的 Step ID 不同（4.4）。接受這個改變：恢復不會重寫已記錄的 aborted 結果，相同的取消也幾乎不會再從同一步發生、需要合流。
@@ -176,7 +180,7 @@ Command 是**封閉的集合**，框架之外不能新增種類；需要擴充�
 
 ### 4.7 `session`：Extension 與 Builder
 
-Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O；需要的資料在建構 Extension 時就傳入。Builder 提供能力（模型、工具、section、迭代上限、並行上限），以及**固定 9 個 hook 點**：
+Extension 只有 `Install(*Builder) error`。`Install` 只做註冊、不做 I/O；需要的資料在建構 Extension 時就傳入。Builder 提供能力（模型、工具、section、迭代上限、並行上限、工具 fallback 與參數驗證器（4.3），後兩者與其他 `Set*` 一樣以最後一次設定為準），以及**固定 9 個 hook 點**：
 
 | Hook | 時間點 | 能做什麼 |
 |---|---|---|
@@ -264,7 +268,7 @@ crash 後，應用程式以同一個 Head 再 `Open` 一次，然後呼叫 `Run`
 |---|---|
 | user 訊息，或某個 Iteration 的所有 tool result 都已齊備 | 呼叫模型（全部 `Terminate` 時改為安全點 ③） |
 | assistant 有 tool call，但該 call 沒有 `ToolStarted` | 確定還沒開始：正常執行（驗證 → Gate → 執行） |
-| 有 `ToolStarted`，沒有 result | `ReplaySafe`：重跑；`ReplayNever`：記為 ambiguous 錯誤結果，不重跑 |
+| 有 `ToolStarted`，沒有 result | `ReplaySafe`：重跑；`ReplayNever`：記為 ambiguous 錯誤結果，不重跑。名字沒有註冊的工具時依 `FallbackSpec.Replay`；沒有 fallback 時記為 unknown tool 錯誤結果（4.3） |
 | 有 `Suspend`，沒有 `Resume` | 立即以 `Done{Reason: "suspended"}` 結束，等待 Resume |
 | 有 `Resume`，沒有 result | 從暫停的那一層重新進入（6.2） |
 | assistant 為 `stopReason=error`，之後沒有 user 訊息或 `Settled` | 以記錄的錯誤寫入 `Settled{Reason: "error"}`、以帶該錯誤的 `EventDone` 結束，不呼叫模型 |
@@ -331,7 +335,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 - 指令由生效的 section 依註冊順序組成；工具宣告是作用中、且不是 `ExposureHidden` 的工具。
 - 第一次呼叫模型時寫入完整的 `Loadout` Step（作為前綴）；之後只在內容變化時寫入**差異**，放在對話尾端。寫入 Path 讓恢復時可重現送出的內容；前綴不變，prompt cache 就不會失效。
 - **工具宣告位在 cache 的最前面**，工具清單一變，整段 cache 都失效。因此：
-  - **停用保留宣告**：工具不再作用中（停用，或重新 `Open` 時已不存在）時，宣告留在原位，並在尾端附註它已停用；模型仍呼叫它時回傳 unknown tool 錯誤結果。重新啟用時同樣只附註。工具清單不變，cache 不失效。
+  - **停用保留宣告**：工具不再作用中（停用，或重新 `Open` 時已不存在）時，宣告留在原位，並在尾端附註它已停用；模型仍呼叫它時回傳 unknown tool 錯誤結果（已不存在的工具沒有註冊，設有 fallback 時交給 fallback，4.3）。重新啟用時同樣只附註。工具清單不變，cache 不失效。
   - **新增或變更宣告一定會讓整段 cache 失效**（啟用 `ExposureDeferred` 工具、Description 或 Schema 改變）。需要頻繁切換的工具應一開始就宣告，再以停用控制；大量載入的工具（例如 MCP）適合一次啟用，或改經 codemode 呼叫（第 8 章）。
   - 壓縮本來就會重建前綴，所以 Compaction 的 Loadout 快照會丟棄已停用的宣告（7.5）。
 - **每次請求都會變的內容（時間、檢索結果）不要放進 section**：改用 `AppendCustom` 附加在新輸入之後（9.4），或用 `WrapModel` 做暫時注入。
@@ -380,7 +384,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 每個 tool call 的處理順序：
 
-1. 解析參數，以 JSON Schema 驗證；驗證失敗就回傳錯誤結果。
+1. 解析參數，以 JSON Schema（或 Executor 的 `Validator`）驗證；驗證失敗就回傳錯誤結果。名字沒有註冊的工具、也沒有 fallback 時，回傳 unknown tool 錯誤結果（4.3）。
 2. **ToolGate**：依註冊順序執行，看到的是已驗證的參數；可以阻擋、改寫參數（會再驗證一次）或暫停。
 3. Append `ToolStarted`。
 4. **WrapTool** → `Tool.Call`。
@@ -396,7 +400,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 **結果不明就停下**：Kernel 只記錄結果不明（4.3、6.1），之後照常呼叫模型；模型可能把猜測當事實，或重做可能已發生的事。官方的 `extension/uncertain` 改為停下：同一批出現結果不明之後，還沒進入工具的 call 不執行（確定沒有執行，以錯誤結果記錄）；**已在執行的不取消**，因為取消非冪等的工具會製造更多不明的結果。`AfterIteration` 看到結果不明就回傳 `End`；結束只看 Path，crash 後同樣結束（須比在 `AfterIteration` 寫入 Step 的 Extension 先註冊，6.1）。
 
-**巢狀呼叫**：`agent.ExecuteTool` 走同一條「驗證 → Gate → WrapTool → Tool」，權限檢查不能被它繞過；它不寫入 transcript，用量加總到外層工具的結果，不能暫停。同時發出的巢狀呼叫套用與同一批相同的並行規則：Gate 一次只跑一個（所以 Gate 不能再呼叫 `ExecuteTool`），不可並行的呼叫獨佔執行。並行上限**每一層各自計算**：共用一個上限時，佔住名額的外層呼叫會等不到自己的巢狀呼叫而死鎖；代價是全部的並行數可能超過上限。
+**巢狀呼叫**：`agent.ExecuteTool` 走同一條「驗證 → Gate → WrapTool → Tool」，權限檢查不能被它繞過，沒有註冊的名字同樣交給 fallback；它不寫入 transcript，用量加總到外層工具的結果，不能暫停。同時發出的巢狀呼叫套用與同一批相同的並行規則：Gate 一次只跑一個（所以 Gate 不能再呼叫 `ExecuteTool`），不可並行的呼叫獨佔執行。並行上限**每一層各自計算**：共用一個上限時，佔住名額的外層呼叫會等不到自己的巢狀呼叫而死鎖；代價是全部的並行數可能超過上限。
 
 **Codemode**：`extension/codemode` 讓模型寫 JavaScript，經 `ExecuteTool` 呼叫其他工具，只有腳本的輸出進 context；配合 `ExposureDeferred` 可把大量工具留在工具清單之外。腳本的持久資料記在結果的 `Detail`、再轉成 Custom Step，所以跟著分支走、crash 後也在。
 
@@ -441,6 +445,8 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 ### 9.2 工具
 
 - `agent/tool` 由參數型別以反射推斷 schema（Kernel 外），輸出的位元組固定，Loadout 不會因此變動。
+- **晚綁定的工具**：工具集合在 `Open` 之後才知道時（遠端工具、MCP 重連），以 `SetToolFallback` 接住沒有註冊的名字。它照樣經過 Gate 與 `WrapTool`，錯誤文字由它決定。它沒有宣告，模型要從別處得知這些名字（section、其他工具的結果）。fallback 不是 `ReplaySafe` 時，恢復時開始過的呼叫記為結果不明（6.1）。
+- **完整 JSON Schema**：需要 `$ref`、`format`、`if/then/else` 時，以 `SetArgsValidator` 取代內建的子集（4.3）。工具的 `Schema` 仍原樣送給模型。
 - **`extension/mcp`**：請求送出後才逾時、取消或斷線時，server 可能已執行，結果記為不明（4.3）。
 - **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
 - **先記錄開始、再排隊**：`SetMaxParallelTools` 的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain.Stop` 也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
@@ -531,6 +537,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 分支名稱、目前分支的持久化、開新對話 | 分支以樹的尾端表示，需要時由應用程式保存 Head；新對話用另一個 Store 命名空間 |
 | UI、slash 指令、YAML 設定、多租戶、對外 I/O | 屬於應用層；應用程式的 `[]Extension` 就是設定，Command 的授權在呼叫 `Do` 前檢查 |
 | 連網更新模型目錄 | 建構模型不做 I/O、結果可重現 |
+| 可組合的 tool fallback 或參數驗證器（chain、依名字註冊多個） | 一個 Executor 各只有一個，後設定的覆蓋前者（4.7）；要分派就在那一個 `ToolFunc` 或 `ArgsValidator` 裡分派 |
 | 決定 panic 是否結束 Turn 的 Executor 或 Loop 選項 | panic 轉成可辨認的錯誤（4.3），策略由 Extension（`AfterIteration` 看到 `IsPanicked` 時回傳 `End`）或呼叫者（`errors.Is(err, ErrModelPanicked)`）決定 |
 | 取樣、結構化輸出的 Command 或 Step | 每次請求的選項由 `WrapModel` 逐次設定（7.3），恢復後同樣會設定；各家不一致的參數由 adapter 的選項帶 |
 | 以 provider 的 API 計算 token | 以上一次回覆回報的用量為基準、只估算尾端；估少了由 overflow 觸發壓縮後重試。每次呼叫多一次網路往返與失敗點，且每個 wrapper 都得轉發 |
@@ -540,6 +547,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 
 - 能用 Model、Tool、Gate、middleware、hook、Observer 實現的功能，**不修改 Kernel**。
 - 能用既有的 Command 加 Step 種類表達的功能，**不新增 Command 或 Step 種類**。
+- 取代管線中固定一步的 Executor 選項（4.3 的 `Fallback`、`Validator`）**不算 hook 點**：每個 Executor 只有一個值，沒有順序也不組合，Extension 不多一個介入流程的位置；它們處理的 call 仍經過原本的 `ToolGate`、`WrapTool`、`Observe`。只有在既有 hook 點做不到時才加這類選項（見決策紀錄）。
 
 ---
 
@@ -555,6 +563,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 模型層叫 `ai`，對話模型叫 `ChatModel`；四種模型各自一個介面 | 模型層也容納分類、圖片、embedding，`llm` 不再準確，`ai.Model` 會被讀成總稱；合併介面會逼實作替不支援的方法寫空殼 |
 | 文件是一種 `Part` | 與圖片一樣跟著訊息走、需要重播與正規化，沿用同一套 transcript 修正與儲存 |
 | 新增 `steer.Runs`（原本列為不做的 Host 生命週期） | 應用程式各自手寫同樣的登記、驅動 goroutine 與 Hub，也各自踩到結束與送訊息的競爭；它在 Kernel 外、只組合既有的 `Queue`、`Drive`、`Hub`，Kernel 只為並行工具開 goroutine、不持有 Session，都不變 |
+| Executor 選項 `Fallback`、`Validator`（`SetToolFallback`、`SetArgsValidator`），不新增 hook 點 | 未知工具與參數錯誤在 Gate 與 `ToolStarted` 之前就決定，Gate、`WrapTool` 都看不到這些 call，無法以既有 hook 點實作。晚綁定的工具需要它們走正常管線，需要完整 JSON Schema 的應用原本只能讓 spec 不帶 schema、在工具內驗證。兩者只取代固定的一步（未知工具的結果、子集驗證），不是可疊加的 chain，預設不變。只有沒註冊的名字交給 fallback（而不是「沒註冊或不在作用中」），因為停用與 Exposure 的限制不能被它繞過 |
 | 輔助模型呼叫經過 `WrapModel`（`AuxModel` + `Purpose`），不新增 hook 點 | 壓縮摘要等呼叫原本繞過 middleware：每個基礎設施 Extension 各自附上包裝、要應用程式手動疊，`WrapModel` 的 PII 遮罩不套用在送給摘要模型的對話，預算也擋不住。新 hook 點超出複雜度預算（第 10 章），且遮罩與預算必須能作用在這些呼叫上，不只是觀察；沿用同一條 chain，再以 `Purpose` 讓塑形 Agent context 的 middleware 放行 |
 | `ai/otelmodel`、`ai/aitest` 放在 `ai` 下 | 放置規則：只用 `ai` module 的服務（LLM Proxy）不裝框架也能追蹤與測試 |
 | provider adapter 用官方 SDK（沒有官方 Go SDK 的協定例外） | 不自行維護 HTTP/SSE 協定；SDK 會讀環境變數時，adapter 明確給每個設定，金鑰不會交給別的 provider |
