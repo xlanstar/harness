@@ -26,13 +26,13 @@ type Hub struct {
 
 	done chan struct{} // closed by Close
 
-	mu      sync.Mutex
-	subs    map[*subscriber]struct{}
-	reply   []*partText   // the reply in progress, for Subscribe
-	tools   []agent.Event // the latest EventToolUpdate of each running call, for Subscribe
-	closed  bool
-	final   agent.Event
-	dropped int64
+	mu       sync.Mutex
+	subs     map[*subscriber]struct{}
+	reply    []*partText   // the reply in progress, for Subscribe
+	tools    []agent.Event // the latest EventToolUpdate of each running call, for Subscribe
+	isClosed bool
+	final    agent.Event
+	dropped  int64
 }
 
 // partText is the text of one part of the reply in progress. A Builder:
@@ -101,7 +101,7 @@ func NewHub(buffer int) *Hub {
 func (h *Hub) Publish(ev agent.Event) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.isClosed {
 		return false
 	}
 	switch ev.Kind {
@@ -116,18 +116,18 @@ func (h *Hub) Publish(ev agent.Event) bool {
 	case agent.EventDone:
 		h.tools = nil
 	}
-	all := true
+	isSentToAll := true
 	for s := range h.subs {
 		// Only senders holding mu fill the channel, so this check makes the
 		// send below never block. The last slot is kept for Close's final.
 		if len(s.ch) >= h.buffer {
 			h.dropped++
-			all = false
+			isSentToAll = false
 			continue
 		}
 		s.ch <- ev
 	}
-	return all
+	return isSentToAll
 }
 
 func (h *Hub) addDelta(ev agent.Event) {
@@ -174,7 +174,7 @@ func (h *Hub) SubscribeSnapshot() (snapshot Snapshot, events <-chan agent.Event,
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	snapshot = h.snapshotLocked()
-	if h.closed {
+	if h.isClosed {
 		ch := make(chan agent.Event, 1)
 		ch <- h.final
 		close(ch)
@@ -217,10 +217,10 @@ func (h *Hub) unsubscribe(s *subscriber) {
 func (h *Hub) Close(final agent.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.isClosed {
 		return
 	}
-	h.closed = true
+	h.isClosed = true
 	h.final = final
 	close(h.done)
 	for s := range h.subs {
@@ -240,7 +240,7 @@ func (h *Hub) Done() <-chan struct{} { return h.done }
 func (h *Hub) Final() (agent.Event, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.final, h.closed
+	return h.final, h.isClosed
 }
 
 // Dropped returns the number of events subscribers missed because their

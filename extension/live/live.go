@@ -209,7 +209,7 @@ func (s *stream) observe(_ context.Context, ev agent.Event) {
 
 func (s *stream) addText(ev agent.Event) {
 	n := len(s.pending)
-	if n > 0 && sameTextStream(s.pending[n-1], ev) {
+	if n > 0 && isSameTextStream(s.pending[n-1], ev) {
 		if s.joined.Len() == 0 {
 			s.joined.WriteString(s.pending[n-1].Text)
 		}
@@ -234,7 +234,7 @@ func (s *stream) endJoin() {
 	}
 }
 
-func sameTextStream(a, b agent.Event) bool {
+func isSameTextStream(a, b agent.Event) bool {
 	return a.Kind == agent.EventTextDelta && a.Iteration == b.Iteration && a.Part == b.Part &&
 		a.Thinking == b.Thinking && a.Redacted == b.Redacted
 }
