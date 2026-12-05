@@ -1047,7 +1047,7 @@ func (l *ledger) add(rec record, s span, now time.Time) {
 }
 
 func (l *ledger) expire(now time.Time) {
-	expired := 0
+	var expired int
 	for expired < len(l.order) && now.Sub(l.order[expired].time) >= replayWindow {
 		delete(l.answers, l.order[expired].key)
 		expired++
@@ -1433,8 +1433,8 @@ func (l *lineReader) edit(keys *bufio.Reader, prompt string) (string, error) {
 	}
 	defer l.restore()
 	var line []rune
-	row := 0
-	isDrawn := false
+	var row int
+	var isDrawn bool
 	for {
 		// A paste arrives in one read: draw once it is all in, not per key.
 		if !isDrawn && keys.Buffered() == 0 {
@@ -1518,7 +1518,7 @@ func (l *lineReader) draw(prompt string, line []rune, row int) int {
 // start of a row cols columns wide. A character that does not fit wraps
 // whole, and the cursor stays on a full row until the next character.
 func cursorRow(s string, cols int) int {
-	row, col := 0, 0
+	var row, col int
 	for _, r := range s {
 		w := runeWidth(r)
 		if col > 0 && col+w > cols {

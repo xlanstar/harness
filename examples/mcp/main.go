@@ -645,7 +645,7 @@ func prettyArgs(args json.RawMessage) string {
 // headLines returns the first n (> 0) lines of s and how many lines follow
 // them, without splitting the rest of s.
 func headLines(s string, n int) (head string, more int) {
-	end := 0
+	var end int
 	for range n {
 		i := strings.IndexByte(s[end:], '\n')
 		if i < 0 {
@@ -696,7 +696,7 @@ func (t *term) show(ev agent.Event) {
 // 32 KiB tool result costs no more than the line printed for it.
 func oneLine(s string, limit int) string {
 	var b strings.Builder
-	runesWritten := 0
+	var runesWritten int
 	for field := range strings.FieldsSeq(s) {
 		if runesWritten > 0 {
 			if runesWritten == limit {
@@ -833,8 +833,8 @@ func (l *lineReader) edit(keys *bufio.Reader, prompt string) (string, error) {
 	}
 	defer l.restore()
 	var line []rune
-	row := 0
-	isDrawn := false
+	var row int
+	var isDrawn bool
 	for {
 		// A paste arrives in one read: draw once it is all in, not per key.
 		if !isDrawn && keys.Buffered() == 0 {
@@ -918,7 +918,7 @@ func (l *lineReader) draw(prompt string, line []rune, row int) int {
 // start of a row cols columns wide. A character that does not fit wraps
 // whole, and the cursor stays on a full row until the next character.
 func cursorRow(s string, cols int) int {
-	row, col := 0, 0
+	var row, col int
 	for _, r := range s {
 		w := runeWidth(r)
 		if col > 0 && col+w > cols {

@@ -247,7 +247,7 @@ func (c *console) sendInput() {
 		c.printLocked("error: " + err.Error())
 		return
 	}
-	note := ""
+	var note string
 	if c.isRunning.Load() {
 		note = "   (waiting: follow-up)"
 	}
@@ -277,7 +277,7 @@ func (c *console) steerFirst() {
 func (c *console) turn(ctx context.Context, sess *session.Session) error {
 	c.isRunning.Store(true)
 	defer c.isRunning.Store(false)
-	isInRun := false
+	var isInRun bool
 	// A message written between Runs starts a turn as it was typed; only
 	// those entering a Run show where they entered.
 	showEntered := func(msgs []steer.Message) {
@@ -414,7 +414,7 @@ func (c *console) columns() int {
 // start of a row cols columns wide. A character that does not fit wraps
 // whole, and the cursor stays on a full row until the next character.
 func cursorRow(s string, cols int) int {
-	row, col := 0, 0
+	var row, col int
 	for _, r := range s {
 		w := runeWidth(r)
 		if col > 0 && col+w > cols {
