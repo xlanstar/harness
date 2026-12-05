@@ -214,7 +214,7 @@ func TestStepFrom(t *testing.T) {
 	}
 }
 
-func TestLoopStandalone(t *testing.T) {
+func TestLoop_Run(t *testing.T) {
 	m := aitest.Script(aitest.Calls("", aitest.Call("c1", "add", `{"a":1}`)), aitest.Reply("two"))
 	m.ByCall = true // the hooks send an empty request every time
 	h := &hooks{model: m.Stream}

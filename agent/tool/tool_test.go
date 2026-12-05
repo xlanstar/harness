@@ -104,7 +104,7 @@ func TestOpenInputs(t *testing.T) {
 	}
 }
 
-func TestCall(t *testing.T) {
+func TestTyped_Call(t *testing.T) {
 	ctx := context.Background()
 	type in struct {
 		N int `json:"n"`
