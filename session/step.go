@@ -92,9 +92,10 @@ type Store interface {
 	// means the last step written. An empty store returns an empty path. An
 	// unknown head returns an error wrapping ErrUnknownStep.
 	Path(ctx context.Context, head string) ([]Step, error)
-	// Append writes s. It is idempotent by s.ID. An unknown s.ParentID
-	// returns an error wrapping ErrUnknownStep, and s is not written.
-	Append(ctx context.Context, s Step) error
+	// Append writes step. It is idempotent by step.ID. An unknown
+	// step.ParentID returns an error wrapping ErrUnknownStep, and step is
+	// not written.
+	Append(ctx context.Context, step Step) error
 	// Child returns the independent (linear) namespace, used by sub-agents.
 	Child(namespace string) Store
 }

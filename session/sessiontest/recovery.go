@@ -31,7 +31,7 @@ type CrashStore struct {
 }
 
 // Append implements session.Store.
-func (c *CrashStore) Append(ctx context.Context, s session.Step) error {
+func (c *CrashStore) Append(ctx context.Context, step session.Step) error {
 	c.mu.Lock()
 	if c.appended >= c.Limit {
 		c.mu.Unlock()
@@ -39,7 +39,7 @@ func (c *CrashStore) Append(ctx context.Context, s session.Step) error {
 	}
 	c.appended++
 	c.mu.Unlock()
-	return c.Store.Append(ctx, s)
+	return c.Store.Append(ctx, step)
 }
 
 // Scenario is a reproducible conversation for CheckRecovery.
@@ -147,8 +147,8 @@ func CheckRecovery(t testing.TB, sc Scenario) {
 	ctx := context.Background()
 	newSeededStore := func() *memstore.Store {
 		st := memstore.New()
-		for _, s := range sc.Seed {
-			if err := st.Append(ctx, s); err != nil {
+		for _, step := range sc.Seed {
+			if err := st.Append(ctx, step); err != nil {
 				t.Fatalf("seed: %v", err)
 			}
 		}
