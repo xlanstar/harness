@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	. "github.com/xlanstar/harness/agent"
@@ -268,6 +270,244 @@ func TestStepFrom(t *testing.T) {
 	info := StepInfo{StepID: "s1", CallID: "c1", Purpose: "compact"}
 	if got := StepFrom(WithStep(t.Context(), info)); got != info {
 		t.Errorf("StepFrom(WithStep(%+v)) = %+v", info, got)
+	}
+}
+
+// eventLog records the events of a batch, which may come from parallel calls.
+type eventLog struct {
+	mu     sync.Mutex
+	events []Event
+}
+
+func (l *eventLog) emit(e Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, e)
+}
+
+func (l *eventLog) ofKind(kind EventKind) []Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []Event
+	for _, e := range l.events {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// runCalls runs one batch of calls and returns their results.
+func runCalls(t *testing.T, exec *Executor, log *eventLog, calls ...BatchCall) []ToolResult {
+	t.Helper()
+	var parts []ai.Part
+	for _, bc := range calls {
+		parts = append(parts, ai.Part{Type: ai.PartToolCall, ToolCall: &bc.Call})
+	}
+	batch := Batch{Assistant: ai.Message{Role: ai.RoleAssistant, Content: parts}, AssistantID: "a", Calls: calls}
+	env := BatchEnv{
+		Commit: func(context.Context, Fact) (string, error) { return "s", nil },
+		Emit:   log.emit,
+	}
+	it, _, err := exec.RunBatch(t.Context(), batch, env)
+	if err != nil || len(it.Results) != len(calls) {
+		t.Fatalf("RunBatch = %+v, %v", it, err)
+	}
+	return it.Results
+}
+
+func resumeText(ctx context.Context) string {
+	payload, ok := ResumeFrom(ctx)
+	if !ok {
+		return "none"
+	}
+	return string(payload)
+}
+
+// innerTool reports the step info and Resume payload a nested call sees.
+func innerTool() funcTool {
+	return funcTool{spec: ToolSpec{Name: "inner"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+		return TextResult(fmt.Sprintf("%+v resume=%s", StepFrom(ctx), resumeText(ctx)))
+	}}
+}
+
+// TestWithStep_insideToolCall pins that WithStep inside a tool call, as
+// session.AuxModel does, replaces only the step info: the call's Resume
+// payload, Progress and nested calls still work.
+func TestWithStep_insideToolCall(t *testing.T) {
+	auxStep := StepInfo{StepID: "aux", Purpose: "summary"}
+	outer := funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+		auxCtx := WithStep(ctx, auxStep)
+		if got := StepFrom(auxCtx); got != auxStep {
+			return ErrorResult(fmt.Sprintf("StepFrom = %+v", got))
+		}
+		if payload, ok := ResumeFrom(auxCtx); !ok || string(payload) != `"yes"` {
+			return ErrorResult(fmt.Sprintf("ResumeFrom = %s, %v", payload, ok))
+		}
+		if got := len(CallableTools(auxCtx)); got != 2 {
+			return ErrorResult(fmt.Sprintf("CallableTools = %d tools", got))
+		}
+		Progress(auxCtx, TextResult("half"))
+		nested := ExecuteTool(auxCtx, "inner", nil)
+		return TextResult(fmt.Sprintf("%s | %+v", nested.Text(), StepFrom(ctx)))
+	}}
+	exec, err := NewExecutor([]Tool{outer, innerTool()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log eventLog
+	results := runCalls(t, exec, &log, BatchCall{
+		Call:   ai.ToolCall{ID: "c1", Name: "outer", Args: json.RawMessage(`{}`)},
+		Status: CallResumed, Layer: LayerTool, Payload: json.RawMessage(`"yes"`),
+	})
+	const expected = "{StepID:aux CallID:c1/1 Purpose:} resume=none | {StepID:s CallID:c1 Purpose:}"
+	if got := results[0].Text(); got != expected {
+		t.Errorf("result = %q, want %q", got, expected)
+	}
+	updates := log.ofKind(EventToolUpdate)
+	if len(updates) != 1 || updates[0].Tool != "outer" || updates[0].CallID != "c1" ||
+		updates[0].Result.Text() != "half" {
+		t.Errorf("updates = %+v", updates)
+	}
+}
+
+// TestWithStep_outsideToolCall pins that WithStep does not make a call:
+// nothing else is read from ctx.
+func TestWithStep_outsideToolCall(t *testing.T) {
+	ctx := WithStep(t.Context(), StepInfo{StepID: "s1", CallID: "c1"})
+	if payload, ok := ResumeFrom(ctx); ok {
+		t.Errorf("ResumeFrom = %s, want none", payload)
+	}
+	if got := CallableTools(ctx); got != nil {
+		t.Errorf("CallableTools = %+v, want nil", got)
+	}
+	if got := ExecuteTool(ctx, "any", nil); !got.IsError || got.Text() != "ExecuteTool called outside a tool call" {
+		t.Errorf("ExecuteTool = %+v", got)
+	}
+	Progress(ctx, TextResult("ignored"))
+}
+
+// TestResumeFrom pins that only the layer that suspended sees the payload:
+// the gate it names but not the gates after it or the tool, and a resumed
+// tool but not its nested calls or their gates.
+func TestResumeFrom(t *testing.T) {
+	gateLog := &eventLog{}
+	gate := func(name string) NamedGate {
+		return NamedGate{Name: name, Fn: func(ctx context.Context, call Call) Verdict {
+			gateLog.emit(Event{Kind: EventKind(name), CallID: call.ID, Text: resumeText(ctx)})
+			return Allow()
+		}}
+	}
+	outer := funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+		nested := ExecuteTool(ctx, "inner", nil)
+		return TextResult(fmt.Sprintf("%s | resume=%s", nested.Text(), resumeText(ctx)))
+	}}
+	exec, err := NewExecutor([]Tool{outer, innerTool()}, []NamedGate{gate("g1"), gate("g2")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, layer string
+		expected    string
+		gates       []string // "gate call:payload" in order
+	}{
+		{
+			name:     "gate",
+			layer:    "g1",
+			expected: "{StepID:s CallID:c1/1 Purpose:} resume=none | resume=none",
+			gates:    []string{`g1 c1:"p"`, "g2 c1:none", "g1 c1/1:none", "g2 c1/1:none"},
+		},
+		{
+			name:     "tool",
+			layer:    LayerTool,
+			expected: `{StepID:s CallID:c1/1 Purpose:} resume=none | resume="p"`,
+			gates:    []string{"g1 c1/1:none", "g2 c1/1:none"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gateLog = &eventLog{}
+			results := runCalls(t, exec, &eventLog{}, BatchCall{
+				Call:   ai.ToolCall{ID: "c1", Name: "outer", Args: json.RawMessage(`{}`)},
+				Status: CallResumed, Layer: tt.layer, Payload: json.RawMessage(`"p"`),
+			})
+			if got := results[0].Text(); got != tt.expected {
+				t.Errorf("result = %q, want %q", got, tt.expected)
+			}
+			var gates []string
+			for _, e := range gateLog.events {
+				gates = append(gates, fmt.Sprintf("%s %s:%s", e.Kind, e.CallID, e.Text))
+			}
+			if !slices.Equal(gates, tt.gates) {
+				t.Errorf("gates saw %q, want %q", gates, tt.gates)
+			}
+		})
+	}
+}
+
+// TestWithEmitter_insideToolCall pins that WithEmitter inside a tool call
+// redirects only the events of that ctx, and keeps its step info.
+func TestWithEmitter_insideToolCall(t *testing.T) {
+	var redirected eventLog
+	outer := funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+		emitCtx := WithEmitter(ctx, redirected.emit)
+		Progress(emitCtx, TextResult("mine"))
+		nested := ExecuteTool(emitCtx, "inner", nil)
+		Progress(ctx, TextResult("batch"))
+		return TextResult(fmt.Sprintf("%s | %+v", nested.Text(), StepFrom(emitCtx)))
+	}}
+	exec, err := NewExecutor([]Tool{outer, innerTool()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log eventLog
+	results := runCalls(t, exec, &log, BatchCall{Call: ai.ToolCall{ID: "c1", Name: "outer", Args: json.RawMessage(`{}`)}})
+	const expected = "{StepID:s CallID:c1/1 Purpose:} resume=none | {StepID:s CallID:c1 Purpose:}"
+	if got := results[0].Text(); got != expected {
+		t.Errorf("result = %q, want %q", got, expected)
+	}
+	var kinds []string
+	for _, e := range redirected.events {
+		kinds = append(kinds, fmt.Sprintf("%s %s<%s", e.Kind, e.CallID, e.ParentCallID))
+	}
+	if expected := []string{"tool_update c1<", "tool_start c1/1<c1", "tool_done c1/1<c1"}; !slices.Equal(kinds, expected) {
+		t.Errorf("redirected events = %q, want %q", kinds, expected)
+	}
+	if updates := log.ofKind(EventToolUpdate); len(updates) != 1 || updates[0].Result.Text() != "batch" {
+		t.Errorf("batch updates = %+v", updates)
+	}
+	if nested := log.ofKind(EventToolStart); len(nested) != 1 || nested[0].CallID != "c1" {
+		t.Errorf("batch tool starts = %+v", nested)
+	}
+}
+
+// TestExecuteTool_parallelCalls runs parallel calls that share the batch
+// ctx and derive their own from it; run with -race.
+func TestExecuteTool_parallelCalls(t *testing.T) {
+	outer := funcTool{
+		spec: ToolSpec{Name: "outer", Annotations: Annotations{ReadOnly: true}},
+		fn: func(ctx context.Context, _ json.RawMessage) Result {
+			callID := StepFrom(ctx).CallID
+			ctx = WithStep(WithEmitter(ctx, func(Event) {}), StepInfo{StepID: "aux-" + callID})
+			nested := ExecuteTool(ctx, "inner", nil)
+			return TextResult(callID + ": " + nested.Text())
+		},
+	}
+	inner := innerTool()
+	inner.spec.Annotations.ReadOnly = true
+	exec, err := NewExecutor([]Tool{outer, inner}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []BatchCall
+	for i := range 8 {
+		calls = append(calls, BatchCall{Call: ai.ToolCall{ID: fmt.Sprint("c", i), Name: "outer", Args: json.RawMessage(`{}`)}})
+	}
+	for i, r := range runCalls(t, exec, &eventLog{}, calls...) {
+		expected := fmt.Sprintf("c%d: {StepID:aux-c%d CallID:c%d/1 Purpose:} resume=none", i, i, i)
+		if got := r.Text(); got != expected {
+			t.Errorf("result %d = %q, want %q", i, got, expected)
+		}
 	}
 }
 

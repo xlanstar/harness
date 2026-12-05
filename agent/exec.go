@@ -615,10 +615,10 @@ func (e *Executor) invoke(ctx context.Context, s *slot, emit func(Event), maxPar
 	guard := &emitGuard{sink: emit}
 	defer guard.close()
 	scope := newCallScope(e, s.bc.Call.Name, s.bc.Call.ID, "", maxParallel)
-	callCtx := WithStep(ctx, StepInfo{StepID: s.startedID, CallID: s.bc.Call.ID})
-	callCtx = withResume(callCtx, s.resume)
-	callCtx = context.WithValue(callCtx, scopeKey{}, scope)
-	callCtx = WithEmitter(callCtx, guard.emit)
+	values := callValuesFrom(ctx)
+	values.step = StepInfo{StepID: s.startedID, CallID: s.bc.Call.ID}
+	values.resume, values.scope, values.emit = s.resume, scope, guard.emit
+	callCtx := withCallValues(ctx, values)
 
 	guard.emit(Event{Kind: EventToolStart, Tool: scope.name, CallID: scope.callID, Args: s.args})
 	startedAt := time.Now()
@@ -678,8 +678,10 @@ func (e *Executor) runNested(ctx context.Context, parent *callScope, name string
 	}
 	defer release()
 	scope := newCallScope(e, name, callID, parent.callID, parent.maxParallel)
-	nestedCtx := WithStep(ctx, StepInfo{StepID: StepFrom(ctx).StepID, CallID: callID})
-	nestedCtx = context.WithValue(nestedCtx, scopeKey{}, scope)
+	values := callValuesFrom(ctx)
+	values.step = StepInfo{StepID: values.step.StepID, CallID: callID}
+	values.scope = scope
+	nestedCtx := withCallValues(ctx, values)
 	emit(Event{Kind: EventToolStart, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args})
 	startedAt := time.Now()
 	res := e.safeRun(nestedCtx, Call{ID: callID, Name: name, Args: args, Spec: spec})

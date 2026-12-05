@@ -274,13 +274,18 @@ func accumulate(ctx context.Context, prepared Prepared, acc *ai.Accumulator, emi
 			err = fmt.Errorf("model panicked: %v", r)
 		}
 	}()
-	isRedacted := map[int]bool{} // by chunk index: only some chunks of a part may carry the flag
+	// By chunk index: only some chunks of a part may carry the flag. Nil
+	// until one does, which most streams never do.
+	var isRedacted map[int]bool
 	for chunk, streamErr := range prepared.Model(ctx, prepared.Request) {
 		if streamErr != nil {
 			return streamErr
 		}
 		acc.Add(chunk)
 		if chunk.Redacted {
+			if isRedacted == nil {
+				isRedacted = map[int]bool{}
+			}
 			isRedacted[chunk.Index] = true
 		}
 		if chunk.Text == "" {

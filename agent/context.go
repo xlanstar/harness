@@ -23,38 +23,58 @@ type StepInfo struct {
 	Purpose string
 }
 
-type (
-	stepKey   struct{}
-	resumeKey struct{}
-	emitKey   struct{}
-	scopeKey  struct{}
-)
+// callValuesKey keys the values a model or tool call reads from its ctx,
+// kept together so that starting a call adds one layer to ctx, not one per
+// value.
+type callValuesKey struct{}
+
+// callValues is never modified once stored: each setter stores a changed
+// copy, so every field follows its innermost setter and parallel calls can
+// share the parent ctx.
+type callValues struct {
+	step   StepInfo
+	resume *resumePayload
+	scope  *callScope
+	emit   func(Event)
+}
+
+func callValuesFrom(ctx context.Context) callValues {
+	v, _ := ctx.Value(callValuesKey{}).(callValues)
+	return v
+}
+
+func withCallValues(ctx context.Context, v callValues) context.Context {
+	return context.WithValue(ctx, callValuesKey{}, v)
+}
 
 // WithStep returns ctx carrying info for StepFrom.
 func WithStep(ctx context.Context, info StepInfo) context.Context {
-	return context.WithValue(ctx, stepKey{}, info)
+	v := callValuesFrom(ctx)
+	v.step = info
+	return withCallValues(ctx, v)
 }
 
 // StepFrom returns the step info of ctx; zero outside a model or tool call.
 func StepFrom(ctx context.Context) StepInfo {
-	info, _ := ctx.Value(stepKey{}).(StepInfo)
-	return info
+	return callValuesFrom(ctx).step
 }
 
 type resumePayload struct{ payload json.RawMessage }
 
 // withResume sets the Resume payload the layer sees; nil hides an outer one.
 func withResume(ctx context.Context, resume *resumePayload) context.Context {
-	if resume == nil && ctx.Value(resumeKey{}) == nil {
+	v := callValuesFrom(ctx)
+	if resume == nil && v.resume == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, resumeKey{}, resume)
+	v.resume = resume
+	return withCallValues(ctx, v)
 }
 
 // ResumeFrom returns the payload of the Resume that re-entered the layer
 // that suspended. Only that layer sees it.
 func ResumeFrom(ctx context.Context) (json.RawMessage, bool) {
-	resume, _ := ctx.Value(resumeKey{}).(*resumePayload)
+	resume := callValuesFrom(ctx).resume
 	if resume == nil {
 		return nil, false
 	}
@@ -63,11 +83,13 @@ func ResumeFrom(ctx context.Context) (json.RawMessage, bool) {
 
 // WithEmitter returns ctx whose Progress and nested calls emit to fn.
 func WithEmitter(ctx context.Context, fn func(Event)) context.Context {
-	return context.WithValue(ctx, emitKey{}, fn)
+	v := callValuesFrom(ctx)
+	v.emit = fn
+	return withCallValues(ctx, v)
 }
 
 func emitterFrom(ctx context.Context) func(Event) {
-	fn, _ := ctx.Value(emitKey{}).(func(Event))
+	fn := callValuesFrom(ctx).emit
 	if fn == nil {
 		return func(Event) {}
 	}
@@ -149,8 +171,7 @@ func (s *callScope) nextID() string {
 }
 
 func scopeFrom(ctx context.Context) *callScope {
-	scope, _ := ctx.Value(scopeKey{}).(*callScope)
-	return scope
+	return callValuesFrom(ctx).scope
 }
 
 // CallableTools returns the specs of the tools ExecuteTool can call from
