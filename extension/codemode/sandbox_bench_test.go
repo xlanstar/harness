@@ -20,10 +20,10 @@ import (
 // measures the nested call path: validation, gates, locking and settling.
 func BenchmarkScriptCalls(b *testing.B) {
 	const calls = 1000
-	for _, readOnly := range []bool{true, false} {
-		b.Run(fmt.Sprintf("readOnly=%t", readOnly), func(b *testing.B) {
+	for _, isReadOnly := range []bool{true, false} {
+		b.Run(fmt.Sprintf("readOnly=%t", isReadOnly), func(b *testing.B) {
 			echo := Echo("echo")
-			echo.ToolSpec.Annotations = agent.Annotations{ReadOnly: readOnly}
+			echo.ToolSpec.Annotations = agent.Annotations{ReadOnly: isReadOnly}
 			script := fmt.Sprintf(`const all = [];
 for (let i = 0; i < %d; i++) all.push(tools.echo({text: "x"}));
 await Promise.all(all); return "done";`, calls)

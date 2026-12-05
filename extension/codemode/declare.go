@@ -261,10 +261,10 @@ func (r *renderer) objectType(s map[string]any, indent string) string {
 		}
 	}
 	names := slices.Sorted(maps.Keys(props))
-	multiline := slices.ContainsFunc(names, func(n string) bool { return descriptionOf(props[n]) != "" })
+	isMultiline := slices.ContainsFunc(names, func(n string) bool { return descriptionOf(props[n]) != "" })
 	inner := indent + "  "
 	memberIndent := indent
-	if multiline {
+	if isMultiline {
 		memberIndent = inner
 	}
 	member := func(n string) string {
@@ -277,7 +277,7 @@ func (r *renderer) objectType(s map[string]any, indent string) string {
 		}
 		return key + ": " + r.typeOf(props[n], memberIndent) + ";"
 	}
-	if !multiline {
+	if !isMultiline {
 		parts := make([]string, len(names))
 		for i, n := range names {
 			parts[i] = member(n)

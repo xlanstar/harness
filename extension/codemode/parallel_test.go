@@ -41,22 +41,22 @@ func storeMax(v *atomic.Int64, n int64) {
 // one at a time, a call that is not ReadOnly alone, ReadOnly ones together.
 func TestNestedParallelism(t *testing.T) {
 	var all, readers, gates concurrency
-	var overlapped atomic.Bool // a writer ran with another call
-	tool := func(name string, readOnly bool) Tool {
+	var hasOverlapped atomic.Bool // a writer ran with another call
+	tool := func(name string, isReadOnly bool) Tool {
 		return Tool{
-			ToolSpec: agent.ToolSpec{Name: name, Annotations: agent.Annotations{ReadOnly: readOnly}},
+			ToolSpec: agent.ToolSpec{Name: name, Annotations: agent.Annotations{ReadOnly: isReadOnly}},
 			Fn: func(context.Context, json.RawMessage) agent.Result {
-				if n := all.enter(); !readOnly && n > 1 {
-					overlapped.Store(true)
+				if n := all.enter(); !isReadOnly && n > 1 {
+					hasOverlapped.Store(true)
 				}
 				defer all.exit()
-				if readOnly {
+				if isReadOnly {
 					readers.enter()
 					defer readers.exit()
 				}
 				time.Sleep(20 * time.Millisecond)
-				if !readOnly && all.cur.Load() > 1 {
-					overlapped.Store(true)
+				if !isReadOnly && all.cur.Load() > 1 {
+					hasOverlapped.Store(true)
 				}
 				return agent.TextResult("ok")
 			},
@@ -82,7 +82,7 @@ func TestNestedParallelism(t *testing.T) {
 	if got := result(t, sess, 0).Text(); !strings.HasSuffix(got, "\ndone") {
 		t.Fatalf("result = %q", got)
 	}
-	if overlapped.Load() {
+	if hasOverlapped.Load() {
 		t.Error("a call that is not ReadOnly ran together with another")
 	}
 	if n := gates.max.Load(); n != 1 {

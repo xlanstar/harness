@@ -211,7 +211,7 @@ func (s *sandbox) execute(ctx context.Context, code string) (goja.Value, error) 
 // result: exit() ends it successfully.
 func (s *sandbox) interruptResult(err error) (goja.Value, error) {
 	if interrupted, ok := errors.AsType[*goja.InterruptedError](err); ok {
-		if _, exit := interrupted.Value().(exitSignal); exit {
+		if _, isExit := interrupted.Value().(exitSignal); isExit {
 			return nil, nil
 		}
 		if cause, ok := interrupted.Value().(error); ok {
@@ -545,8 +545,8 @@ func parseDataURL(u string) (mime, data string) {
 	if !ok {
 		return "", ""
 	}
-	mime, b64 := strings.CutSuffix(head, ";base64")
-	if !b64 {
+	mime, isBase64 := strings.CutSuffix(head, ";base64")
+	if !isBase64 {
 		return "", ""
 	}
 	return mime, data
