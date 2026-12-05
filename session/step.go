@@ -171,9 +171,9 @@ type Loadout struct {
 	Disabled []string      `json:"disabled,omitempty"` // declared but not callable
 }
 
-// Callable reports whether the model may call the tool: it is declared and
+// IsCallable reports whether the model may call the tool: it is declared and
 // not disabled.
-func (l Loadout) Callable(name string) bool {
+func (l Loadout) IsCallable(name string) bool {
 	if slices.Contains(l.Disabled, name) {
 		return false
 	}

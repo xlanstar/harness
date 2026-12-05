@@ -417,7 +417,7 @@ func (q *Queue) Delivered(st session.State) []Message {
 	defer q.mu.Unlock()
 	var delivered []Message
 	q.inflight = slices.DeleteFunc(q.inflight, func(m Message) bool {
-		if st.Sent(m.ID) {
+		if st.IsSent(m.ID) {
 			delivered = append(delivered, m)
 			return true
 		}

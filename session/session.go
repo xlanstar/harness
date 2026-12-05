@@ -224,7 +224,7 @@ func (s *Session) Do(ctx context.Context, cmd Command) error {
 // re-apply it.
 func (s *Session) isSendBlockedByResume(send Send) bool {
 	st := s.State()
-	if st.Sent(send.ID) {
+	if st.IsSent(send.ID) {
 		return false
 	}
 	isWaiting := func(pending PendingCall) bool { return !pending.Resumed }

@@ -396,7 +396,7 @@ func stepOf(fact agent.Fact) (StepKind, any, error) {
 // isToolCallable is true only for tools declared to the model and not
 // disabled since: the model may not call what it was not shown.
 func (r *runner) isToolCallable(name string) bool {
-	return r.session.State().Loadout().Callable(name)
+	return r.session.State().Loadout().IsCallable(name)
 }
 
 type parentScopeKey struct{}

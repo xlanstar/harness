@@ -90,7 +90,7 @@ func TestSteerAndFollowUp(t *testing.T) {
 	}
 }
 
-func TestStateSent(t *testing.T) {
+func TestStateIsSent(t *testing.T) {
 	handle := ext(func(b *session.Builder) error {
 		b.OnInput(func(_ context.Context, in session.Input) session.InputAction {
 			return session.InputAction{Handled: in.Msg.Text() == "/cmd"}
@@ -100,11 +100,11 @@ func TestStateSent(t *testing.T) {
 	sess := open(t, memstore.New(), model(Script()), handle)
 	do(t, sess, send("u", "hi"), send("h", "/cmd"), session.Send{Msg: ai.UserText("no id")})
 	st := sess.State()
-	if !st.Sent("u") {
-		t.Fatal("Sent(u) = false")
+	if !st.IsSent("u") {
+		t.Fatal("IsSent(u) = false")
 	}
-	if st.Sent("h") || st.Sent("other") || st.Sent("") {
-		t.Fatal("Sent reports a message that was not written")
+	if st.IsSent("h") || st.IsSent("other") || st.IsSent("") {
+		t.Fatal("IsSent reports a message that was not written")
 	}
 }
 

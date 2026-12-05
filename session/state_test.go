@@ -407,7 +407,7 @@ func TestDisabledToolKeepsDeclaration(t *testing.T) {
 	if toolNames(reqs[1].Tools) != toolNames(reqs[0].Tools) {
 		t.Fatalf("tools changed: %s -> %s", toolNames(reqs[0].Tools), toolNames(reqs[1].Tools))
 	}
-	if loadout := sess.State().Loadout(); loadout.Callable("echo") || !loadout.Callable("other") {
+	if loadout := sess.State().Loadout(); loadout.IsCallable("echo") || !loadout.IsCallable("other") {
 		t.Fatalf("loadout = %+v", loadout)
 	}
 	// The call to the disabled tool is rejected.
@@ -420,7 +420,7 @@ func TestDisabledToolKeepsDeclaration(t *testing.T) {
 	do(t, sess, session.SetTools{Enable: []string{"echo"}}, send("u3", "three"))
 	drain(t, sess)
 	req := m.Requests()[3]
-	if toolNames(req.Tools) != "echo,other" || !sess.State().Loadout().Callable("echo") {
+	if toolNames(req.Tools) != "echo,other" || !sess.State().Loadout().IsCallable("echo") {
 		t.Fatalf("tools = %s", toolNames(req.Tools))
 	}
 	if got := req.Messages[len(req.Messages)-1].Text(); got != `[tool "echo" is available again]` {
@@ -475,7 +475,7 @@ func TestRecoveryEquivalenceWithDisabledTool(t *testing.T) {
 			)
 			once := ext(func(b *session.Builder) error {
 				b.AfterIteration(func(ctx context.Context, it session.Iteration) []session.Command {
-					if it.Called("echo") && session.StateFrom(ctx).Loadout().Callable("echo") {
+					if it.Called("echo") && session.StateFrom(ctx).Loadout().IsCallable("echo") {
 						return []session.Command{session.SetTools{Disable: []string{"echo"}}}
 					}
 					return nil
@@ -611,7 +611,7 @@ func TestTurnStats(t *testing.T) {
 	rm.ToolSpec.Annotations = agent.Annotations{Destructive: true}
 	followUp := ext(func(b *session.Builder) error {
 		b.BeforeSettle(func(_ context.Context, st session.State) []session.Command {
-			if st.LastUserText() != "third" || st.Sent("f") {
+			if st.LastUserText() != "third" || st.IsSent("f") {
 				return nil
 			}
 			return []session.Command{session.Send{ID: "f", Msg: ai.UserText("more"), Mode: session.FollowUp}}

@@ -188,7 +188,7 @@ func TestDoAbortWhileIdle(t *testing.T) {
 	}
 	// An Abort an OnInput hook attaches to an idle Send has no run to cancel.
 	do(t, sess, send("u", "go"))
-	if !sess.State().Sent("u") {
+	if !sess.State().IsSent("u") {
 		t.Fatal("the Send was not written")
 	}
 	if e := last(drain(t, sess)); e.Reason != agent.ReasonStop || e.Text != "hi" {
@@ -344,7 +344,7 @@ func TestSendWhileWaitingForResume(t *testing.T) {
 	if err := sess.Do(context.Background(), send("u2", "and then?")); !errors.Is(err, session.ErrPending) {
 		t.Fatalf("Send while a call waits = %v, want ErrPending", err)
 	}
-	if sess.State().Sent("u2") {
+	if sess.State().IsSent("u2") {
 		t.Fatal("the refused Send was written")
 	}
 	// Re-applied after a crash, a Send already written is still a no-op.
@@ -385,8 +385,8 @@ func TestFollowUpLeftWhenRunSuspends(t *testing.T) {
 	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended {
 		t.Fatalf("got %+v", e)
 	}
-	if st := sess.State(); !st.Sent("f") || len(st.Pending) != 1 {
-		t.Fatalf("the FollowUp left when the Run ended was lost: sent=%v pending=%+v", st.Sent("f"), st.Pending)
+	if st := sess.State(); !st.IsSent("f") || len(st.Pending) != 1 {
+		t.Fatalf("the FollowUp left when the Run ended was lost: sent=%v pending=%+v", st.IsSent("f"), st.Pending)
 	}
 }
 

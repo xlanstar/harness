@@ -141,9 +141,9 @@ func (s State) ToolCalls() []agent.BatchCall {
 // LastUserText returns the text of the last user message written by Send.
 func (s State) LastUserText() string { return s.lastUserText }
 
-// Sent reports whether a Send with this ID wrote its message on the Path.
+// IsSent reports whether a Send with this ID wrote its message on the Path.
 // A Send an OnInput hook handled wrote nothing, so it is not reported.
-func (s State) Sent(id string) bool { return id != "" && s.sendIDs[id] }
+func (s State) IsSent(id string) bool { return id != "" && s.sendIDs[id] }
 
 // Outcome returns how the last turn ended: the body of the last Settled
 // step, while Settled. It reports false when nothing is settled (no Settled

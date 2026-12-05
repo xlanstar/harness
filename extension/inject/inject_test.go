@@ -154,7 +154,7 @@ func TestDuringRun(t *testing.T) {
 func TestHookSendGetsNoContext(t *testing.T) {
 	followUp := ext(func(b *session.Builder) error {
 		b.BeforeSettle(func(_ context.Context, st session.State) []session.Command {
-			if st.Sent("hook") {
+			if st.IsSent("hook") {
 				return nil
 			}
 			return []session.Command{session.Send{ID: "hook", Msg: ai.UserText("from hook")}}
