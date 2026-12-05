@@ -79,7 +79,7 @@ func roles(msgs []ai.Message) string {
 }
 
 func countCompacted(evs []agent.Event) int {
-	n := 0
+	var n int
 	for _, e := range evs {
 		if e.Kind == agent.Compacted {
 			n++
@@ -550,7 +550,7 @@ func TestRecoveryEquivalenceWithPolicyRatios(t *testing.T) {
 	// Answer from the last message, not from how many replies the
 	// request holds: compaction removes replies.
 	next := func(req ai.ChatRequest) (ai.Message, error) {
-		n := 0
+		var n int
 		if last := req.Messages[len(req.Messages)-1]; last.Role == ai.RoleTool {
 			n, _ = strconv.Atoi(strings.TrimPrefix(last.ToolCallID, "c"))
 		}

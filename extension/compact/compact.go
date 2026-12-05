@@ -167,7 +167,7 @@ func (c Compactor) beforeModel(ctx context.Context, p session.ModelPoint) []sess
 	if len(st.Pending) > 0 {
 		return nil
 	}
-	window := 0
+	var window int
 	if info, ok := session.ModelInfoFrom(ctx); ok {
 		window = info.ContextWindow
 	}
@@ -207,7 +207,7 @@ func (c Compactor) Now(ctx context.Context, sess *session.Session, instructions 
 	if len(st.Pending) > 0 {
 		return session.ErrPending
 	}
-	window := 0
+	var window int
 	if info, ok := session.ModelInfoFrom(planCtx); ok {
 		window = info.ContextWindow
 	}
@@ -323,7 +323,8 @@ func helps(st session.State, summarized []session.ContextEntry, threshold int) b
 // from the end until keepTokens are covered, never starting on a tool
 // result.
 func keepRecentCut(entries []session.ContextEntry, keepTokens int) int {
-	cut, keptTokens := len(entries), 0
+	cut := len(entries)
+	var keptTokens int
 	for cut > 0 && keptTokens < keepTokens {
 		cut--
 		if !entries[cut].Omitted {

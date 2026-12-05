@@ -99,7 +99,7 @@ func parse(summary string, sections []Section) (preamble string, items map[strin
 	}
 	items = map[string][]string{}
 	var prose []string
-	title := ""
+	var title string
 	for line := range strings.Lines(summary) {
 		line = strings.TrimRight(line, "\r\n")
 		header, isHeader := sectionTitle(line)

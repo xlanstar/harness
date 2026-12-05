@@ -104,7 +104,7 @@ func firstRunes(s string, n int) (string, bool) {
 	if n <= 0 {
 		return s, false
 	}
-	count := 0
+	var count int
 	for i := range s {
 		if count == n {
 			return string([]rune(s[:i])), true
