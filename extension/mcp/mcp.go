@@ -280,7 +280,8 @@ func ToolName(server, tool string, taken func(string) bool) string {
 			name[i] = '_'
 		}
 	}
-	if len(name) <= maxToolNameLen && (taken == nil || !taken(string(name))) {
+	fits := len(name) <= maxToolNameLen
+	if fits && (taken == nil || !taken(string(name))) {
 		return string(name)
 	}
 	sum := sha256.Sum256([]byte(server + "\x00" + tool))
