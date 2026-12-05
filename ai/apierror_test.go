@@ -17,12 +17,12 @@ func TestAPIError_Error(t *testing.T) {
 		want string
 	}{
 		{
-			name: "with Err",
+			name: "with err",
 			err:  &ai.APIError{Provider: "anthropic", Status: 429, Message: "slow down", Err: sdkErr},
 			want: "anthropic: POST /v1/messages: 429 Too Many Requests",
 		},
 		{
-			name: "without Err",
+			name: "without err",
 			err:  &ai.APIError{Provider: "openai", Status: 429, Code: "rate_limit_exceeded", Message: "slow down"},
 			want: "openai: HTTP 429: rate_limit_exceeded: slow down",
 		},
