@@ -207,7 +207,11 @@ type BatchEnv struct {
 	Active    func(string) bool // tools the model may call; nil = all non-hidden
 	Iteration int
 	// MaxParallel limits the calls running at once, separately for the batch
-	// and for the nested calls of each call; 0 = unlimited.
+	// and for the nested calls of each call; 0 = unlimited. A call waiting
+	// for a slot has no ToolStarted yet, so after a crash it has not
+	// started. To record calls as started before they wait, leave it 0 and
+	// wait in a ToolMiddleware (design doc 9.2); either way ctx is checked
+	// before each ToolStarted (RunBatch).
 	MaxParallel int
 }
 
@@ -314,6 +318,15 @@ func (e *Executor) gateIndex(name string) int {
 // ones; isAborted reports that ctx was cancelled, so calls that did not
 // finish have aborted results. A non-nil err means a commit failed and the
 // caller must stop.
+//
+// Ready calls record ToolStarted in their original order, whether the batch
+// runs in parallel or sequentially, and a call whose ToolStarted is
+// recorded always goes on to WrapTool, even if ctx is cancelled meanwhile.
+// ctx is checked before each record, whether or not MaxParallel is set
+// (with it, also while the call waits for a slot): once a check finds ctx
+// cancelled, that call and the ready calls after it are not recorded, never
+// run, and get aborted results. A recovered call that already has a
+// ToolStarted is checked the same way but not recorded again.
 func (e *Executor) RunBatch(ctx context.Context, b Batch, env BatchEnv) (it Iteration, isAborted bool, err error) {
 	slots := newSlots(b.Calls)
 	emit := func(ev Event) {

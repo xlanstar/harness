@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	. "github.com/xlanstar/harness/agent"
 	"github.com/xlanstar/harness/ai"
@@ -399,6 +400,217 @@ func TestExecutor_RunBatch_index(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestExecutor_RunBatch_started pins that ready calls record ToolStarted in
+// their original order, with or without MaxParallel, and that ctx is checked
+// before each record whether or not there is a limit: cancelling it in the
+// Commit of the first ToolStarted lets that call run, and leaves the others
+// unrecorded with aborted results.
+func TestExecutor_RunBatch_started(t *testing.T) {
+	probe := func(ctx context.Context, _ json.RawMessage) Result {
+		return TextResult(fmt.Sprint("ran@", StepFrom(ctx).Index))
+	}
+	tools := []Tool{
+		funcTool{spec: ToolSpec{Name: "parallel", Parallel: true}, fn: probe},
+		funcTool{spec: ToolSpec{Name: "sequential"}, fn: probe},
+	}
+	exec, err := NewExecutor(tools, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aborted := AbortedResult().Text()
+	ran := []string{"ran@0", "ran@1", "ran@2", "ran@3"}
+	firstRan := []string{"ran@0", aborted, aborted, aborted}
+	tests := []struct {
+		name        string
+		tool        string
+		maxParallel int
+		isCancelled bool // in the Commit of the first ToolStarted
+		// expected
+		facts   string // S: ToolStarted, R: tool result; each followed by its Index
+		results []string
+	}{
+		{name: "parallel unlimited", tool: "parallel", facts: "S0 S1 S2 S3 R0 R1 R2 R3", results: ran},
+		{
+			name:        "parallel limited",
+			tool:        "parallel",
+			maxParallel: 2,
+			facts:       "S0 S1 S2 S3 R0 R1 R2 R3",
+			results:     ran,
+		},
+		{name: "sequential", tool: "sequential", facts: "S0 R0 S1 R1 S2 R2 S3 R3", results: ran},
+		{
+			name:        "parallel unlimited cancelled",
+			tool:        "parallel",
+			isCancelled: true,
+			facts:       "S0 R0 R1 R2 R3",
+			results:     firstRan,
+		},
+		{
+			name:        "parallel limited cancelled",
+			tool:        "parallel",
+			maxParallel: 2,
+			isCancelled: true,
+			facts:       "S0 R0 R1 R2 R3",
+			results:     firstRan,
+		},
+		{
+			name:        "sequential cancelled",
+			tool:        "sequential",
+			isCancelled: true,
+			facts:       "S0 R0 R1 R2 R3",
+			results:     firstRan,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var facts []string
+			env := BatchEnv{
+				Commit: func(_ context.Context, f Fact) (string, error) {
+					facts = append(facts, startedOrResult(f))
+					if tt.isCancelled && f.Kind == FactToolStarted && f.Index == 0 {
+						cancel()
+					}
+					return fmt.Sprint("s", len(facts)), nil
+				},
+				Emit:        func(Event) {},
+				MaxParallel: tt.maxParallel,
+			}
+
+			it, isAborted, err := exec.RunBatch(ctx, toolBatch(tt.tool, 4), env)
+			if err != nil {
+				t.Fatalf("RunBatch: %v", err)
+			}
+			if isAborted != tt.isCancelled {
+				t.Errorf("isAborted = %v, want %v", isAborted, tt.isCancelled)
+			}
+			if got := strings.Join(facts, " "); got != tt.facts {
+				t.Errorf("facts = %q, want %q", got, tt.facts)
+			}
+			if got := resultTexts(it); !slices.Equal(got, tt.results) {
+				t.Errorf("results = %q, want %q", got, tt.results)
+			}
+		})
+	}
+}
+
+// TestExecutor_RunBatch_queued pins that a parallel call waiting for a slot
+// of MaxParallel has no ToolStarted: it records one when the slot frees, and
+// none if ctx is cancelled while it waits.
+func TestExecutor_RunBatch_queued(t *testing.T) {
+	tests := []struct {
+		name                   string
+		isCancelledWhileQueued bool
+		// expected
+		facts   string // S: ToolStarted, R: tool result; each followed by its Index
+		results []string
+	}{
+		{name: "slot frees", facts: "S0 S1 R0 R1", results: []string{"ran@0", "ran@1"}},
+		{
+			name:                   "cancelled while queued",
+			isCancelledWhileQueued: true,
+			facts:                  "S0 R0 R1",
+			results:                []string{"ran@0", AbortedResult().Text()},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				holdFirst := funcTool{
+					spec: ToolSpec{Name: "parallel", Parallel: true},
+					fn: func(ctx context.Context, _ json.RawMessage) Result {
+						index := StepFrom(ctx).Index
+						if index == 0 {
+							<-release
+						}
+						return TextResult(fmt.Sprint("ran@", index))
+					},
+				}
+				exec, err := NewExecutor([]Tool{holdFirst}, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var mu sync.Mutex
+				var facts []string
+				factsSoFar := func() string {
+					mu.Lock()
+					defer mu.Unlock()
+					return strings.Join(facts, " ")
+				}
+				env := BatchEnv{
+					Commit: func(_ context.Context, f Fact) (string, error) {
+						mu.Lock()
+						defer mu.Unlock()
+						facts = append(facts, startedOrResult(f))
+						return fmt.Sprint("s", len(facts)), nil
+					},
+					Emit:        func(Event) {},
+					MaxParallel: 1,
+				}
+
+				var it Iteration
+				var runErr error
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					it, _, runErr = exec.RunBatch(ctx, toolBatch("parallel", 2), env)
+				}()
+				synctest.Wait()
+				if got := factsSoFar(); got != "S0" {
+					t.Errorf("facts while call 0 holds the only slot = %q, want %q", got, "S0")
+				}
+				if tt.isCancelledWhileQueued {
+					cancel()
+					synctest.Wait()
+				}
+				close(release)
+				<-done
+
+				if runErr != nil {
+					t.Fatalf("RunBatch: %v", runErr)
+				}
+				if got := factsSoFar(); got != tt.facts {
+					t.Errorf("facts = %q, want %q", got, tt.facts)
+				}
+				if got := resultTexts(it); !slices.Equal(got, tt.results) {
+					t.Errorf("results = %q, want %q", got, tt.results)
+				}
+			})
+		})
+	}
+}
+
+// toolBatch returns a fresh batch of n calls of the named tool.
+func toolBatch(name string, n int) Batch {
+	var parts []ai.Part
+	for range n {
+		call := &ai.ToolCall{ID: "c", Name: name, Args: json.RawMessage(`{}`)}
+		parts = append(parts, ai.Part{Type: ai.PartToolCall, ToolCall: call})
+	}
+	return *NewBatch(ai.Message{Role: ai.RoleAssistant, Content: parts}, "a")
+}
+
+// startedOrResult writes a ToolStarted as S and a tool result as R, followed
+// by the call's Index.
+func startedOrResult(f Fact) string {
+	if f.Kind == FactToolStarted {
+		return fmt.Sprint("S", f.Index)
+	}
+	return fmt.Sprint("R", f.Index)
+}
+
+func resultTexts(it Iteration) []string {
+	var texts []string
+	for _, r := range it.Results {
+		texts = append(texts, r.Text())
+	}
+	return texts
 }
 
 func TestAnnotations(t *testing.T) {

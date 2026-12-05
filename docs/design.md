@@ -386,7 +386,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 4. **WrapTool** → `Tool.Call`。
 5. 依原始順序 Append 結果。
 
-**並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。
+**並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。不論並行或逐一執行、有沒有上限，每個 `ToolStarted` 寫入前都檢查 ctx（有上限時，等名額的期間也看 ctx）：檢查到取消的 call 與之後的 call 都不寫入、不執行，得到 aborted 結果；寫入了 `ToolStarted` 的 call 一定進入 WrapTool，即使之後才取消，Path 上的 `ToolStarted` 才能代表「已開始」（6.1）。要「先記錄開始、再排隊」見 9.2。
 
 **Exposure**：註冊與宣告分開，可延後啟用。`ExposureDirect` 作用中時宣告；`ExposureDeferred` 啟用後才宣告（會讓 prompt cache 失效，7.1）；`ExposureHidden` 不宣告，也不能被巢狀呼叫。
 
@@ -443,6 +443,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 - `agent/tool` 由參數型別以反射推斷 schema（Kernel 外），輸出的位元組固定，Loadout 不會因此變動。
 - **`extension/mcp`**：請求送出後才逾時、取消或斷線時，server 可能已執行，結果記為不明（4.3）。
 - **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
+- **先記錄開始、再排隊**：`SetMaxParallelTools` 的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain.Stop` 也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
 
 ### 9.3 權限、審批、預算、遮罩
 
