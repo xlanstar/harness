@@ -17,7 +17,7 @@ func TestParse(t *testing.T) {
 			want: skill.Skill{Name: "pdf", Description: "Fill PDF forms. Use for: forms", Body: skill.Text("# PDF\n\nSteps.")},
 		},
 		{
-			name: "plain multi-line, CRLF, BOM, other keys",
+			name: "plain multi-line, crlf, bom, other keys",
 			in: "\ufeff---\r\nname: pdf\r\nlicense: MIT\r\nmetadata:\r\n  author: me\r\nallowed-tools:\r\n- Read\r\n" +
 				"description: Fill\r\n  PDF forms.\r\n---\r\nBody\r\n",
 			want: skill.Skill{Name: "pdf", Description: "Fill PDF forms.", Body: skill.Text("Body")},

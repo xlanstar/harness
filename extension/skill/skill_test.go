@@ -218,13 +218,13 @@ func TestFiles(t *testing.T) {
 	}
 	for i, c := range calls {
 		got := results[i]
-		var matches bool
+		var isMatch bool
 		if c.isError {
-			matches = strings.Contains(got.Text(), c.want)
+			isMatch = strings.Contains(got.Text(), c.want)
 		} else {
-			matches = got.Text() == c.want
+			isMatch = got.Text() == c.want
 		}
-		if got.IsError != c.isError || !matches {
+		if got.IsError != c.isError || !isMatch {
 			t.Errorf("%s %q: error=%v %q, want error=%v %q", c.name, c.file, got.IsError, got.Text(), c.isError, c.want)
 		}
 	}
