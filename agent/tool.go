@@ -98,7 +98,7 @@ const (
 // Result is the outcome of a tool call.
 type Result struct {
 	Content   []ai.Part       // for the model
-	Detail    json.RawMessage // for the UI; recorded in the Store (also carries the IsAmbiguous mark)
+	Detail    json.RawMessage // for the UI; recorded in the Store (also carries the IsAmbiguous, IsAborted and IsPanicked marks)
 	Data      json.RawMessage // for programs (nested calls, scripts); not recorded
 	IsError   bool
 	Usage     *ai.Usage // model usage inside the tool (e.g. a sub-agent)
@@ -193,15 +193,21 @@ func ResultFromError(err error) Result {
 	return ErrorResult(err.Error())
 }
 
-// ambiguousDetail and abortedDetail mark ambiguous and aborted results. The
-// mark is in Detail because Data is not recorded: it must survive the Store.
+// ambiguousDetail, abortedDetail and panickedDetail mark ambiguous, aborted
+// and panicked results. The mark is in Detail because Data is not recorded:
+// it must survive the Store.
 const (
 	ambiguousDetail = `{"outcome":"unknown"}`
 	abortedDetail   = `{"outcome":"aborted"}`
+	panickedDetail  = `{"outcome":"panicked"}`
 )
 
 func ambiguousResult(text string) Result {
 	return Result{Content: Text(text), IsError: true, Detail: json.RawMessage(ambiguousDetail)}
+}
+
+func panickedResult(text string) Result {
+	return Result{Content: Text(text), IsError: true, Detail: json.RawMessage(panickedDetail)}
 }
 
 // IsAmbiguous reports whether r is an error result whose effect is unknown:
@@ -214,6 +220,14 @@ func IsAmbiguous(r Result) bool { return errorOutcome(r) == "unknown" }
 // Results read back from the Store keep the mark; those recorded before
 // the mark existed are plain errors.
 func IsAborted(r Result) bool { return errorOutcome(r) == "aborted" }
+
+// IsPanicked reports whether r is the error result the kernel records for a
+// tool call that panicked, top-level or nested (ExecuteTool). The panic
+// unwinds through WrapTool, so middleware never sees this result; hooks,
+// observers and the caller of a nested call do. Results read back from the
+// Store keep the mark; those recorded before the mark existed are plain
+// errors.
+func IsPanicked(r Result) bool { return errorOutcome(r) == "panicked" }
 
 // errorOutcome returns the outcome mark in the Detail of an error result.
 func errorOutcome(r Result) string {

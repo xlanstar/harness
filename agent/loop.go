@@ -279,12 +279,25 @@ func (l *Loop) stream(ctx context.Context, prepared Prepared, emit func(Event)) 
 	return acc.Message(), err
 }
 
+// ErrModelPanicked is wrapped by the error that ends a turn because the
+// model panicked, which breaks the Model contract. Only the live error
+// (Outcome.Err, EventDone.Err) wraps it: the Path records its text.
+var ErrModelPanicked = errors.New("agent: model panicked")
+
+// modelPanicError keeps the text "model panicked: <value>" that predates
+// ErrModelPanicked: the Path records it, so new text would change the IDs
+// of the Steps that record a model panic.
+type modelPanicError struct{ text string }
+
+func (e modelPanicError) Error() string { return e.text }
+func (modelPanicError) Unwrap() error   { return ErrModelPanicked }
+
 // accumulate turns a panic, which breaks the Model contract, into an error:
 // it fails the turn instead of the process.
 func accumulate(ctx context.Context, prepared Prepared, acc *ai.Accumulator, emit func(Event)) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("model panicked: %v", r)
+			err = modelPanicError{text: fmt.Sprintf("model panicked: %v", r)}
 		}
 	}()
 	// By chunk index: only some chunks of a part may carry the flag. Nil

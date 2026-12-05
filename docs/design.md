@@ -98,7 +98,10 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 - **Tool** = `Spec()` + `Call(ctx, args) Result`。`ToolSpec` 的執行策略（`Annotations`、`Replay`、`Parallel`、`Exposure`）不送給模型；送給模型的是 `ai.ToolDecl`，所以 `ai` 不依賴 `agent`。Schema 在 Kernel 中是 `json.RawMessage`：MCP 等外部 schema 原樣透傳，Loadout 比對穩定；Kernel 不用反射。
 - **Result** 只有 `Content`、`Detail`、`IsError`、`Usage`、`Terminate` 寫入 Store；`Data` 給程式（巢狀呼叫、腳本），不寫入。`Suspend` 非 nil 表示暫停，等 Resume。
 - **Gate** 依序執行，判決可以允許、阻擋（成為錯誤結果）、改寫參數（會再驗證一次）或暫停。Model 與 Tool 以 middleware 包住。
-- Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。
+- Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。服務常把 panic 當成程式錯誤處理（告警、讓 Turn 失敗），所以轉成的錯誤可以辨認，文字與以前相同：
+  - Tool（包括巢狀呼叫）的 panic 是在 `Detail` 標記的錯誤結果，`IsPanicked` 判讀，標記方式與理由同下方的結果不明；與 aborted 結果一樣，新寫入的 panic 結果與升級前的 Step ID 不同，恢復不會重寫已記錄的結果。panic 穿過 `WrapTool`，middleware 收不到這個結果；要讓它結束 Turn（而不是交給模型繼續），Extension 在 `AfterIteration` 看到它就回傳 `End`，如同 `extension/uncertain` 處理結果不明（第 8 章）。
+  - Model 的 panic 以 wrap `ErrModelPanicked` 的錯誤結束 Turn（第 5 章不變量 3）。Path 只記文字（`model panicked: <值>`，所以 Step ID 不變），恢復時補寫的錯誤沒有這個標記。
+  - Gate 的 panic 仍是一般的阻擋：call 沒有執行，`Verdict` 也沒有放標記的地方。
 - **ctx 提供的值**：`StepFrom(ctx).StepID` 在模型呼叫時是它所接續的 Step，在工具呼叫時是它的 `ToolStarted` Step；兩者恢復後不變，可作冪等鍵。`StepFrom(ctx).Purpose` 標示 Extension 為自己發出的輔助模型呼叫（例如 compaction 摘要）：它與 Agent 自己的呼叫可能接續同一個 Step，middleware、觀察者與冪等鍵要靠它分開。Agent 自己的模型與工具呼叫為空；Kernel 不自行設定，只帶上 `session.AuxModel` 的呼叫者給的值（7.3）。`ResumeFrom(ctx)` 的 Payload 只有暫停的那一層看得到。`ExecuteTool` 是巢狀呼叫（第 8 章）。
 - `Annotations` 的零值代表「未標示」，套用 MCP 預設（非唯讀、可能有破壞性、接觸外部世界）。
 - **結果不明**：恢復時不能重跑的 call，或工具回傳 wrap 了 `ErrOutcomeUnknown` 的 error，記為結果不明的錯誤結果。標記放在 `Detail`：不新增 Step 欄位，而 `Data` 不寫入 Store，標記要能在恢復後從 Path 判讀。Kernel 因取消而補上的結果（`AbortedResult`）同樣在 `Detail` 標記，`IsAborted` 判讀，畫面才能把「被中止」和「失敗」分開；標記出現之前記錄的結果沒有它，只是一般的錯誤結果；Body 多了這個欄位，同一個 call 新寫入的 aborted 結果與升級前的 Step ID 不同（4.4）。接受這個改變：恢復不會重寫已記錄的 aborted 結果，相同的取消也幾乎不會再從同一步發生、需要合流。
@@ -527,6 +530,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 | 分支名稱、目前分支的持久化、開新對話 | 分支以樹的尾端表示，需要時由應用程式保存 Head；新對話用另一個 Store 命名空間 |
 | UI、slash 指令、YAML 設定、多租戶、對外 I/O | 屬於應用層；應用程式的 `[]Extension` 就是設定，Command 的授權在呼叫 `Do` 前檢查 |
 | 連網更新模型目錄 | 建構模型不做 I/O、結果可重現 |
+| 決定 panic 是否結束 Turn 的 Executor 或 Loop 選項 | panic 轉成可辨認的錯誤（4.3），策略由 Extension（`AfterIteration` 看到 `IsPanicked` 時回傳 `End`）或呼叫者（`errors.Is(err, ErrModelPanicked)`）決定 |
 | 取樣、結構化輸出的 Command 或 Step | 每次請求的選項由 `WrapModel` 逐次設定（7.3），恢復後同樣會設定；各家不一致的參數由 adapter 的選項帶 |
 | 以 provider 的 API 計算 token | 以上一次回覆回報的用量為基準、只估算尾端；估少了由 overflow 觸發壓縮後重試。每次呼叫多一次網路往返與失敗點，且每個 wrapper 都得轉發 |
 | 需要憑證鏈或資源生命週期的 provider 功能（Vertex AI、Gemini explicit cache） | 與「API 不讀環境變數、建構模型不做 I/O」相衝，或屬於應用程式的資源管理 |

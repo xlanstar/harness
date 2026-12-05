@@ -728,11 +728,12 @@ func (e *Executor) nestedGate(ctx context.Context, call Call) (json.RawMessage, 
 }
 
 // safeRun and safeGate turn a panic (a contract violation) into an error
-// result instead of crashing the process.
+// result instead of crashing the process. A gate's panic is a Block: the
+// call did not run, and a Verdict has no room for a mark.
 func (e *Executor) safeRun(ctx context.Context, call Call) (res Result) {
 	defer func() {
 		if r := recover(); r != nil {
-			res = ErrorResult(fmt.Sprintf("tool %s panicked: %v", call.Name, r))
+			res = panickedResult(fmt.Sprintf("tool %s panicked: %v", call.Name, r))
 		}
 	}()
 	return e.callTool(ctx, call)

@@ -828,3 +828,90 @@ func TestIsAborted(t *testing.T) {
 		}
 	}
 }
+
+// TestIsPanicked pins that a tool's panic, top-level or nested, keeps the
+// text and error flag it always had and gains the mark; no other result
+// has it.
+func TestIsPanicked(t *testing.T) {
+	boom := funcTool{spec: ToolSpec{Name: "boom"}, fn: func(context.Context, json.RawMessage) Result {
+		panic("kaboom")
+	}}
+	var nested Result
+	outer := funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+		nested = ExecuteTool(ctx, "boom", nil)
+		return TextResult("done")
+	}}
+	exec, err := NewExecutor([]Tool{boom, outer}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log eventLog
+	results := runCalls(t, exec, &log,
+		BatchCall{Call: ai.ToolCall{ID: "c1", Name: "boom", Args: json.RawMessage(`{}`)}},
+		BatchCall{Call: ai.ToolCall{ID: "c2", Name: "outer", Args: json.RawMessage(`{}`)}},
+	)
+	tests := []struct {
+		name     string
+		result   Result
+		expected bool
+	}{
+		{name: "tool panic", result: results[0].Result, expected: true},
+		{name: "nested tool panic", result: nested, expected: true},
+		{name: "caller of a nested panic", result: results[1].Result},
+		{name: "error result", result: ErrorResult("tool boom panicked: kaboom")},
+		{name: "aborted result", result: AbortedResult()},
+		{name: "ambiguous result", result: AmbiguousResult()},
+		{name: "mark without error", result: Result{Detail: json.RawMessage(`{"outcome":"panicked"}`)}},
+	}
+	for _, tt := range tests {
+		if got := IsPanicked(tt.result); got != tt.expected {
+			t.Errorf("%s: IsPanicked = %v", tt.name, got)
+		}
+	}
+	for _, r := range []Result{results[0].Result, nested} {
+		if !r.IsError || r.Text() != "tool boom panicked: kaboom" || IsAborted(r) || IsAmbiguous(r) {
+			t.Errorf("panicked result = %q (error %v)", r.Text(), r.IsError)
+		}
+	}
+}
+
+// TestLoop_Run_modelPanicked pins that a model's panic fails the turn with
+// an error matching ErrModelPanicked whose text, which the Path records,
+// is the one it always had.
+func TestLoop_Run_modelPanicked(t *testing.T) {
+	model := func(context.Context, ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+		return func(yield func(ai.Chunk, error) bool) {
+			if !yield(ai.Chunk{Type: ai.PartText, Text: "partial"}, nil) {
+				return
+			}
+			panic("kaboom")
+		}
+	}
+	exec, err := NewExecutor(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var facts []Fact
+	loop := Loop{
+		Exec:  exec,
+		Hooks: &hooks{model: model},
+		Commit: func(_ context.Context, f Fact) (string, error) {
+			facts = append(facts, f)
+			return fmt.Sprint("s", len(facts)), nil
+		},
+		Emit: func(Event) {},
+	}
+
+	out, err := loop.Run(t.Context(), Start{})
+
+	const expected = "model panicked: kaboom"
+	if err != nil || out.Status != StatusFailed {
+		t.Fatalf("Run = %+v, %v; want StatusFailed", out, err)
+	}
+	if !errors.Is(out.Err, ErrModelPanicked) || out.Err.Error() != expected {
+		t.Errorf("Outcome.Err = %q, want %q wrapping ErrModelPanicked", out.Err, expected)
+	}
+	if len(facts) != 1 || facts[0].Err == nil || facts[0].Err.Error() != expected {
+		t.Fatalf("facts = %+v, want the partial reply recording %q", facts, expected)
+	}
+}

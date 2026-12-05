@@ -671,6 +671,26 @@ func TestRecoveryEquivalenceAfterModelError(t *testing.T) {
 	})
 }
 
+// TestRecoveryEquivalenceAfterToolPanic pins that the mark of a tool's
+// panic is recorded: State reads it back from the Path.
+func TestRecoveryEquivalenceAfterToolPanic(t *testing.T) {
+	exts := func() []session.Extension {
+		boom := Tool{
+			ToolSpec: agent.ToolSpec{Name: "boom", Replay: agent.ReplaySafe},
+			Fn:       func(context.Context, json.RawMessage) agent.Result { panic("kaboom") },
+		}
+		return []session.Extension{model(Script(Calls("", Call("c1", "boom", `{}`)), Reply("done"))), tools(boom)}
+	}
+	sess := open(t, memstore.New(), exts()...)
+	do(t, sess, send("u", "go"))
+	drain(t, sess)
+	results := sess.State().ToolResults()
+	if len(results) != 1 || !agent.IsPanicked(results[0].Result) || results[0].Text() != "tool boom panicked: kaboom" {
+		t.Fatalf("results = %+v, want the panicked result of boom", results)
+	}
+	CheckRecovery(t, Scenario{Extensions: exts, Inputs: []session.Command{send("u", "go")}})
+}
+
 // peak tracks the highest number of concurrent calls.
 type peak struct{ running, highest atomic.Int32 }
 
