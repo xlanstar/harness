@@ -119,7 +119,7 @@ var claudeStream = []streamEvent{
 	},
 }
 
-func TestStreamClaude(t *testing.T) {
+func TestModel_Stream_claude(t *testing.T) {
 	m, got := serve(t, claudeStream...)
 	m.ID = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 	call := ai.ToolCall{ID: "t0", Name: "echo", Args: json.RawMessage(`{"n":12345678901234567890}`)}
@@ -198,7 +198,7 @@ func TestStreamClaude(t *testing.T) {
 	}
 }
 
-func TestStream_cacheWriteRetention(t *testing.T) {
+func TestModel_Stream_cacheWriteRetention(t *testing.T) {
 	metadata := func(details string) streamEvent {
 		return streamEvent{
 			eventType: "metadata",
@@ -629,7 +629,7 @@ func TestStopErrorsAndRegion(t *testing.T) {
 }
 
 // An invalid request fails before anything is sent.
-func TestStream_invalidRequest(t *testing.T) {
+func TestModel_Stream_invalidRequest(t *testing.T) {
 	m, got := serve(t, streamEvent{eventType: "messageStop", payload: `{"stopReason":"end_turn"}`})
 	m.ID = "x"
 	req := ai.ChatRequest{

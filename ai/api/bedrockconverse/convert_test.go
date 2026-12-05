@@ -126,7 +126,7 @@ func documentString(t *testing.T, d document.Interface) string {
 	return string(b)
 }
 
-func TestConvert_toolIDs(t *testing.T) {
+func TestModel_convert_toolIDs(t *testing.T) {
 	call := ai.ToolCall{ID: "functions.bash:0", Name: "bash", Args: json.RawMessage(`{"cmd":"ls"}`)}
 	unanswered := ai.ToolCall{ID: "call|item", Name: "bash", Args: json.RawMessage(`"cut off`)}
 	req := ai.ChatRequest{
@@ -156,7 +156,7 @@ func TestConvert_toolIDs(t *testing.T) {
 	}
 }
 
-func TestConvert_images(t *testing.T) {
+func TestModel_convert_images(t *testing.T) {
 	tests := []struct {
 		name     string
 		m        *Model
@@ -207,7 +207,7 @@ func TestConvert_images(t *testing.T) {
 	}
 }
 
-func TestConvert_errorResultImages(t *testing.T) {
+func TestModel_convert_errorResultImages(t *testing.T) {
 	calls := []ai.Part{
 		{Type: ai.PartToolCall, ToolCall: &ai.ToolCall{ID: "t1", Name: "shot", Args: json.RawMessage(`{}`)}},
 		{Type: ai.PartToolCall, ToolCall: &ai.ToolCall{ID: "t2", Name: "shot", Args: json.RawMessage(`{}`)}},
@@ -255,7 +255,7 @@ func TestConvert_errorResultImages(t *testing.T) {
 	}
 }
 
-func TestConvert_documents(t *testing.T) {
+func TestModel_convert_documents(t *testing.T) {
 	pdf := func(name string) ai.Part {
 		return ai.Part{Type: ai.PartDocument, MediaType: "application/pdf", Data: []byte("pdf"), Name: name}
 	}
@@ -299,7 +299,7 @@ func TestConvert_documents(t *testing.T) {
 	}
 }
 
-func TestConvert_thinkingSignatures(t *testing.T) {
+func TestModel_convert_thinkingSignatures(t *testing.T) {
 	redacted := base64.StdEncoding.EncodeToString([]byte("secret"))
 	reply := ai.Message{Role: ai.RoleAssistant, Provider: testProvider, Content: []ai.Part{
 		{Type: ai.PartThinking, Text: "signed", Signature: "SIG"},
@@ -350,7 +350,7 @@ func TestConvert_thinkingSignatures(t *testing.T) {
 	}
 }
 
-func TestConvert_cachePoints(t *testing.T) {
+func TestModel_convert_cachePoints(t *testing.T) {
 	req := ai.ChatRequest{Messages: []ai.Message{
 		ai.SystemText("sys"),
 		ai.UserText("one"), ai.AssistantText("a"),
@@ -420,7 +420,7 @@ func TestConvert_cachePoints(t *testing.T) {
 	}
 }
 
-func TestConvert_withoutToolConfig(t *testing.T) {
+func TestModel_convert_withoutToolConfig(t *testing.T) {
 	call := ai.ToolCall{ID: "t1", Name: "search", Args: json.RawMessage(`{"q":"go"}`)}
 	req := ai.ChatRequest{Messages: []ai.Message{
 		ai.UserText("find"),
@@ -490,7 +490,7 @@ func TestModel_additionalFields(t *testing.T) {
 	}
 }
 
-func TestConvert_sampling(t *testing.T) {
+func TestModel_convert_sampling(t *testing.T) {
 	sampling := ai.ChatRequest{Temperature: new(0.5), TopP: new(0.25), Stop: []string{"END"}}
 	tests := []struct {
 		name            string
@@ -533,7 +533,7 @@ func TestConvert_sampling(t *testing.T) {
 
 func equalFloat(a, b *float32) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 
-func TestConvert_outputSchema(t *testing.T) {
+func TestModel_convert_outputSchema(t *testing.T) {
 	schema := &ai.OutputSchema{Name: "answer", Schema: json.RawMessage(`{"type":"object"}`)}
 	m := &Model{Provider: testProvider, ID: "us.anthropic.claude-opus-4-6-v1"}
 

@@ -80,7 +80,7 @@ type wire struct {
 	Stream   bool            `json:"stream"`
 }
 
-func TestInfo(t *testing.T) {
+func TestModel_Info(t *testing.T) {
 	for _, tc := range []struct {
 		id                     string
 		hasThinking, hasImages bool
@@ -99,7 +99,7 @@ func TestInfo(t *testing.T) {
 	}
 }
 
-func TestStream(t *testing.T) {
+func TestModel_Stream(t *testing.T) {
 	var got wire
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("x-api-key") != "k" || r.URL.Path != "/v1/messages" {
@@ -163,7 +163,7 @@ func TestStream(t *testing.T) {
 	}
 }
 
-func TestStream_usageBreakdown(t *testing.T) {
+func TestModel_Stream_usageBreakdown(t *testing.T) {
 	const split = `"usage":{"input_tokens":10,"cache_creation_input_tokens":300,` +
 		`"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200},"output_tokens":1}`
 	pricing := ai.Pricing{Input: 1, Output: 2, CacheWrite: 1.25, CacheWriteLong: 2}
@@ -272,7 +272,7 @@ func TestOverflow(t *testing.T) {
 	}
 }
 
-func TestStreamErrors(t *testing.T) {
+func TestModel_Stream_errors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want error
@@ -498,7 +498,7 @@ func TestOtherProvider(t *testing.T) {
 }
 
 // An invalid request fails before anything is sent.
-func TestStream_invalidRequest(t *testing.T) {
+func TestModel_Stream_invalidRequest(t *testing.T) {
 	var sent atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
 	defer srv.Close()
