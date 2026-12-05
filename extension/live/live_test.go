@@ -50,7 +50,7 @@ func (c *clock) fire() {
 }
 
 func (c *clock) running() int {
-	n := 0
+	var n int
 	for _, t := range c.timers {
 		if !t.stopped {
 			n++
@@ -109,7 +109,7 @@ func show(evs []agent.Event) string {
 	for _, ev := range evs {
 		switch ev.Kind {
 		case agent.TextDelta:
-			mark := ""
+			var mark string
 			if ev.Thinking {
 				mark = "~"
 			}

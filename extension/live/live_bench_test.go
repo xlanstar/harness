@@ -16,7 +16,7 @@ import (
 func BenchmarkBridge_observe(b *testing.B) {
 	for _, deltaBytes := range []int{4, 32} {
 		b.Run(fmt.Sprintf("delta=%dB", deltaBytes), func(b *testing.B) {
-			published := 0
+			var published int
 			bridge := &live.Bridge{Publish: func(agent.Event) bool { published++; return true }}
 			never := func(time.Duration, func()) func() bool { return func() bool { return true } }
 			observe := live.Observer(bridge, never)
