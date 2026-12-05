@@ -71,7 +71,8 @@ func TestFS(t *testing.T) {
 	if _, err := fr.ReadFile(t.Context(), "references"); err == nil {
 		t.Fatal("read a directory")
 	}
-	if err == nil || !strings.Contains(err.Error(), "broken/SKILL.md") || !strings.Contains(err.Error(), `"pdf" already loaded`) {
+	if err == nil || !strings.Contains(err.Error(), "broken/SKILL.md") ||
+		!strings.Contains(err.Error(), `"pdf" already loaded`) {
 		t.Fatalf("err = %v", err)
 	}
 
@@ -111,7 +112,8 @@ func TestFSParse(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "a" || got[0].Description != "A skill" || text(t, got[0]) != "body" {
 		t.Fatalf("got = %+v", got)
 	}
-	if err == nil || !strings.Contains(err.Error(), "b/SKILL.md: empty") || !strings.Contains(err.Error(), "c/SKILL.md: no body") {
+	if err == nil || !strings.Contains(err.Error(), "b/SKILL.md: empty") ||
+		!strings.Contains(err.Error(), "c/SKILL.md: no body") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -130,7 +132,10 @@ func TestLoad(t *testing.T) {
 	write(filepath.Join(project, "pdf", "SKILL.md"), "---\ndescription: project pdf\n---\nproject")
 	write(filepath.Join(user, "pdf", "SKILL.md"), "---\ndescription: user pdf\n---\nuser")
 	write(filepath.Join(user, "csv", "SKILL.md"), "---\ndescription: csv\n---\ncsv")
-	builtin := fstest.MapFS{"skills/csv/SKILL.md": skillFile("", "builtin csv"), "skills/zip/SKILL.md": skillFile("", "zip")}
+	builtin := fstest.MapFS{
+		"skills/csv/SKILL.md": skillFile("", "builtin csv"),
+		"skills/zip/SKILL.md": skillFile("", "zip"),
+	}
 	db := skill.SourceFunc(func(context.Context) (skill.Skills, error) {
 		return skill.Skills{{Name: "sql", Description: "sql", Body: skill.Text("SELECT")}}, errors.New("db partly down")
 	})

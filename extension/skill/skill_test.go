@@ -83,7 +83,8 @@ func TestSectionAndTool(t *testing.T) {
 	sys := reqs[0].Messages[0].Text()
 	want := "You are a test agent.\n\n" +
 		"The following skills provide specialized instructions for specific tasks.\n" +
-		"When a task matches a skill's description, call the skill tool with the skill's name to load its full instructions before doing the task.\n\n" +
+		"When a task matches a skill's description, call the skill tool with the skill's name " +
+		"to load its full instructions before doing the task.\n\n" +
 		"<available_skills>\n" +
 		"  <skill>\n    <name>pdf</name>\n    <description>Fill &lt;PDF&gt; forms &amp; more.</description>\n  </skill>\n" +
 		"  <skill>\n    <name>csv</name>\n    <description>Clean CSV files.</description>\n  </skill>\n" +
@@ -99,7 +100,8 @@ func TestSectionAndTool(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("tool results = %+v", results)
 	}
-	wantPDF := "<skill name=\"pdf\" location=\"/skills/pdf\">\nRelative paths in this skill are relative to /skills/pdf.\n\nUse pdftk.\n</skill>"
+	wantPDF := "<skill name=\"pdf\" location=\"/skills/pdf\">\n" +
+		"Relative paths in this skill are relative to /skills/pdf.\n\nUse pdftk.\n</skill>"
 	if results[0].IsError || results[0].Text() != wantPDF {
 		t.Fatalf("pdf result = %q", results[0].Text())
 	}
@@ -137,7 +139,10 @@ func TestInvalidSkills(t *testing.T) {
 		"no name":        {{Description: "x", Body: body}},
 		"no description": {{Name: "x", Body: body}},
 		"no body":        {{Name: "x", Description: "x"}},
-		"duplicate":      {{Name: "x", Description: "a", Body: body}, {Name: "x", Description: "b", Body: body, DisableModelInvocation: true}},
+		"duplicate": {
+			{Name: "x", Description: "a", Body: body},
+			{Name: "x", Description: "b", Body: body, DisableModelInvocation: true},
+		},
 	}
 	for name, s := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -177,7 +182,13 @@ func TestFiles(t *testing.T) {
 		want       string
 		isError    bool
 	}{
-		{name: "pdf", file: "", want: "<skill name=\"pdf\">\nRead the files this skill refers to with the skill tool: name \"pdf\" and file set to their relative path.\n\nRead references/forms.md.\n</skill>"},
+		{
+			name: "pdf",
+			file: "",
+			want: "<skill name=\"pdf\">\n" +
+				"Read the files this skill refers to with the skill tool: name \"pdf\" and file set to their relative path.\n\n" +
+				"Read references/forms.md.\n</skill>",
+		},
 		{name: "pdf", file: "references/forms.md", want: "Form fields."},
 		{name: "pdf", file: "./references/../references/forms.md", want: "Form fields."},
 		{name: "disk", file: "/skills/disk/references/forms.md", want: "Form fields."},
@@ -256,7 +267,12 @@ func TestLazyBody(t *testing.T) {
 	}
 	m := Script(
 		Reply("hello"),
-		Calls("", loadCall("c1", "sql", ""), loadCall("c2", "broken", ""), loadCall("c3", "sql", "ref.md"), loadCall("c4", "sql", "huge.md")),
+		Calls("",
+			loadCall("c1", "sql", ""),
+			loadCall("c2", "broken", ""),
+			loadCall("c3", "sql", "ref.md"),
+			loadCall("c4", "sql", "huge.md"),
+		),
 		Reply("done"),
 	)
 	sess, err := open(t, m, skills)
@@ -276,7 +292,9 @@ func TestLazyBody(t *testing.T) {
 	if len(results) != 4 {
 		t.Fatalf("results = %+v", results)
 	}
-	wantSQL := "<skill name=\"sql\">\nRead the files this skill refers to with the skill tool: name \"sql\" and file set to their relative path.\n\nUse version v3.\n</skill>"
+	wantSQL := "<skill name=\"sql\">\n" +
+		"Read the files this skill refers to with the skill tool: name \"sql\" and file set to their relative path.\n\n" +
+		"Use version v3.\n</skill>"
 	if results[0].IsError || results[0].Text() != wantSQL {
 		t.Fatalf("sql = %q", results[0].Text())
 	}
