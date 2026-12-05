@@ -310,7 +310,7 @@ func (r *runner) abortUnfinishedCalls(ctx context.Context) error {
 	if batch == nil {
 		return nil
 	}
-	for _, unfinished := range batch.Calls {
+	for i, unfinished := range batch.Calls {
 		if unfinished.Status == agent.CallDone {
 			continue
 		}
@@ -327,6 +327,7 @@ func (r *runner) abortUnfinishedCalls(ctx context.Context) error {
 			Kind:    agent.FactToolResult,
 			CallID:  call.ID,
 			Name:    call.Name,
+			Index:   i,
 			Message: msg,
 			Detail:  aborted.Detail,
 		}

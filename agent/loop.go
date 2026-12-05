@@ -377,8 +377,8 @@ func (l *Loop) abortModel(ctx context.Context, msg ai.Message, modelErr error) (
 	if _, err := l.Commit(ctx, Fact{Kind: FactAssistant, Message: msg}); err != nil {
 		return Outcome{}, err
 	}
-	for _, call := range msg.ToolCalls() {
-		if _, err := l.Commit(ctx, toolResultFact(call.ID, call.Name, AbortedResult())); err != nil {
+	for i, call := range msg.ToolCalls() {
+		if _, err := l.Commit(ctx, toolResultFact(call.ID, call.Name, i, AbortedResult())); err != nil {
 			return Outcome{}, err
 		}
 	}

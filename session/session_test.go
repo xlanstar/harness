@@ -330,6 +330,37 @@ func TestToolSuspendResume(t *testing.T) {
 	}
 }
 
+// TestToolSuspendResume_index pins that a call resumed from the Path keeps
+// its position in the assistant message, not the one among the calls left.
+func TestToolSuspendResume_index(t *testing.T) {
+	var resumedStep agent.StepInfo
+	askStep := ask
+	askStep.Fn = func(ctx context.Context, args json.RawMessage) agent.Result {
+		if _, ok := agent.ResumeFrom(ctx); ok {
+			resumedStep = agent.StepFrom(ctx)
+		}
+		return ask.Fn(ctx, args)
+	}
+	m := Script(Calls("", Call("c1", "echo", `{"text":"x"}`), Call("c2", "ask", `{}`)), Reply("end"))
+	st := memstore.New()
+	sess := open(t, st, model(m), tools(Echo("echo"), askStep))
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Reason != session.ReasonSuspended {
+		t.Fatalf("got %+v", e)
+	}
+	sess, err := session.Open(t.Context(), st, sess.State().Head, model(m), tools(Echo("echo"), askStep))
+	if err != nil {
+		t.Fatal(err)
+	}
+	do(t, sess, session.Resume{CallID: "c2", Payload: json.RawMessage(`"blue"`)})
+	if e := last(drain(t, sess)); e.Kind != agent.EventDone || e.Text != "end" {
+		t.Fatalf("after resume = %+v", e)
+	}
+	if resumedStep.CallID != "c2" || resumedStep.Index != 1 {
+		t.Errorf("resumed call step = %+v, want call c2 at index 1", resumedStep)
+	}
+}
+
 func TestSendWhileWaitingForResume(t *testing.T) {
 	exts := func() []session.Extension {
 		return []session.Extension{model(Script(Calls("", Call("c1", "ask", `{}`)), Reply("end"))), tools(ask)}
@@ -477,6 +508,52 @@ func TestAuxModel(t *testing.T) {
 		isAgentCall := agentCall.middleware == middleware && agentCall.purpose == "" && agentCall.modelID == "fake-1"
 		if !isAgentCall || agentCall.stepID != agentCall.head {
 			t.Errorf("agent call #%d = %+v, want %s with no purpose", i, agentCall, middleware)
+		}
+	}
+}
+
+// TestAuxModel_insideToolCall pins that model calls carry no CallID and so
+// an Index of 0, which means nothing without one: an auxiliary call made
+// from a tool call keeps only its StepID.
+func TestAuxModel_insideToolCall(t *testing.T) {
+	aux := summaryModel()
+	var toolStep agent.StepInfo
+	summarizing := Tool{ToolSpec: agent.ToolSpec{Name: "summarize"}, Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
+		toolStep = agent.StepFrom(ctx)
+		text, err := summarize(ctx, session.AuxModel(ctx, "summary", aux))
+		if err != nil {
+			return agent.ResultFromError(err)
+		}
+		return agent.TextResult(text)
+	}}
+	var modelSteps []agent.StepInfo
+	recordSteps := ext(func(b *session.Builder) error {
+		b.WrapModel(func(next agent.ModelFunc) agent.ModelFunc {
+			return func(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chunk, error] {
+				modelSteps = append(modelSteps, agent.StepFrom(ctx))
+				return next(ctx, req)
+			}
+		})
+		return nil
+	})
+	m := Script(Calls("", Call("c1", "echo", `{"text":"x"}`), Call("c2", "summarize", `{}`)), Reply("done"))
+	sess := open(t, memstore.New(), model(m), tools(Echo("echo"), summarizing), recordSteps)
+	do(t, sess, send("u", "go"))
+	if e := last(drain(t, sess)); e.Text != "done" {
+		t.Fatalf("last = %+v", e)
+	}
+	if toolStep.CallID != "c2" || toolStep.Index != 1 {
+		t.Fatalf("tool step = %+v, want call c2 at index 1", toolStep)
+	}
+	if len(modelSteps) != 3 {
+		t.Fatalf("model calls = %+v, want the agent's, the aux call, the agent's", modelSteps)
+	}
+	if expected := (agent.StepInfo{StepID: toolStep.StepID, Purpose: "summary"}); modelSteps[1] != expected {
+		t.Errorf("aux call step = %+v, want %+v", modelSteps[1], expected)
+	}
+	for _, step := range []agent.StepInfo{modelSteps[0], modelSteps[2]} {
+		if step.CallID != "" || step.Index != 0 || step.Purpose != "" {
+			t.Errorf("agent model call step = %+v, want only a StepID", step)
 		}
 	}
 }

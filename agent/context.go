@@ -17,9 +17,17 @@ import (
 // can tell it from the agent's call that follows the same step. It is empty
 // for the agent's own model and tool calls; the kernel sets it only to the
 // purpose an extension gives session.AuxModel.
+//
+// Index is the call's 0-based position among the tool calls of its
+// assistant message, which tells calls apart where call IDs repeat. It is
+// meaningful only when CallID is set: 0 is also a valid position, so a
+// model call cannot be told apart by it. A nested call (ExecuteTool) is in
+// no batch: it keeps the StepID and Index of its ctx, those of the call it
+// runs in.
 type StepInfo struct {
 	StepID  string // model call: the step it follows; tool call: its ToolStarted step
 	CallID  string // tool call ID (empty during model calls)
+	Index   int
 	Purpose string
 }
 

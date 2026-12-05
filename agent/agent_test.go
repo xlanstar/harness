@@ -228,6 +228,179 @@ func TestExecutor_RunBatch_validation(t *testing.T) {
 	}
 }
 
+// TestExecutor_RunBatch_index pins that each fact of a call and the
+// StepInfo its tool sees carry the call's position in the assistant
+// message, whatever the call IDs (all "c" here), the order calls run in, or
+// how much of the batch is left.
+func TestExecutor_RunBatch_index(t *testing.T) {
+	probe := func(ctx context.Context, _ json.RawMessage) Result {
+		step := StepFrom(ctx)
+		return TextResult(fmt.Sprintf("%s@%d", step.CallID, step.Index))
+	}
+	var cancelRun context.CancelFunc
+	tools := []Tool{
+		funcTool{
+			spec: ToolSpec{Name: "parallel", Annotations: Annotations{ReadOnly: true}, Replay: ReplaySafe},
+			fn:   probe,
+		},
+		funcTool{spec: ToolSpec{Name: "sequential"}, fn: probe},
+		funcTool{spec: ToolSpec{Name: "named", Schema: json.RawMessage(`{"required":["name"]}`)}, fn: probe},
+		funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, _ json.RawMessage) Result {
+			return ExecuteTool(ctx, "sequential", nil)
+		}},
+		funcTool{spec: ToolSpec{Name: "cancel"}, fn: func(context.Context, json.RawMessage) Result {
+			cancelRun()
+			return TextResult("cancelled")
+		}},
+	}
+	gate := NamedGate{Name: "g", Fn: func(_ context.Context, call Call) Verdict {
+		switch string(call.Args) {
+		case `{"block":true}`:
+			return Block("blocked")
+		case `{"suspend":true}`:
+			return Verdict{Suspend: &Suspend{Reason: "wait"}}
+		}
+		return Allow()
+	}}
+	exec, err := NewExecutor(tools, []NamedGate{gate}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(name, args string) ai.ToolCall {
+		return ai.ToolCall{ID: "c", Name: name, Args: json.RawMessage(args)}
+	}
+	aborted, ambiguous := AbortedResult().Text(), AmbiguousResult().Text()
+	tests := []struct {
+		name  string
+		calls []BatchCall
+		// expected
+		facts   string // S: ToolStarted, R: tool result, P: Suspend; each followed by its Index
+		results []string
+	}{
+		{
+			name: "parallel",
+			calls: []BatchCall{
+				{Call: call("parallel", `{}`)},
+				{Call: call("parallel", `{}`)},
+				{Call: call("parallel", `{}`)},
+			},
+			facts:   "S0 S1 S2 R0 R1 R2",
+			results: []string{"c@0", "c@1", "c@2"},
+		},
+		{
+			name: "sequential",
+			calls: []BatchCall{
+				{Call: call("sequential", `{}`)},
+				{Call: call("parallel", `{}`)},
+				{Call: call("sequential", `{}`)},
+			},
+			facts:   "S0 R0 S1 R1 S2 R2",
+			results: []string{"c@0", "c@1", "c@2"},
+		},
+		{
+			name: "decided without running",
+			calls: []BatchCall{
+				{Call: call("unknown", `{}`)},
+				{Call: call("named", `{}`)},
+				{Call: call("parallel", `{"block":true}`)},
+				{Call: call("parallel", `{}`)},
+			},
+			facts: "R0 R1 R2 S3 R3",
+			results: []string{
+				"unknown tool: unknown",
+				`invalid arguments for named: $: missing required property "name"`,
+				"blocked",
+				"c@3",
+			},
+		},
+		{
+			name: "suspended by a gate",
+			calls: []BatchCall{
+				{Call: call("parallel", `{"suspend":true}`)},
+				{Call: call("parallel", `{}`)},
+			},
+			facts:   "P0 S1 R1",
+			results: []string{"c@1"},
+		},
+		{
+			name: "aborted",
+			calls: []BatchCall{
+				{Call: call("cancel", `{}`)},
+				{Call: call("sequential", `{}`)},
+				{Call: call("parallel", `{}`)},
+			},
+			facts:   "S0 R0 R1 R2",
+			results: []string{"cancelled", aborted, aborted},
+		},
+		{
+			name: "nested call keeps the index of its caller",
+			calls: []BatchCall{
+				{Call: call("parallel", `{}`)},
+				{Call: call("outer", `{}`)},
+			},
+			facts:   "S0 R0 S1 R1",
+			results: []string{"c@0", "c/1@1"},
+		},
+		{
+			name: "resumed",
+			calls: []BatchCall{
+				{
+					Call:   call("parallel", `{}`),
+					Status: CallDone,
+					Result: &ToolResult{CallID: "c", Name: "parallel", Result: TextResult("earlier")},
+				},
+				{Call: call("parallel", `{"suspend":true}`), Status: CallSuspended, Layer: "g"},
+				{Call: call("parallel", `{}`), Status: CallResumed, Layer: LayerTool, Payload: json.RawMessage(`"p"`)},
+				{Call: call("parallel", `{}`), Status: CallStarted, StartedID: "s-old"},
+				{Call: call("sequential", `{}`), Status: CallStarted, StartedID: "s-old"},
+				{Call: call("parallel", `{}`)},
+			},
+			facts:   "S2 S5 R2 R3 R4 R5",
+			results: []string{"earlier", "c@2", "c@3", ambiguous, "c@5"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cancelRun = cancel
+			var parts []ai.Part
+			for _, bc := range tt.calls {
+				parts = append(parts, ai.Part{Type: ai.PartToolCall, ToolCall: &bc.Call})
+			}
+			batch := Batch{
+				Assistant:   ai.Message{Role: ai.RoleAssistant, Content: parts},
+				AssistantID: "a",
+				Calls:       tt.calls,
+			}
+			letters := map[FactKind]string{FactToolStarted: "S", FactToolResult: "R", FactSuspend: "P"}
+			var facts []string
+			env := BatchEnv{
+				Commit: func(_ context.Context, f Fact) (string, error) {
+					facts = append(facts, fmt.Sprint(letters[f.Kind], f.Index))
+					return fmt.Sprint("s", len(facts)), nil
+				},
+				Emit: func(Event) {},
+			}
+
+			it, _, err := exec.RunBatch(ctx, batch, env)
+			if err != nil {
+				t.Fatalf("RunBatch: %v", err)
+			}
+			if got := strings.Join(facts, " "); got != tt.facts {
+				t.Errorf("facts = %q, want %q", got, tt.facts)
+			}
+			var results []string
+			for _, r := range it.Results {
+				results = append(results, r.Text())
+			}
+			if !slices.Equal(results, tt.results) {
+				t.Errorf("results = %q, want %q", results, tt.results)
+			}
+		})
+	}
+}
+
 func TestAnnotations(t *testing.T) {
 	if !(Annotations{}).MayDestroy() || !(Annotations{}).IsOpenWorld() {
 		t.Error("unannotated tools must default to MCP hints")
@@ -272,7 +445,7 @@ func TestStepFrom(t *testing.T) {
 	if got := StepFrom(t.Context()); got != (StepInfo{}) {
 		t.Errorf("StepFrom outside a call = %+v, want zero", got)
 	}
-	info := StepInfo{StepID: "s1", CallID: "c1", Purpose: "compact"}
+	info := StepInfo{StepID: "s1", CallID: "c1", Index: 2, Purpose: "compact"}
 	if got := StepFrom(WithStep(t.Context(), info)); got != info {
 		t.Errorf("StepFrom(WithStep(%+v)) = %+v", info, got)
 	}
@@ -365,7 +538,7 @@ func TestWithStep_insideToolCall(t *testing.T) {
 		Call:   ai.ToolCall{ID: "c1", Name: "outer", Args: json.RawMessage(`{}`)},
 		Status: CallResumed, Layer: LayerTool, Payload: json.RawMessage(`"yes"`),
 	})
-	const expected = "{StepID:aux CallID:c1/1 Purpose:} resume=none | {StepID:s CallID:c1 Purpose:}"
+	const expected = "{StepID:aux CallID:c1/1 Index:0 Purpose:} resume=none | {StepID:s CallID:c1 Index:0 Purpose:}"
 	if got := results[0].Text(); got != expected {
 		t.Errorf("result = %q, want %q", got, expected)
 	}
@@ -419,13 +592,13 @@ func TestResumeFrom(t *testing.T) {
 		{
 			name:     "gate",
 			layer:    "g1",
-			expected: "{StepID:s CallID:c1/1 Purpose:} resume=none | resume=none",
+			expected: "{StepID:s CallID:c1/1 Index:0 Purpose:} resume=none | resume=none",
 			gates:    []string{`g1 c1:"p"`, "g2 c1:none", "g1 c1/1:none", "g2 c1/1:none"},
 		},
 		{
 			name:     "tool",
 			layer:    LayerTool,
-			expected: `{StepID:s CallID:c1/1 Purpose:} resume=none | resume="p"`,
+			expected: `{StepID:s CallID:c1/1 Index:0 Purpose:} resume=none | resume="p"`,
 			gates:    []string{"g1 c1/1:none", "g2 c1/1:none"},
 		},
 	}
@@ -467,7 +640,7 @@ func TestWithEmitter_insideToolCall(t *testing.T) {
 	}
 	var log eventLog
 	results := runCalls(t, exec, &log, BatchCall{Call: ai.ToolCall{ID: "c1", Name: "outer", Args: json.RawMessage(`{}`)}})
-	const expected = "{StepID:s CallID:c1/1 Purpose:} resume=none | {StepID:s CallID:c1 Purpose:}"
+	const expected = "{StepID:s CallID:c1/1 Index:0 Purpose:} resume=none | {StepID:s CallID:c1 Index:0 Purpose:}"
 	if got := results[0].Text(); got != expected {
 		t.Errorf("result = %q, want %q", got, expected)
 	}
@@ -509,7 +682,7 @@ func TestExecuteTool_parallelCalls(t *testing.T) {
 		calls = append(calls, BatchCall{Call: ai.ToolCall{ID: fmt.Sprint("c", i), Name: "outer", Args: json.RawMessage(`{}`)}})
 	}
 	for i, r := range runCalls(t, exec, &eventLog{}, calls...) {
-		expected := fmt.Sprintf("c%d: {StepID:aux-c%d CallID:c%d/1 Purpose:} resume=none", i, i, i)
+		expected := fmt.Sprintf("c%d: {StepID:aux-c%d CallID:c%d/1 Index:0 Purpose:} resume=none", i, i, i)
 		if got := r.Text(); got != expected {
 			t.Errorf("result %d = %q, want %q", i, got, expected)
 		}
@@ -598,7 +771,7 @@ func TestLoop_Run_cancelledAtFinalChunk(t *testing.T) {
 		isComplete bool
 		// expected
 		stopReason      ai.StopReason
-		facts           string // A: assistant, R: aborted tool result
+		facts           string // A: assistant, R: aborted tool result followed by its Index
 		isModelDoneSent bool
 	}{
 		{
@@ -614,7 +787,7 @@ func TestLoop_Run_cancelledAtFinalChunk(t *testing.T) {
 			reply:           twoCalls,
 			isComplete:      true,
 			stopReason:      ai.StopToolUse,
-			facts:           "ARR",
+			facts:           "AR0R1",
 			isModelDoneSent: true,
 		},
 		{
@@ -627,7 +800,7 @@ func TestLoop_Run_cancelledAtFinalChunk(t *testing.T) {
 			name:       "tool calls cut short",
 			reply:      twoCalls,
 			stopReason: ai.StopAborted,
-			facts:      "ARR",
+			facts:      "AR0R1",
 		},
 	}
 	for _, tt := range tests {
@@ -666,7 +839,7 @@ func TestLoop_Run_cancelledAtFinalChunk(t *testing.T) {
 				case f.Kind == FactAssistant:
 					kinds.WriteString("A")
 				case f.Kind == FactToolResult && IsAborted(Result{IsError: f.Message.IsError, Detail: f.Detail}):
-					kinds.WriteString("R")
+					fmt.Fprint(&kinds, "R", f.Index)
 				default:
 					kinds.WriteString("?")
 				}

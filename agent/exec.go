@@ -120,7 +120,9 @@ type BatchCall struct {
 type Batch struct {
 	Assistant   ai.Message
 	AssistantID string
-	Calls       []BatchCall
+	// Calls holds every tool call of Assistant in its order, finished ones
+	// included: a call's position here is its Index (StepInfo, Fact).
+	Calls []BatchCall
 }
 
 // NewBatch returns a batch of fresh calls for an assistant message.
@@ -173,12 +175,20 @@ const (
 )
 
 // Fact is something the loop needs recorded before it advances.
+//
+// Index is the call's 0-based position among the tool calls of the
+// assistant message, as in StepInfo, so that a Commit can tell apart calls
+// whose IDs repeat. It is set for ToolStarted, tool result and Suspend; 0
+// is also a valid position, so it means nothing for FactAssistant. session
+// does not record it, so its Step bodies, and with them the Step IDs, stay
+// as they were.
 type Fact struct {
 	Kind      FactKind
 	Message   ai.Message // assistant message or tool result
 	Err       error      // assistant message cut short by this model error (StopError)
 	CallID    string
 	Name      string
+	Index     int
 	Args      json.RawMessage // ToolStarted, Suspend
 	Layer     string          // Suspend
 	Suspend   *Suspend        // Suspend
@@ -220,6 +230,7 @@ func AmbiguousResult() Result {
 // slot is the working state of one call while its batch runs.
 type slot struct {
 	bc      BatchCall
+	index   int // in the batch
 	spec    ToolSpec
 	args    json.RawMessage
 	decided *Result        // decided without running the tool
@@ -238,7 +249,7 @@ type slot struct {
 func newSlots(calls []BatchCall) []*slot {
 	slots := make([]*slot, len(calls))
 	for i, bc := range calls {
-		slots[i] = &slot{bc: bc, args: bc.Call.Args}
+		slots[i] = &slot{bc: bc, index: i, args: bc.Call.Args}
 		if len(bc.Args) > 0 {
 			slots[i].args = bc.Args
 		}
@@ -384,18 +395,19 @@ func (e *Executor) recordResult(
 	if s.output == nil {
 		emit(Event{Kind: EventToolDone, Tool: name, CallID: callID, Args: s.args, Result: new(res)})
 	}
-	id, err := env.Commit(ctx, toolResultFact(callID, name, res))
+	id, err := env.Commit(ctx, toolResultFact(callID, name, s.index, res))
 	if err != nil {
 		return ToolResult{}, err
 	}
 	return ToolResult{StepID: id, CallID: callID, Name: name, Args: s.args, Result: res}, nil
 }
 
-func toolResultFact(callID, name string, res Result) Fact {
+func toolResultFact(callID, name string, index int, res Result) Fact {
 	return Fact{
 		Kind:   FactToolResult,
 		CallID: callID,
 		Name:   name,
+		Index:  index,
 		Message: ai.Message{
 			Role:       ai.RoleTool,
 			ToolCallID: callID,
@@ -566,7 +578,7 @@ func invalidArgsResult(name string, err error) Result {
 
 func (e *Executor) suspend(ctx context.Context, s *slot, env BatchEnv, layer string, suspension *Suspend) error {
 	_, err := env.Commit(ctx, Fact{
-		Kind: FactSuspend, CallID: s.bc.Call.ID, Name: s.bc.Call.Name,
+		Kind: FactSuspend, CallID: s.bc.Call.ID, Name: s.bc.Call.Name, Index: s.index,
 		Args: s.args, Layer: layer, Suspend: suspension,
 	})
 	if err != nil {
@@ -580,7 +592,9 @@ func (e *Executor) recordStarted(ctx context.Context, s *slot, env BatchEnv) err
 	if s.hasStarted {
 		return nil
 	}
-	id, err := env.Commit(ctx, Fact{Kind: FactToolStarted, CallID: s.bc.Call.ID, Name: s.bc.Call.Name, Args: s.args})
+	id, err := env.Commit(ctx, Fact{
+		Kind: FactToolStarted, CallID: s.bc.Call.ID, Name: s.bc.Call.Name, Index: s.index, Args: s.args,
+	})
 	if err != nil {
 		return err
 	}
@@ -616,7 +630,7 @@ func (e *Executor) invoke(ctx context.Context, s *slot, emit func(Event), maxPar
 	defer guard.close()
 	scope := newCallScope(e, s.bc.Call.Name, s.bc.Call.ID, "", maxParallel)
 	values := callValuesFrom(ctx)
-	values.step = StepInfo{StepID: s.startedID, CallID: s.bc.Call.ID}
+	values.step = StepInfo{StepID: s.startedID, CallID: s.bc.Call.ID, Index: s.index}
 	values.resume, values.scope, values.emit = s.resume, scope, guard.emit
 	callCtx := withCallValues(ctx, values)
 
@@ -679,7 +693,7 @@ func (e *Executor) runNested(ctx context.Context, parent *callScope, name string
 	defer release()
 	scope := newCallScope(e, name, callID, parent.callID, parent.maxParallel)
 	values := callValuesFrom(ctx)
-	values.step = StepInfo{StepID: values.step.StepID, CallID: callID}
+	values.step = StepInfo{StepID: values.step.StepID, CallID: callID, Index: values.step.Index}
 	values.scope = scope
 	nestedCtx := withCallValues(ctx, values)
 	emit(Event{Kind: EventToolStart, Tool: name, CallID: callID, ParentCallID: parent.callID, Args: args})
