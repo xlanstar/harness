@@ -66,14 +66,14 @@ type Outcome struct {
 	Err     error    // StatusFailed: the model error that ended the turn
 }
 
-type failTurn struct{ err error }
+type failTurnError struct{ err error }
 
-func (f failTurn) Error() string { return f.err.Error() }
-func (f failTurn) Unwrap() error { return f.err }
+func (f failTurnError) Error() string { return f.err.Error() }
+func (f failTurnError) Unwrap() error { return f.err }
 
 // FailTurn marks a hook error as ending the turn (like a model error)
 // rather than aborting the run as a failure to record.
-func FailTurn(err error) error { return failTurn{err: err} }
+func FailTurn(err error) error { return failTurnError{err: err} }
 
 // Loop is the agent loop. It records facts through Commit and only advances
 // once they are recorded.
@@ -233,7 +233,7 @@ func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
 }
 
 func (l *Loop) outcomeOfHookError(ctx context.Context, err error) (Outcome, error) {
-	if ft, ok := errors.AsType[failTurn](err); ok {
+	if ft, ok := errors.AsType[failTurnError](err); ok {
 		if ctx.Err() != nil {
 			return Outcome{Status: StatusAborted}, nil
 		}
