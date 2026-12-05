@@ -129,7 +129,7 @@ func (f FS) root() string {
 
 func (f FS) load(ctx context.Context) (Skills, error) {
 	if f.FS == nil {
-		return nil, errors.New("nil FS")
+		return nil, errors.New("nil fs")
 	}
 	root := f.root()
 	if _, err := fs.Stat(f.FS, root); errors.Is(err, fs.ErrNotExist) {
