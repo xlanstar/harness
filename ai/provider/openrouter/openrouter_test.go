@@ -139,11 +139,12 @@ func TestNew_catalog(t *testing.T) {
 		!reflect.DeepEqual(info.Pricing, want.Pricing) || !info.Images || !info.Documents {
 		t.Fatalf("info = %+v, want the catalog's %+v", info, want)
 	}
-	// o3-mini takes no images: they are replaced with a note. OpenRouter
+	// gpt-oss takes no images: they are replaced with a note. OpenRouter
 	// parses its documents.
-	if m := New("k", "openai/o3-mini"); !m.TextOnly || m.Info().Images || !m.Info().Documents ||
-		m.ContextWindow != 200_000 {
-		t.Fatalf("model = %+v", m)
+	oss, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "openai/gpt-oss-120b")
+	if m := New("k", "openai/gpt-oss-120b"); !ok || !m.TextOnly || m.Info().Images || !m.Info().Documents ||
+		m.ContextWindow != oss.ContextWindow {
+		t.Fatalf("model = %+v, want the catalog's %+v", m, oss)
 	}
 	if m := New("k", "google/gemini-3-pro"); m.ContextWindow != 0 || m.TextOnly || m.Pricing != (ai.Pricing{}) {
 		t.Fatalf("unknown model = %+v", m)

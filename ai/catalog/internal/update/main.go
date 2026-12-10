@@ -55,7 +55,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	entries, rep, err := merge(old, fresh)
+	entries, rep, err := merge(old, fresh, retained)
 	if err != nil {
 		return err
 	}
@@ -87,39 +87,49 @@ func (k key) String() string {
 	return fmt.Sprintf("%s %s (%s)", k.provider, k.id, k.typ)
 }
 
-// merge takes fresh's entries and keeps the old ones fresh lacks: pi
-// dropping a model says nothing about its price, and the model may still
-// be served.
-func merge(old, fresh []ai.ModelInfo) ([]ai.ModelInfo, report, error) {
+// merge returns fresh's entries and the retained ones pi does not list,
+// and how they differ from old.
+func merge(old, fresh, retained []ai.ModelInfo) ([]ai.ModelInfo, report, error) {
 	var rep report
-	byKey := map[key]ai.ModelInfo{}
-	for _, m := range old {
-		byKey[keyOf(m)] = m
-	}
-	entries := make([]ai.ModelInfo, 0, len(old)+len(fresh))
+	entries := slices.Clone(fresh)
+	inFresh := map[key]bool{}
 	for _, m := range fresh {
+		inFresh[keyOf(m)] = true
+	}
+	for _, m := range retained {
 		k := keyOf(m)
-		before, known := byKey[k]
-		delete(byKey, k)
+		if inFresh[k] {
+			rep.relisted = append(rep.relisted, k)
+			continue
+		}
+		rep.retained = append(rep.retained, k)
+		entries = append(entries, m)
+	}
+
+	oldByKey := map[key]ai.ModelInfo{}
+	for _, m := range old {
+		oldByKey[keyOf(m)] = m
+	}
+	for _, m := range entries {
+		k := keyOf(m)
+		if providerRank(m.Provider) < 0 {
+			return nil, report{}, fmt.Errorf("%v: no origin has provider %q", k, m.Provider)
+		}
+		before, known := oldByKey[k]
+		delete(oldByKey, k)
 		switch {
 		case !known:
 			rep.added = append(rep.added, k)
 		case entryLiteral(before) != entryLiteral(m):
 			rep.changed = append(rep.changed, k)
 		}
-		entries = append(entries, m)
 	}
 	for _, m := range old {
-		if _, isLeft := byKey[keyOf(m)]; isLeft {
-			rep.kept = append(rep.kept, keyOf(m))
-			entries = append(entries, m)
+		if _, isLeft := oldByKey[keyOf(m)]; isLeft {
+			rep.removed = append(rep.removed, keyOf(m))
 		}
 	}
-	for _, m := range entries {
-		if providerRank(m.Provider) < 0 {
-			return nil, report{}, fmt.Errorf("%v: no origin has provider %q", keyOf(m), m.Provider)
-		}
-	}
+
 	slices.SortFunc(entries, func(a, b ai.ModelInfo) int {
 		return cmp.Or(
 			cmp.Compare(providerRank(a.Provider), providerRank(b.Provider)),
@@ -131,9 +141,9 @@ func merge(old, fresh []ai.ModelInfo) ([]ai.ModelInfo, report, error) {
 }
 
 type report struct {
-	version              string
-	added, changed, kept []key
-	skipped              []string
+	version                                     string
+	added, changed, removed, retained, relisted []key
+	skipped                                     []string
 }
 
 func (r report) write(w io.Writer) error {
@@ -150,7 +160,13 @@ func (r report) write(w io.Writer) error {
 	}
 	writeKeys("Added", r.added)
 	writeKeys("Changed", r.changed)
-	writeKeys("No longer in pi's data, kept as they were", r.kept)
+	writeKeys("Removed, no longer in pi's data", r.removed)
+	if len(r.removed) > 0 {
+		b.WriteString("\nA removed model still served at the price it had goes back as an entry of " +
+			"`retained` (ai/catalog/internal/update/pi.go), with the evidence.\n")
+	}
+	writeKeys("Not in pi's data, retained", r.retained)
+	writeKeys("Listed by pi again, to drop from `retained`", r.relisted)
 	if len(r.skipped) > 0 {
 		fmt.Fprintf(&b, "\nLeft out (%d):\n\n", len(r.skipped))
 		for _, s := range r.skipped {

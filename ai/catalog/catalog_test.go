@@ -24,20 +24,14 @@ func TestLookup(t *testing.T) {
 	}
 }
 
-// TestLookup_corrections covers where the catalog departs from pi's data.
+// TestLookup_corrections covers past errors in pi's data; the generator's
+// tests (internal/update) cover the departures it applies.
 func TestLookup_corrections(t *testing.T) {
-	// The adapters send no context-1m beta header, without which the API
-	// stops Sonnet 4.5 at 200k.
-	for _, id := range []string{"claude-sonnet-4-5", "claude-sonnet-4-5-20250929"} {
-		if info, ok := catalog.Lookup("anthropic", ai.ModelTypeChat, id); !ok || info.ContextWindow != 200_000 {
-			t.Errorf("%s: context window %d, %v; want 200000", id, info.ContextWindow, ok)
-		}
-	}
 	// pi once priced it as Opus 4.1, three times every other regional Opus
 	// 4.6; the scheduled update must not bring that back unnoticed.
-	au, _ := catalog.Lookup("bedrock", ai.ModelTypeChat, "au.anthropic.claude-opus-4-6-v1")
+	au, isListed := catalog.Lookup("bedrock", ai.ModelTypeChat, "au.anthropic.claude-opus-4-6-v1")
 	eu, _ := catalog.Lookup("bedrock", ai.ModelTypeChat, "eu.anthropic.claude-opus-4-6-v1")
-	if au.Pricing != eu.Pricing {
+	if isListed && au.Pricing != eu.Pricing {
 		t.Errorf("au.anthropic.claude-opus-4-6-v1 pricing = %+v, want the eu one, %+v", au.Pricing, eu.Pricing)
 	}
 }

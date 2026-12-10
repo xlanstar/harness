@@ -104,25 +104,22 @@ func TestNew_catalog(t *testing.T) {
 		!reflect.DeepEqual(m.Pricing, want.Pricing) || m.Reasoning != want.Thinking {
 		t.Fatalf("model = %+v, want the catalog's %+v", m, want)
 	}
-	// The catalog knows that gpt-5-chat-latest does not reason, which its
-	// name does not tell.
-	if m := New("k", "gpt-5-chat-latest"); m.Reasoning || m.MaxOutput != 16_384 {
-		t.Fatalf("model = %+v", m)
-	}
-	if m := NewCompletions("k", "gpt-5-chat-latest"); m.Reasoning || m.TextOnly || !m.Documents ||
-		m.ContextWindow != 128_000 {
-		t.Fatalf("completions = %+v", m)
-	}
-	// PDFs need vision: o3-mini reads neither.
-	if m := NewCompletions("k", "o3-mini"); !m.TextOnly || m.Documents {
-		t.Fatalf("completions = %+v", m)
+	// Reasoning, images and documents follow the catalog; PDFs need vision.
+	for _, id := range []string{"gpt-6-astra", "gpt-4o"} {
+		want, ok := catalog.Lookup(Provider, ai.ModelTypeChat, id)
+		m := NewCompletions("k", id)
+		if !ok || m.ContextWindow != want.ContextWindow || m.Reasoning != want.Thinking ||
+			m.TextOnly == want.Images || m.Documents != want.Images {
+			t.Fatalf("completions = %+v, want the catalog's %+v", m, want)
+		}
 	}
 	// A compatible server's model of the same name is not OpenAI's.
 	if m := NewCompatible("http://localhost:1234/v1", "", "gpt-6-astra"); m.ContextWindow != 0 || m.Pricing.Input != 0 {
 		t.Fatalf("compatible = %+v", m)
 	}
-	if p := NewClassifier("k", "gpt-6-luna").Pricing; p.Input != 0.1 || p.Output != 0 {
-		t.Fatalf("classifier pricing = %+v", p)
+	classifier, _ := catalog.Lookup(Provider, ai.ModelTypeClassifier, "gpt-6-luna")
+	if p := NewClassifier("k", "gpt-6-luna").Pricing; p.Input == 0 || !reflect.DeepEqual(p, classifier.Pricing) {
+		t.Fatalf("classifier pricing = %+v, want the catalog's %+v", p, classifier.Pricing)
 	}
 }
 

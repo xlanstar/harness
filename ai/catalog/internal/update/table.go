@@ -25,9 +25,9 @@ import "github.com/xlanstar/harness/ai"
 // entry stays on one line, past the usual line length, so that the table
 // reads and diffs by model.
 //
-// internal/update holds the rules: which of pi's models are taken, and
-// where the table departs from pi's data. An entry pi no longer lists stays
-// as it was.
+// internal/update holds the rules: which of pi's models are taken, where
+// the table departs from pi's data, and which models pi no longer lists
+// are retained.
 var models = []ai.ModelInfo{
 `
 

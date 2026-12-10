@@ -54,6 +54,12 @@ var (
 	bedrockModel = regexp.MustCompile(`^(?:[a-z-]+\.)?(?:anthropic|openai)\.`)
 )
 
+// retained holds the models pi no longer lists that are known to be still
+// served at these values, each with its evidence. Without an entry here a
+// model pi drops leaves the table (see merge); pi's own data wins again
+// once it lists the model.
+var retained = []ai.ModelInfo{}
+
 func isOpenRouterModel(id string) bool {
 	isFamily := strings.HasPrefix(id, "anthropic/") || strings.HasPrefix(id, "openai/")
 	return isFamily && !strings.Contains(id, ":")
