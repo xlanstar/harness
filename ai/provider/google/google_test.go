@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
@@ -72,9 +73,10 @@ func TestNew(t *testing.T) {
 func TestNew_catalog(t *testing.T) {
 	env(t)
 	info := New("k", "gemini-2.5-pro").Info()
-	want := ai.Pricing{Input: 1.25, Output: 10, CacheRead: 0.125}
-	if info.ContextWindow != 1_048_576 || info.MaxOutput != 65_536 || info.Pricing != want || !info.Thinking {
-		t.Fatalf("info = %+v", info)
+	want, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "gemini-2.5-pro")
+	if !ok || info.ContextWindow != want.ContextWindow || info.MaxOutput != want.MaxOutput ||
+		info.Pricing != want.Pricing || !info.Thinking {
+		t.Fatalf("info = %+v, want the catalog's %+v", info, want)
 	}
 	// Unknown to the catalog: the adapter's defaults, and no prices.
 	if m := New("k", "gemini-x"); m.ContextWindow != 0 || m.MaxOutput != 0 || m.Pricing != (ai.Pricing{}) {

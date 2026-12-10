@@ -1,0 +1,77 @@
+# Regenerates ai/catalog/models.go from the latest pi-ai package and opens
+# (or refreshes) a pull request with it: prices change under review, never
+# straight on main, because a wrong price is harder to notice than a missing
+# one.
+name: Update model catalog
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: catalog-update
+
+jobs:
+  update:
+    # The futurenestit mirror replays this repository's main; a pull request
+    # there would fork the two histories.
+    if: github.repository == 'xlanstar/harness'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: catalog/update
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ai/go.mod
+          cache-dependency-path: |
+            go.sum
+            ai/go.sum
+
+      - name: Regenerate
+        run: go -C ai generate ./catalog > "$RUNNER_TEMP/summary.md"
+
+      - name: Compare with main and the open pull request
+        id: diff
+        run: |
+          changed=true
+          if git diff --quiet; then
+            changed=false
+          elif git fetch --depth=1 origin "$BRANCH" 2>/dev/null &&
+            git diff --quiet FETCH_HEAD -- ai/catalog/models.go; then
+            changed=false
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          go -C ai test ./...
+          go test ./...
+
+      - name: Open or update the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: xlanstar
+          GIT_AUTHOR_EMAIL: danny95624268@gmail.com
+          GIT_COMMITTER_NAME: xlanstar
+          GIT_COMMITTER_EMAIL: danny95624268@gmail.com
+        run: |
+          version=$(sed -n '1s/^Models from @earendil-works\/pi-ai \(.*\)\.$/\1/p' "$RUNNER_TEMP/summary.md")
+          title="chore(catalog): update models from pi-ai $version"
+          git switch -C "$BRANCH"
+          git commit -am "$title"
+          git push --force origin "$BRANCH"
+          state=$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null || true)
+          if [ "$state" = OPEN ]; then
+            gh pr edit "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/summary.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/summary.md"
+          fi

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
@@ -17,11 +19,13 @@ func TestNew(t *testing.T) {
 		tr.ResponseHeaderTimeout != httpclient.ResponseHeaderTimeout {
 		t.Fatalf("transport = %+v", tr)
 	}
-	if info := m.Info(); info.Provider != Provider || !info.Thinking || info.ContextWindow != 1_000_000 ||
-		info.MaxOutput != 64_000 || info.Pricing.Input != 3 || !info.Images || !info.Documents {
-		t.Fatalf("info = %+v", info)
+	want, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "global.anthropic.claude-sonnet-4-6")
+	if info := m.Info(); !ok || info.Provider != Provider || !info.Thinking || info.ContextWindow != want.ContextWindow ||
+		info.MaxOutput != want.MaxOutput || info.Pricing != want.Pricing || !info.Images || !info.Documents {
+		t.Fatalf("info = %+v, want the catalog's %+v", info, want)
 	}
-	if m := New("", "openai.gpt-oss-20b"); !m.TextOnly || m.MaxOutput != 16_384 {
+	oss, _ := catalog.Lookup(Provider, ai.ModelTypeChat, "openai.gpt-oss-20b")
+	if m := New("", "openai.gpt-oss-20b"); !m.TextOnly || m.MaxOutput == 0 || m.MaxOutput != oss.MaxOutput {
 		t.Fatalf("gpt-oss = %+v", m)
 	}
 	if m := New("", "amazon.nova-unknown"); m.MaxOutput != 0 || m.Pricing.Input != 0 {

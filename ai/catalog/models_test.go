@@ -7,7 +7,8 @@ import (
 	"github.com/xlanstar/harness/ai"
 )
 
-// TestModels checks the table for slips when it is edited by hand.
+// TestModels checks the table for slips in pi's data or the generator's
+// rules (internal/update).
 func TestModels(t *testing.T) {
 	type key struct {
 		provider, id string

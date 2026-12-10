@@ -110,7 +110,7 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 **Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。`provider.FromEnv` 給 CLI 與操作者，金鑰只取自環境變數；`provider.New` 給自己持有金鑰的程式（例如每個租戶一把），金鑰與端點只取自參數、完全不讀環境變數：租戶漏給金鑰時回報錯誤，而不是默默用上操作者的金鑰。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0；`provider.WithRetry` 同時做這兩件事。Provider 的建構子預設的 HTTP client 限制回應開始前的等待（對話 2 分鐘；分類、圖片、embedding 的結果完成才開始回應，10 分鐘）：沒有它，卡住的連線要等到呼叫者自己的逾時才失敗；不設整體逾時，因為串流回覆可能持續數分鐘。
 
-**模型目錄**（`ai/catalog`）是靜態、唯讀的資料，不連網：建構模型不做 I/O、結果可重現。它不提供註冊、查詢回傳副本，所以不是全域註冊表，也不在 Kernel 內。只收錄資料來源有數字的模型、不推估：錯的價格比零更難察覺；應用程式可以覆寫。
+**模型目錄**（`ai/catalog`）是靜態、唯讀的資料，不連網：建構模型不做 I/O、結果可重現。它不提供註冊、查詢回傳副本，所以不是全域註冊表，也不在 Kernel 內。只收錄資料來源有數字的模型、不推估：錯的價格比零更難察覺；應用程式可以覆寫。表格（`models.go`）由 `ai/catalog/internal/update` 從 pi 的 npm 套件（`@earendil-works/pi-ai`）產生，收錄規則與偏離 pi 資料之處都寫在產生器裡；排程的 CI（`.github/workflows/catalog.yml`）每天重新產生並開 PR，價格經過 review 才進 main，執行時仍不連網。pi 不再列出的模型保留原值：資料來源移除不代表模型停止服務，也不代表價格改變。
 
 **其他種類**：分類的答案是模型對各選項的機率分佈（例如 logprobs），而不是模型自述的信心。**不同模型的 embedding 不能比較**：存向量的程式要記下模型，`fallback` 只能在同一個模型的不同 provider 之間切換。`ai/retry`、`ai/fallback`、`ai/otelmodel`、`ai/proxy` 都能包四種模型；Go 無法對方法名不同的介面寫泛型，所以每種一個建構子，底下共用泛型實作。
 

@@ -5,12 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
+	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
@@ -97,9 +99,10 @@ func TestNew(t *testing.T) {
 func TestNew_catalog(t *testing.T) {
 	env(t)
 	m := New("k", "gpt-6-astra")
-	if m.ContextWindow != 272_000 || m.MaxOutput != 128_000 || m.Pricing.Input != 10 ||
-		m.Pricing.LongContextThreshold != 272_000 || !m.Reasoning {
-		t.Fatalf("model = %+v", m)
+	want, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "gpt-6-astra")
+	if !ok || m.ContextWindow != want.ContextWindow || m.MaxOutput != want.MaxOutput ||
+		!reflect.DeepEqual(m.Pricing, want.Pricing) || m.Reasoning != want.Thinking {
+		t.Fatalf("model = %+v, want the catalog's %+v", m, want)
 	}
 	// The catalog knows that gpt-5-chat-latest does not reason, which its
 	// name does not tell.

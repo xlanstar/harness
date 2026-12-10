@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
@@ -94,9 +95,10 @@ func TestNew(t *testing.T) {
 func TestNew_catalog(t *testing.T) {
 	env(t)
 	info := New("k", "claude-opus-4-8").Info()
-	want := ai.Pricing{Input: 5, Output: 25, CacheRead: 0.5, CacheWrite: 6.25, CacheWriteLong: 10}
-	if info.ContextWindow != 1_000_000 || info.MaxOutput != 128_000 || info.Pricing != want {
-		t.Fatalf("info = %+v", info)
+	want, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "claude-opus-4-8")
+	if !ok || info.ContextWindow != want.ContextWindow || info.MaxOutput != want.MaxOutput ||
+		info.Pricing != want.Pricing {
+		t.Fatalf("info = %+v, want the catalog's %+v", info, want)
 	}
 	// Unknown to the catalog: the adapter's defaults, and no prices.
 	if m := New("k", "claude-x"); m.ContextWindow != 0 || m.MaxOutput != 0 || m.Pricing != (ai.Pricing{}) {

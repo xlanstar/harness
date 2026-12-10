@@ -1,14 +1,16 @@
 // Package catalog holds the limits, capabilities and prices of known
 // models, for the provider constructors to fill in ai.ModelInfo.
 //
-// The data is static and taken from pi's model catalog (models.dev with
-// pi's corrections); nothing is fetched. A model the catalog does not know
-// is not found, and its values stay unknown (zero) or the adapter's
-// defaults. Prices change: a caller that knows better sets the model's
-// fields after construction.
+// The data is static and generated from pi's model catalog (models.dev
+// with pi's corrections) by internal/update; nothing is fetched at run
+// time. A model the catalog does not know is not found, and its values
+// stay unknown (zero) or the adapter's defaults. Prices change: a caller
+// that knows better sets the model's fields after construction.
 package catalog
 
 import "github.com/xlanstar/harness/ai"
+
+//go:generate go run ./internal/update
 
 // Lookup returns the ModelInfo of model id of type typ served by provider
 // (a provider package's Provider name, e.g. "anthropic", "bedrock"), and

@@ -12,6 +12,7 @@ import (
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
 	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
 )
 
@@ -133,9 +134,10 @@ func TestNew_catalog(t *testing.T) {
 		t.Fatalf("transport = %+v", tr)
 	}
 	info := m.Info()
-	if info.ContextWindow != 1_000_000 || info.MaxOutput != 128_000 || info.Pricing.Input != 3 ||
-		!info.Images || !info.Documents {
-		t.Fatalf("info = %+v", info)
+	want, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "anthropic/claude-sonnet-4.6")
+	if !ok || info.ContextWindow != want.ContextWindow || info.MaxOutput != want.MaxOutput ||
+		!reflect.DeepEqual(info.Pricing, want.Pricing) || !info.Images || !info.Documents {
+		t.Fatalf("info = %+v, want the catalog's %+v", info, want)
 	}
 	// o3-mini takes no images: they are replaced with a note. OpenRouter
 	// parses its documents.

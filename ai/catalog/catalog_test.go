@@ -8,14 +8,12 @@ import (
 )
 
 func TestLookup(t *testing.T) {
+	// The values follow pi's data (internal/update); only what names the
+	// model is fixed.
 	info, ok := catalog.Lookup("anthropic", ai.ModelTypeChat, "claude-sonnet-4-6")
-	want := ai.ModelInfo{
-		Provider: "anthropic", ID: "claude-sonnet-4-6", ContextWindow: 1_000_000, MaxOutput: 128_000,
-		Thinking: true, Images: true, Tools: true,
-		Pricing: ai.Pricing{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75, CacheWriteLong: 6},
-	}
-	if !ok || info != want {
-		t.Fatalf("Lookup = %+v, %v; want %+v", info, ok, want)
+	if !ok || info.Provider != "anthropic" || info.ID != "claude-sonnet-4-6" || info.Type != ai.ModelTypeChat ||
+		info.ContextWindow == 0 || info.Pricing.Input == 0 {
+		t.Fatalf("Lookup = %+v, %v", info, ok)
 	}
 
 	if _, ok := catalog.Lookup("anthropic", ai.ModelTypeChat, "claude-unknown-9"); ok {
@@ -35,20 +33,23 @@ func TestLookup_corrections(t *testing.T) {
 			t.Errorf("%s: context window %d, %v; want 200000", id, info.ContextWindow, ok)
 		}
 	}
-	// pi prices it as Opus 4.1 while every other Opus 4.6 costs a third.
-	if info, ok := catalog.Lookup("bedrock", ai.ModelTypeChat, "au.anthropic.claude-opus-4-6-v1"); ok {
-		t.Errorf("au.anthropic.claude-opus-4-6-v1 is listed with pricing %+v", info.Pricing)
+	// pi once priced it as Opus 4.1, three times every other regional Opus
+	// 4.6; the scheduled update must not bring that back unnoticed.
+	au, _ := catalog.Lookup("bedrock", ai.ModelTypeChat, "au.anthropic.claude-opus-4-6-v1")
+	eu, _ := catalog.Lookup("bedrock", ai.ModelTypeChat, "eu.anthropic.claude-opus-4-6-v1")
+	if au.Pricing != eu.Pricing {
+		t.Errorf("au.anthropic.claude-opus-4-6-v1 pricing = %+v, want the eu one, %+v", au.Pricing, eu.Pricing)
 	}
 }
 
 func TestLookup_typeIsPartOfTheKey(t *testing.T) {
 	chat, ok := catalog.Lookup("openai", ai.ModelTypeChat, "gpt-6-luna")
-	if !ok || chat.Type != ai.ModelTypeChat || chat.Pricing.Output != 0.5 || !chat.Tools {
+	if !ok || chat.Type != ai.ModelTypeChat || chat.Pricing.Output == 0 || !chat.Tools {
 		t.Fatalf("chat = %+v, %v", chat, ok)
 	}
 	classifier, ok := catalog.Lookup("openai", ai.ModelTypeClassifier, "gpt-6-luna")
-	if !ok || classifier.Type != ai.ModelTypeClassifier || classifier.ContextWindow != 922_000 ||
-		classifier.Pricing.Input != 0.1 || classifier.Pricing.Output != 0 || classifier.Tools {
+	if !ok || classifier.Type != ai.ModelTypeClassifier || classifier.ContextWindow == 0 ||
+		classifier.Pricing.Input == 0 || classifier.Pricing.Output != 0 || classifier.Tools {
 		t.Fatalf("classifier = %+v, %v", classifier, ok)
 	}
 	if _, ok := catalog.Lookup("openai", ai.ModelTypeImage, "gpt-6-luna"); ok {
@@ -58,23 +59,26 @@ func TestLookup_typeIsPartOfTheKey(t *testing.T) {
 
 func TestLookup_returnsACopy(t *testing.T) {
 	info, _ := catalog.Lookup("openai", ai.ModelTypeChat, "gpt-6-astra")
-	if info.Pricing.LongContext == nil || info.Pricing.LongContextThreshold != 272_000 {
-		t.Fatalf("pricing = %+v, want a long-context tier above 272k", info.Pricing)
+	if info.Pricing.LongContext == nil || info.Pricing.LongContextThreshold == 0 {
+		t.Fatalf("pricing = %+v, want a long-context tier", info.Pricing)
 	}
+	want := info.Pricing.LongContext.Input
 	info.Pricing.LongContext.Input = 0
 	again, _ := catalog.Lookup("openai", ai.ModelTypeChat, "gpt-6-astra")
-	if again.Pricing.LongContext.Input != 20 {
-		t.Fatalf("long-context input = %v after changing a lookup, want 20", again.Pricing.LongContext.Input)
+	if again.Pricing.LongContext.Input != want {
+		t.Fatalf("long-context input = %v after changing a lookup, want %v", again.Pricing.LongContext.Input, want)
 	}
 }
 
 // The provider defaults (ai/provider's Default…Model) that the sources
-// price; Claude Sonnet 5.5 and GPT Image 1 have no data.
+// price; GPT Image 1 has no data.
 func TestLookup_defaults(t *testing.T) {
 	for _, tc := range []struct {
 		provider, id string
 		typ          ai.ModelType
 	}{
+		{provider: "anthropic", id: "claude-sonnet-5-5", typ: ai.ModelTypeChat},
+		{provider: "openrouter", id: "anthropic/claude-sonnet-5.5", typ: ai.ModelTypeChat},
 		{provider: "openai", id: "gpt-6-astra", typ: ai.ModelTypeChat},
 		{provider: "openai", id: "gpt-6-luna", typ: ai.ModelTypeClassifier},
 		{provider: "bedrock", id: "global.anthropic.claude-sonnet-4-6", typ: ai.ModelTypeChat},
