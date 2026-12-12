@@ -1,7 +1,8 @@
 # Regenerates ai/catalog/models.go from the latest pi-ai package and opens
 # (or refreshes) a pull request with it: prices change under review, never
 # straight on main, because a wrong price is harder to notice than a missing
-# one.
+# one. Needs the repository setting "Allow GitHub Actions to create and
+# approve pull requests" (Settings > Actions > General).
 name: Update model catalog
 
 on:
@@ -37,14 +38,19 @@ jobs:
       - name: Regenerate
         run: go -C ai generate ./catalog > "$RUNNER_TEMP/summary.md"
 
-      - name: Compare with main and the open pull request
+      - name: Compare with main and the proposed branch
         id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A branch that matches only counts as proposed once a pull request
+        # exists for it: a run that pushed but failed to open one must retry.
         run: |
           changed=true
           if git diff --quiet; then
             changed=false
           elif git fetch --depth=1 origin "$BRANCH" 2>/dev/null &&
-            git diff --quiet FETCH_HEAD -- ai/catalog/models.go; then
+            git diff --quiet FETCH_HEAD -- ai/catalog/models.go &&
+            [ "$(gh pr list --head "$BRANCH" --state all --json number --jq length)" != 0 ]; then
             changed=false
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
