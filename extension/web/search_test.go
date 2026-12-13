@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -177,6 +178,143 @@ func TestDuckDuckGo_Search(t *testing.T) {
 			}
 			if !slices.Equal(hits, tt.expected) {
 				t.Errorf("hits = %+v", hits)
+			}
+		})
+	}
+}
+
+func TestAPISearchers(t *testing.T) {
+	tests := []struct {
+		name            string
+		newSearcher     func(endpoint, apiKey string) web.Searcher
+		authHeader      string
+		authValue       string
+		expectedRequest string // the JSON body, or the query of a GET
+		response        string
+		expected        []web.Hit
+	}{
+		{
+			name:            "tavily",
+			newSearcher:     func(endpoint, key string) web.Searcher { return web.Tavily{APIKey: key, Endpoint: endpoint} },
+			authHeader:      "Authorization",
+			authValue:       "Bearer key",
+			expectedRequest: `{"query":"go lang","max_results":2}`,
+			response: `{"results": [
+				{"title": "Go", "url": "https://go.dev", "content": " Build. "},
+				{"title": "FTP", "url": "ftp://files.example"},
+				{"title": "", "url": "https://pkg.go.dev"},
+				{"title": "More", "url": "https://more.example"}
+			]}`,
+			expected: []web.Hit{
+				{Title: "Go", URL: "https://go.dev", Snippet: "Build."},
+				{Title: "https://pkg.go.dev", URL: "https://pkg.go.dev"},
+			},
+		},
+		{
+			name:            "exa",
+			newSearcher:     func(endpoint, key string) web.Searcher { return web.Exa{APIKey: key, Endpoint: endpoint} },
+			authHeader:      "X-Api-Key",
+			authValue:       "key",
+			expectedRequest: `{"query":"go lang","numResults":2,"contents":{"highlights":true}}`,
+			response: `{"results": [
+				{"title": "Go", "url": "https://go.dev", "highlights": ["Build.", " ", "Ship."]},
+				{"title": "Packages", "url": "https://pkg.go.dev", "highlights": []},
+				{"title": "More", "url": "https://more.example"}
+			]}`,
+			expected: []web.Hit{
+				{Title: "Go", URL: "https://go.dev", Snippet: "Build.\n…\nShip."},
+				{Title: "Packages", URL: "https://pkg.go.dev"},
+			},
+		},
+		{
+			name:            "serper",
+			newSearcher:     func(endpoint, key string) web.Searcher { return web.Serper{APIKey: key, Endpoint: endpoint} },
+			authHeader:      "X-Api-Key",
+			authValue:       "key",
+			expectedRequest: `{"q":"go lang","num":2}`,
+			response: `{"knowledgeGraph": {"title": "Go"}, "organic": [
+				{"title": "Go", "link": "https://go.dev", "snippet": "Build.", "position": 1},
+				{"title": "Packages", "link": "https://pkg.go.dev", "position": 2},
+				{"title": "More", "link": "https://more.example", "position": 3}
+			]}`,
+			expected: []web.Hit{
+				{Title: "Go", URL: "https://go.dev", Snippet: "Build."},
+				{Title: "Packages", URL: "https://pkg.go.dev"},
+			},
+		},
+		{
+			name:            "perplexity",
+			newSearcher:     func(endpoint, key string) web.Searcher { return web.Perplexity{APIKey: key, Endpoint: endpoint} },
+			authHeader:      "Authorization",
+			authValue:       "Bearer key",
+			expectedRequest: `{"query":"go lang","max_results":2}`,
+			response: `{"id": "1", "results": [
+				{"title": "Go", "url": "https://go.dev", "snippet": "Build.\n\nShip.", "date": "2026-01-02"},
+				{"title": "Packages", "url": "https://pkg.go.dev", "snippet": ""}
+			]}`,
+			expected: []web.Hit{
+				{Title: "Go", URL: "https://go.dev", Snippet: "Build.\n\nShip."},
+				{Title: "Packages", URL: "https://pkg.go.dev"},
+			},
+		},
+		{
+			name:            "jina",
+			newSearcher:     func(endpoint, key string) web.Searcher { return web.Jina{APIKey: key, Endpoint: endpoint} },
+			authHeader:      "Authorization",
+			authValue:       "Bearer key",
+			expectedRequest: "num=2&q=go+lang",
+			response: `{"code": 200, "data": [
+				{"title": "Go", "url": "https://go.dev", "description": "Build."},
+				{"title": "Packages", "url": "https://pkg.go.dev"},
+				{"title": "More", "url": "https://more.example"}
+			]}`,
+			expected: []web.Hit{
+				{Title: "Go", URL: "https://go.dev", Snippet: "Build."},
+				{Title: "Packages", URL: "https://pkg.go.dev"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			failRequest := strings.NewReplacer("go lang", "fail", "go+lang", "fail").Replace(tt.expectedRequest)
+			srv := serveSearch(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(tt.authHeader) != tt.authValue || r.Header.Get("Accept") != "application/json" {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				request := r.URL.RawQuery
+				if r.Method == http.MethodPost && r.Header.Get("Content-Type") == "application/json" {
+					body, _ := io.ReadAll(r.Body)
+					request = string(body)
+				}
+				switch request {
+				case tt.expectedRequest:
+					_, _ = fmt.Fprint(w, tt.response)
+				case failRequest:
+					http.Error(w, " slow\n down ", http.StatusTooManyRequests)
+				default:
+					http.Error(w, "unexpected request "+request, http.StatusBadRequest)
+				}
+			})
+			endpoint := srv.URL + "/search"
+
+			hits, err := tt.newSearcher(endpoint, "key").Search(t.Context(), web.Query{Text: "go lang", Limit: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(hits, tt.expected) {
+				t.Errorf("hits = %+v", hits)
+			}
+
+			_, err = tt.newSearcher(endpoint, "key").Search(t.Context(), web.Query{Text: "fail", Limit: 2})
+			if statusErr, ok := errors.AsType[*web.StatusError](err); !ok || statusErr.Code != http.StatusTooManyRequests ||
+				err.Error() != tt.name+": http 429 Too Many Requests: slow down" {
+				t.Errorf("error status: %v", err)
+			}
+			_, err = tt.newSearcher(endpoint, "").Search(t.Context(), web.Query{Text: "go lang"})
+			if err == nil || err.Error() != tt.name+": no api key" {
+				t.Errorf("no api key: %v", err)
 			}
 		})
 	}

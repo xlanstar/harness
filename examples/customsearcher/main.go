@@ -1,23 +1,24 @@
-// Command customsearcher shows a custom web.Searcher: web_search backed by
-// the Tavily search API instead of a built-in provider.
+// Command customsearcher shows a custom web.Searcher: web_search that only
+// finds pages on a list of sites, such as a product's documentation, by
+// wrapping the built-in providers.
 //
 // Usage:
 //
 //	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
 //	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
-//	export TAVILY_API_KEY=tvly-...
-//	go run ./examples/customsearcher "What changed in the latest Go release?"
+//	export SEARCH_SITES=go.dev,pkg.go.dev
+//	export BRAVE_API_KEY=...       # optional: search with Brave before DuckDuckGo
+//	go run ./examples/customsearcher "How do I cancel a running HTTP request?"
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"github.com/xlanstar/harness/agent"
@@ -28,43 +29,39 @@ import (
 	"github.com/xlanstar/harness/session/memstore"
 )
 
-// tavily is a web.Searcher: one method that turns a query into hits.
-type tavily struct{ apiKey string }
+// siteSearcher is a web.Searcher: one method that turns a query into hits.
+// It asks next for pages on its sites only, and drops any other hit, since
+// not every provider honors the site: operator.
+type siteSearcher struct {
+	next  web.Searcher
+	sites []string
+}
 
-func (t tavily) Search(ctx context.Context, q web.Query) ([]web.Hit, error) {
-	body, err := json.Marshal(map[string]any{"query": q.Text, "max_results": q.Limit})
+func (s siteSearcher) Search(ctx context.Context, q web.Query) ([]web.Hit, error) {
+	operators := make([]string, len(s.sites))
+	for i, site := range s.sites {
+		operators[i] = "site:" + site
+	}
+	q.Text += " (" + strings.Join(operators, " OR ") + ")"
+	hits, err := s.next.Search(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, err // the model sees errors as the tool result
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.tavily.com/search", bytes.NewReader(body))
+	return slices.DeleteFunc(hits, func(hit web.Hit) bool { return !s.isOnSite(hit.URL) }), nil
+}
+
+func (s siteSearcher) isOnSite(rawURL string) bool {
+	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, err
+		return false
 	}
-	req.Header.Set("Authorization", "Bearer "+t.apiKey)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
+	host := strings.ToLower(u.Hostname())
+	for _, site := range s.sites {
+		if host == site || strings.HasSuffix(host, "."+site) {
+			return true
+		}
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tavily: http %s", resp.Status) // the model sees errors as the tool result
-	}
-	var out struct {
-		Results []struct {
-			Title   string `json:"title"`
-			URL     string `json:"url"`
-			Content string `json:"content"`
-		} `json:"results"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	hits := make([]web.Hit, 0, len(out.Results))
-	for _, r := range out.Results {
-		hits = append(hits, web.Hit{Title: r.Title, URL: r.URL, Snippet: r.Content})
-	}
-	return hits, nil
+	return false
 }
 
 func main() {
@@ -78,17 +75,27 @@ func main() {
 }
 
 func run(ctx context.Context, question string) error {
-	apiKey := os.Getenv("TAVILY_API_KEY")
-	if question == "" || apiKey == "" {
-		return errors.New("usage: TAVILY_API_KEY=... customsearcher <question>")
+	var sites []string
+	for site := range strings.SplitSeq(os.Getenv("SEARCH_SITES"), ",") {
+		if site = strings.ToLower(strings.TrimSpace(site)); site != "" {
+			sites = append(sites, site)
+		}
+	}
+	if question == "" || len(sites) == 0 {
+		return errors.New("usage: SEARCH_SITES=example.com,... customsearcher <question>")
 	}
 	model, err := provider.FromEnv("", "")
 	if err != nil {
 		return err
 	}
+	var providers web.Fallback
+	if key := os.Getenv("BRAVE_API_KEY"); key != "" {
+		providers = append(providers, web.Brave{APIKey: key})
+	}
+	providers = append(providers, web.DuckDuckGo{})
 	sess, err := session.Open(ctx, memstore.New(), "",
-		assistant{model: model},
-		web.Tools{Search: tavily{apiKey: apiKey}}, // web_fetch uses the default fetcher
+		assistant{model: model, sites: sites},
+		web.Tools{Search: siteSearcher{next: providers, sites: sites}}, // web_fetch uses the default fetcher
 	)
 	if err != nil {
 		return err
@@ -113,10 +120,14 @@ func run(ctx context.Context, question string) error {
 	return nil
 }
 
-type assistant struct{ model ai.ChatModel }
+type assistant struct {
+	model ai.ChatModel
+	sites []string
+}
 
 func (a assistant) Install(b *session.Builder) error {
 	b.AddModel("main", a.model)
-	b.AddSection("system", "Answer with web_search and web_fetch, and cite the URLs you used.")
+	b.AddSection("system", "Answer from the pages of "+strings.Join(a.sites, ", ")+
+		": find them with web_search, read them with web_fetch, and cite the URLs you used.")
 	return nil
 }

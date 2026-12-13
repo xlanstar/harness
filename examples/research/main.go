@@ -11,7 +11,9 @@
 //
 //	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
 //	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
-//	export BRAVE_API_KEY=...       # optional: search with Brave
+//	export PARALLEL_API_KEY=...    # optional: search with Parallel, and read pages that refuse bots
+//	export BRAVE_API_KEY=...       # optional: search with Brave; likewise TAVILY_API_KEY, EXA_API_KEY,
+//	                               # SERPER_API_KEY, PERPLEXITY_API_KEY and JINA_API_KEY
 //	export SEARXNG_URL=...         # optional: search with your SearXNG instance
 //	go run ./examples/research "What changed in the latest Go release?"
 //	go run ./examples/research    # continue the job after a crash
@@ -26,9 +28,12 @@
 // that fails before the reply starts (an overloaded server, a dropped
 // stream) is retried with backoff.
 //
-// Searches go to Brave and SearXNG when configured, and to DuckDuckGo
-// (keyless) when they fail or are not. Long pages are read in parts, and
-// reading on reuses the page recorded in -dir instead of fetching it again.
+// Searches go to the configured providers in the order above, and to
+// DuckDuckGo (keyless) when they fail or none is. Pages are read directly;
+// with PARALLEL_API_KEY, a page whose site answers with an error status
+// (often a bot check) is read through Parallel instead. Long pages are read
+// in parts, and reading on reuses the page recorded in -dir instead of
+// fetching it again.
 //
 // Asking another question in a finished job's -dir continues the same
 // research conversation. Pages on private and loopback addresses are
@@ -274,8 +279,22 @@ func (r researcher) Install(b *session.Builder) error {
 // key, but may answer a bot check.
 func searcher() web.Searcher {
 	var providers web.Fallback
-	if key := os.Getenv("BRAVE_API_KEY"); key != "" {
-		providers = append(providers, web.Brave{APIKey: key})
+	keyed := []struct {
+		env         string
+		newSearcher func(key string) web.Searcher
+	}{
+		{"PARALLEL_API_KEY", func(key string) web.Searcher { return web.Parallel{APIKey: key} }},
+		{"BRAVE_API_KEY", func(key string) web.Searcher { return web.Brave{APIKey: key} }},
+		{"TAVILY_API_KEY", func(key string) web.Searcher { return web.Tavily{APIKey: key} }},
+		{"EXA_API_KEY", func(key string) web.Searcher { return web.Exa{APIKey: key} }},
+		{"SERPER_API_KEY", func(key string) web.Searcher { return web.Serper{APIKey: key} }},
+		{"PERPLEXITY_API_KEY", func(key string) web.Searcher { return web.Perplexity{APIKey: key} }},
+		{"JINA_API_KEY", func(key string) web.Searcher { return web.Jina{APIKey: key} }},
+	}
+	for _, k := range keyed {
+		if key := os.Getenv(k.env); key != "" {
+			providers = append(providers, k.newSearcher(key))
+		}
 	}
 	if u := os.Getenv("SEARXNG_URL"); u != "" {
 		providers = append(providers, web.SearXNG{URL: u})
@@ -287,5 +306,19 @@ func fetcher(allowPrivate bool) web.Fetcher {
 	if allowPrivate {
 		return web.HTTP{Client: &http.Client{Timeout: 30 * time.Second}}
 	}
-	return web.HTTP{} // public addresses only
+	direct := web.HTTP{} // public addresses only
+	key := os.Getenv("PARALLEL_API_KEY")
+	if key == "" {
+		return direct
+	}
+	viaParallel := web.Parallel{APIKey: key}
+	return web.FetcherFunc(func(ctx context.Context, url string) (web.Page, error) {
+		page, err := direct.Fetch(ctx, url)
+		// Only a public site answered: private addresses are refused before
+		// any status, so their URLs are never sent to Parallel.
+		if _, isStatus := errors.AsType[*web.StatusError](err); isStatus {
+			return viaParallel.Fetch(ctx, url)
+		}
+		return page, err
+	})
 }

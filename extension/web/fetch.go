@@ -85,11 +85,9 @@ const acceptHeader = "text/markdown, text/html;q=0.9, text/plain;q=0.8, applicat
 
 // Fetch implements Fetcher.
 func (h HTTP) Fetch(ctx context.Context, rawURL string) (Page, error) {
-	// url.Parse lowercases the scheme, so HTTPS://... is accepted too.
-	u, err := url.Parse(rawURL)
-	isWebURL := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-	if !isWebURL {
-		return Page{}, fmt.Errorf("%q is not an http or https url", rawURL)
+	u, err := parseWebURL(rawURL)
+	if err != nil {
+		return Page{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -124,6 +122,16 @@ func (h HTTP) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	}
 	page.URL = finalURL.String()
 	return page, nil
+}
+
+func parseWebURL(rawURL string) (*url.URL, error) {
+	// url.Parse lowercases the scheme, so HTTPS://... is accepted too.
+	u, err := url.Parse(rawURL)
+	isWebURL := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	if !isWebURL {
+		return nil, fmt.Errorf("%q is not an http or https url", rawURL)
+	}
+	return u, nil
 }
 
 // decode turns a response body into a Page, by media type.

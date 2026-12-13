@@ -85,7 +85,7 @@ go get github.com/xlanstar/harness/ai@latest
 | Extension | 功能 |
 |---|---|
 | [`read`](extension/read/)、[`ls`](extension/ls/)、[`find`](extension/find/)、[`grep`](extension/grep/)、[`write`](extension/write/)、[`edit`](extension/edit/)、[`bash`](extension/bash/) | Coding Agent 的檔案與 shell 工具（參考 pi）。`find`、`grep` 以純 Go 實作並遵守 `.gitignore`；執行環境可以換成容器或遠端 |
-| [`web`](extension/web/) | `web_search`（Brave、SearXNG、DuckDuckGo，可依序備援）與 `web_fetch`（HTML 轉 Markdown、長頁分段、阻擋內網位址以防 SSRF） |
+| [`web`](extension/web/) | `web_search`（Parallel、Brave、Tavily、Exa、Serper、Perplexity、Jina、SearXNG、DuckDuckGo，可依序備援）與 `web_fetch`（HTML 轉 Markdown、長頁分段、阻擋內網位址以防 SSRF；也可改由 Parallel Extract 讀取 JS 頁面與 PDF） |
 | [`mcp`](extension/mcp/) | 接上 Model Context Protocol server 的工具（stdio、Streamable HTTP、SSE） |
 | [`codemode`](extension/codemode/) | 讓模型寫 JavaScript 呼叫其他工具：串接、並行、過濾大量結果，只把輸出交給模型 |
 | [`todo`](extension/todo/) | 長任務的待辦清單，還有未完成項目時提醒模型繼續 |

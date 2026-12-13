@@ -110,7 +110,7 @@ func TestTools_Search(t *testing.T) {
 		}
 		hits := []web.Hit{
 			{Title: "Go", URL: "https://go.dev", Snippet: "The Go language."},
-			{Title: "Tour", URL: "https://go.dev/tour"},
+			{Title: "Tour", URL: "https://go.dev/tour", Snippet: "Basics\n\n…  \nMethods\n"},
 			{Title: "Extra", URL: "https://go.dev/extra"},
 		}
 		return hits, nil
@@ -125,7 +125,7 @@ func TestTools_Search(t *testing.T) {
 
 	texts := toolResultTexts(sess.State())
 	expected := []string{
-		"1. Go\n   https://go.dev\n   The Go language.\n\n2. Tour\n   https://go.dev/tour",
+		"1. Go\n   https://go.dev\n   The Go language.\n\n2. Tour\n   https://go.dev/tour\n   Basics\n\n   …\n   Methods",
 		"quota exceeded",
 	}
 	if !slices.Equal(texts, expected) {

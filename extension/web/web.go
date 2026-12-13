@@ -4,12 +4,15 @@
 // It follows the approach of pi-web-access, simplified:
 //
 //   - Search providers are pluggable. A [Searcher] is one method; [Brave],
+//     [Parallel], [Tavily], [Exa], [Serper], [Perplexity], [Jina],
 //     [SearXNG] and the keyless [DuckDuckGo] are provided, and [Fallback]
 //     tries several in order, so a rate-limited or failing provider is
 //     backed up by the next one.
 //   - Pages are read by a [Fetcher]. The default, [HTTP], converts HTML to
 //     Markdown (keeping headings, lists, links and code), asks for
 //     Markdown first, and connects only to public addresses ([PublicClient]).
+//     [Parallel] reads pages through its Extract API instead, including
+//     pages built by scripts and PDFs.
 //   - Long pages are not cut off. web_fetch returns the page in parts:
 //     the model reads on with offset, or asks for the passages around some
 //     text with find.
@@ -147,9 +150,14 @@ func formatHits(query string, hits []Hit) string {
 			b.WriteString("\n\n")
 		}
 		fmt.Fprintf(&b, "%d. %s\n   %s", i+1, h.Title, h.URL)
-		if h.Snippet != "" {
-			b.WriteString("\n   ")
-			b.WriteString(h.Snippet)
+		// Indenting every line keeps a snippet of several lines (excerpts,
+		// Markdown) inside its hit.
+		for line := range strings.Lines(h.Snippet) {
+			b.WriteByte('\n')
+			if line = strings.TrimRight(line, " \t\r\n"); line != "" {
+				b.WriteString("   ")
+				b.WriteString(line)
+			}
 		}
 	}
 	return b.String()

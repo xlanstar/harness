@@ -87,8 +87,8 @@ func (b Brave) Search(ctx context.Context, q Query) ([]Hit, error) {
 		return nil, errors.New("brave: no api key")
 	}
 	params := url.Values{"q": {q.Text}}
-	if q.Limit > 0 {
-		params.Set("count", strconv.Itoa(min(q.Limit, MaxSearchLimit)))
+	if limit := apiLimit(q.Limit); limit > 0 {
+		params.Set("count", strconv.Itoa(limit))
 	}
 	endpoint := cmp.Or(b.Endpoint, "https://api.search.brave.com/res/v1/web/search")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+params.Encode(), nil)
@@ -106,7 +106,7 @@ func (b Brave) Search(ctx context.Context, q Query) ([]Hit, error) {
 			} `json:"results"`
 		} `json:"web"`
 	}
-	if err := getJSON(b.Client, req, &out); err != nil {
+	if err := doJSON(b.Client, req, DefaultMaxBodyBytes, &out); err != nil {
 		return nil, fmt.Errorf("brave: %w", err)
 	}
 	hits := make([]Hit, 0, len(out.Web.Results))
@@ -144,7 +144,7 @@ func (s SearXNG) Search(ctx context.Context, q Query) ([]Hit, error) {
 			Content string `json:"content"`
 		} `json:"results"`
 	}
-	if err := getJSON(s.Client, req, &out); err != nil {
+	if err := doJSON(s.Client, req, DefaultMaxBodyBytes, &out); err != nil {
 		if statusErr, ok := errors.AsType[*StatusError](err); ok && statusErr.Code == http.StatusForbidden {
 			err = fmt.Errorf("%w (is the json format enabled in search.formats?)", err)
 		}
@@ -249,6 +249,229 @@ func duckDuckGoTarget(href string, endpoint *url.URL) string {
 	return link.String()
 }
 
+// Tavily searches with the Tavily Search API (https://docs.tavily.com).
+type Tavily struct {
+	APIKey string
+	// Endpoint defaults to the Tavily search endpoint.
+	Endpoint string
+	Client   *http.Client // nil: a default client with a 30-second timeout
+}
+
+// Search implements Searcher.
+func (t Tavily) Search(ctx context.Context, q Query) ([]Hit, error) {
+	if t.APIKey == "" {
+		return nil, errors.New("tavily: no api key")
+	}
+	body := struct {
+		Query      string `json:"query"`
+		MaxResults int    `json:"max_results,omitempty"`
+	}{Query: q.Text, MaxResults: apiLimit(q.Limit)}
+	req, err := newJSONRequest(ctx, cmp.Or(t.Endpoint, "https://api.tavily.com/search"), body)
+	if err != nil {
+		return nil, fmt.Errorf("tavily: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+t.APIKey)
+	var out struct {
+		Results []struct {
+			Title   string `json:"title"`
+			URL     string `json:"url"`
+			Content string `json:"content"`
+		} `json:"results"`
+	}
+	if err := doJSON(t.Client, req, DefaultMaxBodyBytes, &out); err != nil {
+		return nil, fmt.Errorf("tavily: %w", err)
+	}
+	hits := make([]Hit, 0, len(out.Results))
+	for _, r := range out.Results {
+		hits = appendHit(hits, Hit{Title: r.Title, URL: r.URL, Snippet: r.Content})
+	}
+	return limitHits(hits, q.Limit), nil
+}
+
+// Exa searches with the Exa Search API (https://exa.ai/docs). The snippets
+// are the highlights Exa picks from each page for the query.
+type Exa struct {
+	APIKey string
+	// Endpoint defaults to the Exa search endpoint.
+	Endpoint string
+	Client   *http.Client // nil: a default client with a 30-second timeout
+}
+
+// Search implements Searcher.
+func (e Exa) Search(ctx context.Context, q Query) ([]Hit, error) {
+	if e.APIKey == "" {
+		return nil, errors.New("exa: no api key")
+	}
+	type contents struct {
+		Highlights bool `json:"highlights"`
+	}
+	body := struct {
+		Query      string   `json:"query"`
+		NumResults int      `json:"numResults,omitempty"`
+		Contents   contents `json:"contents"`
+	}{Query: q.Text, NumResults: apiLimit(q.Limit), Contents: contents{Highlights: true}}
+	req, err := newJSONRequest(ctx, cmp.Or(e.Endpoint, "https://api.exa.ai/search"), body)
+	if err != nil {
+		return nil, fmt.Errorf("exa: %w", err)
+	}
+	req.Header.Set("X-Api-Key", e.APIKey)
+	var out struct {
+		Results []struct {
+			Title      string   `json:"title"`
+			URL        string   `json:"url"`
+			Highlights []string `json:"highlights"`
+		} `json:"results"`
+	}
+	if err := doJSON(e.Client, req, DefaultMaxBodyBytes, &out); err != nil {
+		return nil, fmt.Errorf("exa: %w", err)
+	}
+	hits := make([]Hit, 0, len(out.Results))
+	for _, r := range out.Results {
+		hits = appendHit(hits, Hit{Title: r.Title, URL: r.URL, Snippet: joinExcerpts(r.Highlights)})
+	}
+	return limitHits(hits, q.Limit), nil
+}
+
+// Serper searches Google through the Serper API (https://serper.dev).
+type Serper struct {
+	APIKey string
+	// Endpoint defaults to the Serper web search endpoint.
+	Endpoint string
+	Client   *http.Client // nil: a default client with a 30-second timeout
+}
+
+// Search implements Searcher.
+func (s Serper) Search(ctx context.Context, q Query) ([]Hit, error) {
+	if s.APIKey == "" {
+		return nil, errors.New("serper: no api key")
+	}
+	body := struct {
+		Q   string `json:"q"`
+		Num int    `json:"num,omitempty"`
+	}{Q: q.Text, Num: apiLimit(q.Limit)}
+	req, err := newJSONRequest(ctx, cmp.Or(s.Endpoint, "https://google.serper.dev/search"), body)
+	if err != nil {
+		return nil, fmt.Errorf("serper: %w", err)
+	}
+	req.Header.Set("X-Api-Key", s.APIKey)
+	var out struct {
+		Organic []struct {
+			Title   string `json:"title"`
+			Link    string `json:"link"`
+			Snippet string `json:"snippet"`
+		} `json:"organic"`
+	}
+	if err := doJSON(s.Client, req, DefaultMaxBodyBytes, &out); err != nil {
+		return nil, fmt.Errorf("serper: %w", err)
+	}
+	hits := make([]Hit, 0, len(out.Organic))
+	for _, r := range out.Organic {
+		hits = appendHit(hits, Hit{Title: r.Title, URL: r.Link, Snippet: r.Snippet})
+	}
+	return limitHits(hits, q.Limit), nil
+}
+
+// Perplexity searches with the Perplexity Search API
+// (https://docs.perplexity.ai), which returns ranked pages, not an answer.
+type Perplexity struct {
+	APIKey string
+	// Endpoint defaults to the Perplexity search endpoint.
+	Endpoint string
+	Client   *http.Client // nil: a default client with a 30-second timeout
+}
+
+// Search implements Searcher.
+func (p Perplexity) Search(ctx context.Context, q Query) ([]Hit, error) {
+	if p.APIKey == "" {
+		return nil, errors.New("perplexity: no api key")
+	}
+	body := struct {
+		Query      string `json:"query"`
+		MaxResults int    `json:"max_results,omitempty"`
+	}{Query: q.Text, MaxResults: apiLimit(q.Limit)}
+	req, err := newJSONRequest(ctx, cmp.Or(p.Endpoint, "https://api.perplexity.ai/search"), body)
+	if err != nil {
+		return nil, fmt.Errorf("perplexity: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	var out struct {
+		Results []struct {
+			Title   string `json:"title"`
+			URL     string `json:"url"`
+			Snippet string `json:"snippet"`
+		} `json:"results"`
+	}
+	if err := doJSON(p.Client, req, DefaultMaxBodyBytes, &out); err != nil {
+		return nil, fmt.Errorf("perplexity: %w", err)
+	}
+	hits := make([]Hit, 0, len(out.Results))
+	for _, r := range out.Results {
+		hits = appendHit(hits, Hit{Title: r.Title, URL: r.URL, Snippet: r.Snippet})
+	}
+	return limitHits(hits, q.Limit), nil
+}
+
+// Jina searches with the Jina Search API (https://jina.ai), without the page
+// contents it can add: web_fetch reads the pages that matter.
+type Jina struct {
+	APIKey string
+	// Endpoint defaults to the Jina search endpoint.
+	Endpoint string
+	Client   *http.Client // nil: a default client with a 30-second timeout
+}
+
+// Search implements Searcher.
+func (j Jina) Search(ctx context.Context, q Query) ([]Hit, error) {
+	if j.APIKey == "" {
+		return nil, errors.New("jina: no api key")
+	}
+	params := url.Values{"q": {q.Text}}
+	if limit := apiLimit(q.Limit); limit > 0 {
+		params.Set("num", strconv.Itoa(limit))
+	}
+	endpoint := cmp.Or(j.Endpoint, "https://s.jina.ai/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+params.Encode(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("jina: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+j.APIKey)
+	req.Header.Set("X-Respond-With", "no-content")
+	var out struct {
+		Data []struct {
+			Title       string `json:"title"`
+			URL         string `json:"url"`
+			Description string `json:"description"`
+		} `json:"data"`
+	}
+	if err := doJSON(j.Client, req, DefaultMaxBodyBytes, &out); err != nil {
+		return nil, fmt.Errorf("jina: %w", err)
+	}
+	hits := make([]Hit, 0, len(out.Data))
+	for _, r := range out.Data {
+		hits = appendHit(hits, Hit{Title: r.Title, URL: r.URL, Snippet: r.Description})
+	}
+	return limitHits(hits, q.Limit), nil
+}
+
+// apiLimit is the number of results to ask a search API for; zero leaves
+// it to the API.
+func apiLimit(limit int) int {
+	return max(0, min(limit, MaxSearchLimit))
+}
+
+// joinExcerpts joins the passages an API picked from one page into a
+// snippet; the ellipsis marks the text left out between them.
+func joinExcerpts(excerpts []string) string {
+	kept := make([]string, 0, len(excerpts))
+	for _, e := range excerpts {
+		if e = strings.TrimSpace(e); e != "" {
+			kept = append(kept, e)
+		}
+	}
+	return strings.Join(kept, "\n…\n")
+}
+
 // appendHit appends hit when it links to a web page.
 func appendHit(hits []Hit, hit Hit) []Hit {
 	u, err := url.Parse(hit.URL)
@@ -280,7 +503,24 @@ func plainText(s string) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-func getJSON(client *http.Client, req *http.Request, v any) error {
+// newJSONRequest returns a POST request that sends body as JSON.
+func newJSONRequest(ctx context.Context, endpoint string, body any) (*http.Request, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	return req, nil
+}
+
+// doJSON sends req and decodes the JSON response into v. A response longer
+// than maxBytes is cut, and so fails to decode.
+func doJSON(client *http.Client, req *http.Request, maxBytes int64, v any) error {
 	resp, err := cmp.Or(client, defaultSearchClient).Do(req)
 	if err != nil {
 		return err
@@ -289,7 +529,7 @@ func getJSON(client *http.Client, req *http.Request, v any) error {
 	if err := checkStatus(resp); err != nil {
 		return err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, DefaultMaxBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 	if err != nil {
 		return err
 	}
@@ -303,7 +543,15 @@ func checkStatus(resp *http.Response) error {
 	if resp.StatusCode/100 == 2 {
 		return nil
 	}
-	bodyStart, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-	body := strings.Join(strings.Fields(string(bytes.ToValidUTF8(bodyStart, []byte("\uFFFD")))), " ")
-	return &StatusError{Code: resp.StatusCode, Status: resp.Status, Body: body}
+	bodyStart, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	return &StatusError{Code: resp.StatusCode, Status: resp.Status, Body: errorBody(string(bodyStart))}
+}
+
+// maxErrorBodyBytes is how much of an error body a StatusError shows.
+const maxErrorBodyBytes = 200
+
+// errorBody returns the start of an error body on one line.
+func errorBody(body string) string {
+	body = body[:runeStart(body, min(len(body), maxErrorBodyBytes))]
+	return strings.Join(strings.Fields(strings.ToValidUTF8(body, "\uFFFD")), " ")
 }

@@ -494,7 +494,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 - **完整 JSON Schema**：需要 `$ref`、`format`、`if/then/else` 時，以 `SetArgsValidator` 取代內建的子集（4.3）。工具的 `Schema` 仍原樣送給模型。
 - **`extension/mcp`**：請求送出後才逾時、取消或斷線時，server 可能已執行，結果記為不明（4.3）。
 - **`extension/toolresult`**：`Truncator` 在 `WrapTool` 截斷過大的結果，記錄下來的就是截斷後的結果；完整的輸出由 `Save` 存到別處，模型只看到位置。暫停的結果原樣通過。不經 session 時，turn executor 把 `Middleware` 交給 `agent.NewExecutor`；`Truncator` 的欄位就是選項，不另立 `Options` 型別。
-- **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
+- **`extension/web`**：讀取預設拒絕非公開位址（SSRF）。由遠端服務讀取的 Fetcher（`Parallel`）不從本機連線，所以不做這個檢查；代價是模型要讀的網址都會送給該服務。長頁面分段讀：抓到的整頁記在結果的 `Detail`，之後從 `State.ToolResults` 讀回，模型讀到的是同一份內容，跟著分支走，crash 與壓縮後仍在，也不需要另一個儲存；代價是 Store 的大小，由讀取上限控制。
 - **先記錄開始、再排隊**：`SetMaxParallelTools`（直接使用 `agent` 時是 `Loop.MaxParallelTools`）的上限讓排隊中的呼叫還沒有 `ToolStarted`（第 8 章）。應用程式要讓排隊的呼叫也算開始（例如它自己的紀錄在排隊前就記下開始），就不設上限，改在 `WrapTool` 排隊：middleware 在 `ToolStarted` 寫入之後才執行。等名額時看 ctx，取消就回傳 `AbortedResult()`；Kernel 寫入前檢查 ctx 不依賴上限，取消後還沒寫入的 call 照樣不執行（10.1 第 4 項）。巢狀呼叫（`ExecuteTool`）也經過 `WrapTool`，佔著名額的外層呼叫等不到自己的巢狀呼叫會死鎖（第 8 章）；巢狀呼叫的 ctx 來自外層工具，所以在交給工具的 ctx 標記已佔名額，看到標記就不再排隊。代價在恢復：排隊中 crash 的 call 已有 `ToolStarted`，`ReplayNever` 的記為 ambiguous、不重跑（6.1）。`uncertain` 的 `Skipper`（`Stop`）也不再保證略過排隊中的 call：它從 `EventToolDone` 得知結果不明，那時 middleware 已放出名額。Kernel 不提供這個 middleware：它只用 `WrapTool` 就能寫（第 10 章的複雜度預算），而它讓 `ReplayNever` 的恢復變差，不該是現成的選項。
 
 ### 9.3 權限、審批、預算、遮罩
