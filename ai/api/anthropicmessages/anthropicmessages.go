@@ -19,6 +19,7 @@ import (
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/cache"
 	"github.com/xlanstar/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai/oauth"
 )
 
 // Model is a model served by the Anthropic Messages API.
@@ -32,10 +33,13 @@ type Model struct {
 	BaseURL string
 	// APIKey is sent as x-api-key; empty sends none.
 	APIKey string
-	// AuthToken is sent as a bearer token (Authorization), for gateways and
-	// tokens that take it instead of an API key; empty sends none. With
-	// both set both are sent, e.g. a gateway's token and the API's key.
-	AuthToken     string
+	// Tokens returns the bearer token (Authorization) before each request,
+	// for gateways and tokens that take it instead of an API key:
+	// oauth.StaticToken for a fixed one, an oauth.Source for OAuth tokens
+	// that expire and are refreshed. A token it fails to return fails the
+	// request before it is sent; nil sends none. With APIKey both are sent,
+	// e.g. a gateway's token and the API's key.
+	Tokens        oauth.TokenSource
 	ID            string // e.g. "claude-sonnet-5-5"
 	ContextWindow int    // default 200k; when set, max_tokens is kept within it
 	MaxOutput     int    // default max_tokens (default 32000; set it for older models with a lower limit)
@@ -109,7 +113,7 @@ func (m *Model) maxOutput() int {
 
 // service returns the SDK's Messages service, built without the SDK's
 // environment defaults: a provider never receives another's key.
-func (m *Model) service() (sdk.MessageService, error) {
+func (m *Model) service(authToken string) (sdk.MessageService, error) {
 	switch {
 	case m.Provider == "":
 		return sdk.MessageService{}, errors.New("anthropic-messages: the provider name is not set")
@@ -119,12 +123,12 @@ func (m *Model) service() (sdk.MessageService, error) {
 	opts := []option.RequestOption{option.WithBaseURL(m.BaseURL)}
 	if m.APIKey != "" {
 		// Not option.WithAPIKey: it sends the key as a bearer token, which
-		// would collide with AuthToken and which servers and gateways that
+		// would collide with Tokens' and which servers and gateways that
 		// read only x-api-key reject. Anthropic takes either header.
 		opts = append(opts, option.WithHeader("X-Api-Key", m.APIKey))
 	}
-	if m.AuthToken != "" {
-		opts = append(opts, option.WithAuthToken(m.AuthToken))
+	if authToken != "" {
+		opts = append(opts, option.WithAuthToken(authToken))
 	}
 	if m.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(m.HTTPClient))
@@ -142,7 +146,12 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 			yield(ai.Chunk{}, err)
 			return
 		}
-		svc, err := m.service()
+		authToken, err := m.authToken(ctx)
+		if err != nil {
+			yield(ai.Chunk{}, err)
+			return
+		}
+		svc, err := m.service(authToken)
 		if err != nil {
 			yield(ai.Chunk{}, err)
 			return
@@ -157,4 +166,18 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 		defer func() { _ = stream.Close() }()
 		m.readStream(stream, names, yield)
 	}
+}
+
+// authToken returns the bearer token of a request, or "" for none. It is
+// not fetched in an SDK middleware, whose errors the SDK retries as
+// connection errors.
+func (m *Model) authToken(ctx context.Context) (string, error) {
+	if m.Tokens == nil {
+		return "", nil
+	}
+	token, err := m.Tokens.Token(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", m.Provider, err)
+	}
+	return token, nil
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/oauth"
 )
 
 // authJSON is a Codex CLI auth.json with the tokens, and fields harness
@@ -88,17 +89,18 @@ func newTokenServer(t *testing.T, status int, reply string) *tokenServer {
 	return s
 }
 
-func authFile(path string, srv *tokenServer) *AuthFile {
-	f := NewAuthFile(path)
-	f.tokenURL = srv.URL
-	return f
+// tokenSource returns NewTokenSource(path), refreshed at tokenURL.
+func tokenSource(path, tokenURL string) *oauth.Source {
+	c := OAuthConfig()
+	c.TokenURL = tokenURL
+	return newTokenSource(path, c)
 }
 
-func TestAuthFile_Token(t *testing.T) {
+func TestNewTokenSource(t *testing.T) {
 	srv := newTokenServer(t, http.StatusOK, `{}`)
 	valid := jwt(t, "a", time.Now().Add(time.Hour))
 	path := writeAuth(t, t.TempDir(), valid)
-	f := authFile(path, srv)
+	f := tokenSource(path, srv.URL)
 
 	got, err := f.Token(t.Context())
 	if err != nil || got != valid {
@@ -115,11 +117,11 @@ func TestAuthFile_Token(t *testing.T) {
 	}
 }
 
-func TestAuthFile_Token_refresh(t *testing.T) {
+func TestNewTokenSource_refresh(t *testing.T) {
 	fresh := jwt(t, "a", time.Now().Add(240*time.Hour))
 	srv := newTokenServer(t, http.StatusOK, `{"access_token":"`+fresh+`","refresh_token":"r2","id_token":"new-id","expires_in":864000}`)
 	path := writeAuth(t, t.TempDir(), jwt(t, "a", time.Now().Add(time.Minute)))
-	f := authFile(path, srv)
+	f := tokenSource(path, srv.URL)
 
 	var wg sync.WaitGroup
 	tokens := make([]string, 8)
@@ -138,7 +140,7 @@ func TestAuthFile_Token_refresh(t *testing.T) {
 		t.Errorf("%d refreshes, want one for all callers", n)
 	}
 	if form := srv.lastForm(); form.Get("grant_type") != "refresh_token" || form.Get("refresh_token") != "r1" ||
-		form.Get("client_id") != ClientID {
+		form.Get("client_id") != OAuthConfig().ClientID {
 		t.Errorf("refresh form = %v", form)
 	}
 	doc := readAuth(t, path)
@@ -158,7 +160,7 @@ func TestAuthFile_Token_refresh(t *testing.T) {
 	}
 }
 
-func TestAuthFile_Token_refreshFailure(t *testing.T) {
+func TestNewTokenSource_refreshFailure(t *testing.T) {
 	expired := jwt(t, "a", time.Now().Add(-time.Hour))
 	for _, tc := range []struct {
 		name          string
@@ -177,7 +179,7 @@ func TestAuthFile_Token_refreshFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newTokenServer(t, tc.status, tc.reply)
 			path := writeAuth(t, t.TempDir(), expired)
-			_, err := authFile(path, srv).Token(t.Context())
+			_, err := tokenSource(path, srv.URL).Token(t.Context())
 			if err == nil || errors.Is(err, ai.ErrTransient) != tc.wantTransient {
 				t.Errorf("err = %v, want transient %v", err, tc.wantTransient)
 			}
@@ -193,7 +195,7 @@ func TestAuthFile_Token_refreshFailure(t *testing.T) {
 
 // Another program sharing the file refreshed first, spending the refresh
 // token that was read: its tokens are taken.
-func TestAuthFile_Token_refreshedElsewhere(t *testing.T) {
+func TestNewTokenSource_refreshedElsewhere(t *testing.T) {
 	dir := t.TempDir()
 	path := writeAuth(t, dir, jwt(t, "a", time.Now().Add(-time.Hour)))
 	theirs := jwt(t, "a", time.Now().Add(240*time.Hour))
@@ -204,15 +206,14 @@ func TestAuthFile_Token_refreshedElsewhere(t *testing.T) {
 		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 	}))
 	defer srv.Close()
-	f := NewAuthFile(path)
-	f.tokenURL = srv.URL
+	f := tokenSource(path, srv.URL)
 
 	if got, err := f.Token(t.Context()); err != nil || got != theirs {
 		t.Errorf("Token() = %q, %v, want the other program's token", got, err)
 	}
 }
 
-func TestAuthFile_Token_noSignIn(t *testing.T) {
+func TestNewTokenSource_noSignIn(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CODEX_HOME", dir)
 	srv := newTokenServer(t, http.StatusOK, `{}`)
@@ -228,9 +229,49 @@ func TestAuthFile_Token_noSignIn(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := authFile("", srv).Token(t.Context())
+			_, err := tokenSource("", srv.URL).Token(t.Context())
 			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "codex login") {
 				t.Errorf("err = %v, want it to name %s and how to sign in", err, path)
+			}
+		})
+	}
+}
+
+// A sign-in saved where Codex CLI keeps none (oauth.Login's) is one Codex
+// CLI reads, and replaces an API key sign-in; Load reads it back.
+func TestAuthFile_Save(t *testing.T) {
+	access := jwt(t, "acct", time.Now().Add(time.Hour))
+	for name, content := range map[string]string{
+		"new file":     "",
+		"api key mode": `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-x","tokens":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "codex", "auth.json")
+			if content != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := NewAuthFile(path)
+			if err := f.Save(t.Context(), oauth.Tokens{Access: access, Refresh: "r", ID: "id"}); err != nil {
+				t.Fatal(err)
+			}
+			doc := readAuth(t, path)
+			saved, _ := doc["tokens"].(map[string]any)
+			if saved["access_token"] != access || saved["refresh_token"] != "r" || saved["id_token"] != "id" ||
+				saved["account_id"] != "acct" || doc["auth_mode"] != "chatgpt" {
+				t.Errorf("auth.json = %v", doc)
+			}
+			if _, ok := doc["OPENAI_API_KEY"]; !ok {
+				t.Errorf("auth.json = %v, want OPENAI_API_KEY kept or null", doc)
+			}
+			got, err := f.Load(t.Context())
+			if err != nil || got.Access != access || got.Refresh != "r" || got.ID != "id" ||
+				got.Expiry.Unix() != expiry(access).Unix() {
+				t.Errorf("Load() = %+v, %v", got, err)
 			}
 		})
 	}

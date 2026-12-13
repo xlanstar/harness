@@ -4,9 +4,12 @@
 //
 // It takes an API key, billed by the token, or the OAuth token of a Claude
 // subscription (Pro, Max…), which counts against the subscription's usage
-// limits: `claude setup-token` prints one valid for a year. Anthropic serves
-// subscription tokens only to requests that look like Claude Code's: New
-// sends them, as pi does, with Claude Code's identity opening the system
+// limits. New takes a fixed one, such as the year-long token `claude
+// setup-token` prints; NewSubscription takes an oauth.TokenSource, such as
+// NewTokenSource for the sign-in Claude Code keeps, refreshed as it nears
+// expiry. oauth.Login with OAuthConfig signs in without Claude Code.
+// Anthropic serves subscription tokens only to requests that look like
+// Claude Code's: both send them, as pi does, with Claude Code's identity opening the system
 // prompt, its client headers and betas, and tools that match its tools but
 // for case under its spelling. The cost reported for them is what the usage
 // would cost with an API key, not a charge.
@@ -23,6 +26,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/anthropicmessages"
 	"github.com/xlanstar/harness/ai/catalog"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
+	"github.com/xlanstar/harness/ai/oauth"
 )
 
 // Provider is the provider name reported on messages.
@@ -64,22 +68,32 @@ var claudeCodeTools = []string{
 // model the catalog knows come from it (package catalog). The HTTPClient
 // fails a response that has not started within two minutes.
 func New(apiKey, id string) *anthropicmessages.Model {
+	m := newModel(cmp.Or(os.Getenv("ANTHROPIC_BASE_URL"), BaseURL), id)
+	m.APIKey = cmp.Or(apiKey, os.Getenv("ANTHROPIC_API_KEY"))
+	var bearer string
+	switch {
+	case IsSubscriptionToken(m.APIKey):
+		m.APIKey, bearer = "", m.APIKey
+	case m.APIKey == "":
+		bearer = cmp.Or(os.Getenv("ANTHROPIC_AUTH_TOKEN"), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
+	}
+	if bearer != "" {
+		m.Tokens = oauth.StaticToken(bearer)
+	}
+	if IsSubscriptionToken(bearer) {
+		UseSubscription(m)
+	}
+	return m
+}
+
+// newModel returns model id at baseURL, without a key.
+func newModel(baseURL, id string) *anthropicmessages.Model {
 	m := &anthropicmessages.Model{
 		Provider:   Provider,
-		BaseURL:    cmp.Or(os.Getenv("ANTHROPIC_BASE_URL"), BaseURL),
-		APIKey:     cmp.Or(apiKey, os.Getenv("ANTHROPIC_API_KEY")),
+		BaseURL:    baseURL,
 		ID:         id,
 		Compat:     anthropicmessages.Compat{MaxImages: maxImages},
 		HTTPClient: httpclient.New(httpclient.ResponseHeaderTimeout),
-	}
-	switch {
-	case IsSubscriptionToken(m.APIKey):
-		m.APIKey, m.AuthToken = "", m.APIKey
-	case m.APIKey == "":
-		m.AuthToken = cmp.Or(os.Getenv("ANTHROPIC_AUTH_TOKEN"), os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"))
-	}
-	if IsSubscriptionToken(m.AuthToken) {
-		UseSubscription(m)
 	}
 	if info, ok := catalog.Lookup(Provider, ai.ModelTypeChat, id); ok {
 		m.ContextWindow, m.MaxOutput, m.Pricing = info.ContextWindow, info.MaxOutput, info.Pricing
@@ -92,7 +106,7 @@ func New(apiKey, id string) *anthropicmessages.Model {
 func IsSubscriptionToken(token string) bool { return strings.HasPrefix(token, "sk-ant-oat") }
 
 // UseSubscription sets m up for the OAuth token of a Claude subscription in
-// m.AuthToken, for models built without New.
+// m.Tokens, for models built without New or NewSubscription.
 func UseSubscription(m *anthropicmessages.Model) {
 	m.Compat.SystemPreamble = claudeCodeIdentity
 	m.Compat.ToolNames = claudeCodeTools

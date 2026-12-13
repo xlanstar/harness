@@ -22,6 +22,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/openaiimages"
 	"github.com/xlanstar/harness/ai/api/openairesponses"
 	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/oauth"
 	"github.com/xlanstar/harness/ai/provider"
 	"github.com/xlanstar/harness/ai/provider/openaicodex"
 	"github.com/xlanstar/harness/ai/provider/openrouter"
@@ -176,7 +177,7 @@ func TestNew_defaultEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a := m.(*anthropicmessages.Model); a.BaseURL != "https://api.anthropic.com" || a.APIKey != "k" ||
-		a.AuthToken != "" || a.ID != provider.DefaultAnthropicModel {
+		a.Tokens != nil || a.ID != provider.DefaultAnthropicModel {
 		t.Fatalf("anthropic = %+v", a)
 	}
 	checkHeaderTimeout(t, m.(*anthropicmessages.Model).HTTPClient, provider.ResponseHeaderTimeout)
@@ -209,7 +210,7 @@ func TestNew_defaultEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := m.(*openaicodex.Model); c.BaseURL != "" || c.Tokens != openaicodex.StaticToken("k") ||
+	if c := m.(*openaicodex.Model); c.BaseURL != "" || c.Tokens != oauth.StaticToken("k") ||
 		c.ID != provider.DefaultOpenAICodexModel {
 		t.Fatalf("openai-codex = %+v", c)
 	}
@@ -266,6 +267,11 @@ func TestNew_errors(t *testing.T) {
 		},
 		{name: provider.Bedrock, opts: []provider.Option{provider.WithRegion("us-east-1")}, want: "WithAPIKey"},
 		{name: provider.Bedrock, opts: []provider.Option{provider.WithAPIKey("k")}, want: "WithRegion"},
+		{name: provider.OpenAI, opts: []provider.Option{provider.WithTokenSource(oauth.StaticToken("t"))}, want: "oauth"},
+		{
+			name: provider.Anthropic, opts: []provider.Option{provider.WithAPIKey("k"), provider.WithTokenSource(oauth.StaticToken("t"))},
+			want: "set one",
+		},
 		{name: provider.TypeSafe, opts: []provider.Option{provider.WithAPIKey("k")}, want: "serves no chat models"},
 		{name: "gemini", opts: []provider.Option{provider.WithAPIKey("k")}, want: "unknown provider"},
 	} {
@@ -421,15 +427,49 @@ func TestFromEnv_claudeSubscription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := m.(*anthropicmessages.Model); a.APIKey != "" || a.AuthToken != "sk-ant-oat01-c" || a.Compat.SystemPreamble == "" {
+	if a := m.(*anthropicmessages.Model); a.APIKey != "" || a.Tokens != oauth.StaticToken("sk-ant-oat01-c") || a.Compat.SystemPreamble == "" {
 		t.Fatalf("anthropic = %+v, want the subscription token", a)
 	}
 	m, err = provider.New(provider.Anthropic, "", provider.WithAPIKey("sk-ant-oat01-k"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := m.(*anthropicmessages.Model); a.APIKey != "" || a.AuthToken != "sk-ant-oat01-k" || a.Compat.SystemPreamble == "" {
+	if a := m.(*anthropicmessages.Model); a.APIKey != "" || a.Tokens != oauth.StaticToken("sk-ant-oat01-k") || a.Compat.SystemPreamble == "" {
 		t.Fatalf("anthropic = %+v, want the subscription token", a)
+	}
+}
+
+// Named without a key, Anthropic signs in with Claude Code's sign-in.
+func TestFromEnv_claudeSignIn(t *testing.T) {
+	env(t)
+	m, err := provider.FromEnv(provider.Anthropic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := m.(*anthropicmessages.Model)
+	if _, ok := a.Tokens.(*oauth.Source); !ok || a.APIKey != "" ||
+		a.Compat.SystemPreamble == "" || a.ID != provider.DefaultAnthropicModel || a.BaseURL != "https://api.anthropic.com" {
+		t.Fatalf("anthropic = %+v, want Claude Code's sign-in", a)
+	}
+}
+
+func TestNew_tokenSource(t *testing.T) {
+	leakyEnv(t)
+	tokens := provider.WithTokenSource(oauth.StaticToken("t"))
+	m, err := provider.New(provider.Anthropic, "", tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := m.(*anthropicmessages.Model); a.Tokens != oauth.StaticToken("t") || a.APIKey != "" ||
+		a.Compat.SystemPreamble == "" || a.BaseURL != "https://api.anthropic.com" {
+		t.Fatalf("anthropic = %+v, want the token source", a)
+	}
+	m, err = provider.New(provider.OpenAICodex, "", tokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := m.(*openaicodex.Model); c.Tokens != oauth.StaticToken("t") {
+		t.Fatalf("openai-codex = %+v, want the token source", c)
 	}
 }
 
@@ -440,14 +480,14 @@ func TestFromEnv_openAICodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := m.(*openaicodex.Model)
-	if _, ok := c.Tokens.(*openaicodex.AuthFile); !ok || c.ID != provider.DefaultOpenAICodexModel || c.BaseURL != "" {
+	if _, ok := c.Tokens.(*oauth.Source); !ok || c.ID != provider.DefaultOpenAICodexModel || c.BaseURL != "" {
 		t.Fatalf("openai-codex = %+v, want Codex CLI's sign-in", c)
 	}
 	checkHeaderTimeout(t, c.HTTPClient, provider.ResponseHeaderTimeout)
 
 	t.Setenv("OPENAI_CODEX_TOKEN", "c")
 	if m, err = provider.FromEnv(provider.OpenAICodex, "gpt-x"); err != nil ||
-		m.(*openaicodex.Model).Tokens != openaicodex.StaticToken("c") {
+		m.(*openaicodex.Model).Tokens != oauth.StaticToken("c") {
 		t.Fatalf("FromEnv = %+v, %v; want OPENAI_CODEX_TOKEN", m, err)
 	}
 }
@@ -479,7 +519,6 @@ func TestFromEnv_routers(t *testing.T) {
 func TestFromEnv_errors(t *testing.T) {
 	env(t)
 	for name, want := range map[string]string{
-		provider.Anthropic:  "ANTHROPIC_API_KEY",
 		provider.OpenAI:     "OPENAI_API_KEY",
 		provider.OpenRouter: "OPENROUTER_API_KEY",
 		provider.Azure:      "AZURE_OPENAI_API_KEY",
@@ -498,7 +537,10 @@ func TestFromEnv_errors(t *testing.T) {
 // Options for New are not mixed with the environment's keys.
 func TestFromEnv_rejectsNewOptions(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o")
-	newOptions := []provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL("http://x"), provider.WithRegion("r")}
+	newOptions := []provider.Option{
+		provider.WithAPIKey("k"), provider.WithTokenSource(oauth.StaticToken("t")), provider.WithBaseURL("http://x"),
+		provider.WithRegion("r"),
+	}
 	for _, opt := range newOptions {
 		if m, err := provider.FromEnv(provider.Anthropic, "", opt); err == nil ||
 			!strings.Contains(err.Error(), "for New") {

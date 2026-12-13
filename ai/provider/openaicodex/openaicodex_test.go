@@ -15,6 +15,7 @@ import (
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/catalog"
+	"github.com/xlanstar/harness/ai/oauth"
 )
 
 const sampleStream = "event: response.completed\n" +
@@ -55,7 +56,7 @@ func serve(t *testing.T, got *request) *httptest.Server {
 func TestNew(t *testing.T) {
 	t.Setenv("OPENAI_CODEX_TOKEN", "env-token")
 	m := New(nil, "gpt-6-astra")
-	if m.Tokens != StaticToken("env-token") {
+	if m.Tokens != oauth.StaticToken("env-token") {
 		t.Errorf("Tokens = %#v, want OPENAI_CODEX_TOKEN", m.Tokens)
 	}
 	info, ok := catalog.Lookup(Provider, ai.ModelTypeChat, "gpt-6-astra")
@@ -69,10 +70,10 @@ func TestNew(t *testing.T) {
 	}
 
 	t.Setenv("OPENAI_CODEX_TOKEN", "")
-	if _, ok := New(nil, "x").Tokens.(*AuthFile); !ok {
+	if _, ok := New(nil, "x").Tokens.(*oauth.Source); !ok {
 		t.Error("New(nil) without OPENAI_CODEX_TOKEN does not use Codex CLI's sign-in")
 	}
-	if tokens := StaticToken("k"); New(tokens, "x").Tokens != tokens {
+	if tokens := oauth.StaticToken("k"); New(tokens, "x").Tokens != tokens {
 		t.Error("New does not keep the token source given")
 	}
 }
@@ -81,7 +82,7 @@ func TestModel_Stream(t *testing.T) {
 	var got request
 	srv := serve(t, &got)
 	token := jwt(t, "acct-1", time.Now().Add(time.Hour))
-	m := New(StaticToken(token), "gpt-6-astra")
+	m := New(oauth.StaticToken(token), "gpt-6-astra")
 	m.BaseURL = srv.URL + "/backend-api/codex"
 	req := ai.ChatRequest{
 		Messages:    []ai.Message{ai.SystemText("Be brief."), ai.UserText("hi")},
@@ -132,7 +133,7 @@ func TestModel_Stream_signInFailure(t *testing.T) {
 	var fetched atomic.Int32
 	for _, tc := range []struct {
 		name    string
-		tokens  TokenSource
+		tokens  oauth.TokenSource
 		req     ai.ChatRequest
 		wantErr string
 	}{
@@ -140,8 +141,8 @@ func TestModel_Stream_signInFailure(t *testing.T) {
 			name: "token error", tokens: tokenFunc(func(context.Context) (string, error) { return "", errExpired }),
 			wantErr: "sign-in expired",
 		},
-		{name: "not a jwt", tokens: StaticToken("opaque"), wantErr: "not a jwt"},
-		{name: "no account", tokens: StaticToken(jwt(t, "", time.Now().Add(time.Hour))), wantErr: "no chatgpt account"},
+		{name: "not a jwt", tokens: oauth.StaticToken("opaque"), wantErr: "not a jwt"},
+		{name: "no account", tokens: oauth.StaticToken(jwt(t, "", time.Now().Add(time.Hour))), wantErr: "no chatgpt account"},
 		{name: "no token source", wantErr: "no token source"},
 		{
 			name: "invalid request",

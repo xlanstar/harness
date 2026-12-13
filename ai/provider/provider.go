@@ -24,7 +24,7 @@
 // the environment and per-model quirks. It serves models through one or
 // more APIs:
 //
-//	anthropic    anthropic.New (Anthropic Messages)
+//	anthropic    anthropic.New, anthropic.NewSubscription (Anthropic Messages)
 //	openai       openai.New (Responses), openai.NewCompletions (Chat Completions);
 //	             openai.NewCompatible for compatible servers (Chat Completions)
 //	openai-codex openaicodex.New (Responses, on a ChatGPT subscription)
@@ -50,6 +50,11 @@
 // and endpoint come only from its options, so a tenant without a key gets
 // an error, not the operator's key. Programs that need more control
 // construct the adapters directly.
+//
+// Anthropic and OpenAI Codex also sign in with the OAuth access tokens of
+// subscriptions (package oauth): New takes an oauth.TokenSource with
+// WithTokenSource, and FromEnv uses the sign-in their CLIs keep when no key
+// is set.
 package provider
 
 import (
@@ -62,10 +67,12 @@ import (
 	"github.com/openai/openai-go/v3/option"
 
 	"github.com/xlanstar/harness/ai"
+	"github.com/xlanstar/harness/ai/api/anthropicmessages"
 	"github.com/xlanstar/harness/ai/api/openaicompletions"
 	"github.com/xlanstar/harness/ai/api/openaiembeddings"
 	"github.com/xlanstar/harness/ai/api/openaiimages"
 	"github.com/xlanstar/harness/ai/internal/httpclient"
+	"github.com/xlanstar/harness/ai/oauth"
 	"github.com/xlanstar/harness/ai/provider/anthropic"
 	"github.com/xlanstar/harness/ai/provider/azure"
 	"github.com/xlanstar/harness/ai/provider/bedrock"
@@ -130,8 +137,9 @@ const ResultTimeout = httpclient.ResultTimeout
 // Every provider needs WithAPIKey but OpenAI with WithBaseURL: a compatible
 // server, over Chat Completions, may take no key. For Anthropic the key may
 // be a Claude subscription's OAuth token. For OpenAI Codex it is the OAuth
-// access token of a ChatGPT sign-in, which is not refreshed: long-lived
-// programs use openaicodex.New with a TokenSource that refreshes it. Azure
+// access token of a ChatGPT sign-in. Neither is refreshed: long-lived
+// programs sign Anthropic and OpenAI Codex in with WithTokenSource instead,
+// e.g. an oauth.Source. Azure
 // needs WithBaseURL, its resource, and id is the deployment name. Bedrock
 // takes a Bedrock API key, sent as a bearer token, and needs WithRegion; for
 // the AWS credential chain (AWS_PROFILE, an IAM role…), which is read from
@@ -164,13 +172,17 @@ func New(name, id string, opts ...Option) (ai.ChatModel, error) {
 //
 // Anthropic takes the OAuth token of a Claude subscription
 // (`claude setup-token`) in CLAUDE_CODE_OAUTH_TOKEN, or in any of its key
-// variables (anthropic.New).
+// variables (anthropic.New). Named without any of them set, it signs in
+// with the sign-in Claude Code keeps in .credentials.json under
+// CLAUDE_CONFIG_DIR (default ~/.claude), read when a request needs a token
+// and refreshed as it nears expiry (anthropic.NewTokenSource); an empty name
+// does not pick it so.
 //
 // OpenAI Codex, which serves ChatGPT subscriptions, signs in with
 // OPENAI_CODEX_TOKEN, an OAuth access token, else with the sign-in Codex
 // CLI keeps (`codex login`) in auth.json under CODEX_HOME (default
 // ~/.codex), read when a request needs a token and refreshed as it nears
-// expiry (openaicodex.AuthFile). An empty name picks it only for
+// expiry (openaicodex.NewTokenSource). An empty name picks it only for
 // OPENAI_CODEX_TOKEN, after the providers above.
 //
 // OpenAI uses the Responses API, or Chat Completions at OPENAI_BASE_URL
@@ -205,6 +217,9 @@ func FromEnv(name, id string, opts ...Option) (ai.ChatModel, error) {
 // carry.
 type chatEndpoint struct {
 	apiKey string
+	// tokens signs Anthropic and OpenAI Codex in with OAuth, in place of
+	// apiKey.
+	tokens oauth.TokenSource
 	// baseURL replaces the provider's default endpoint; for OpenAI it is a
 	// compatible server, for Azure the resource (required).
 	baseURL string
@@ -218,7 +233,16 @@ type chatEndpoint struct {
 // optionEndpoint returns the endpoint of provider name the options give, or
 // what New is missing to build it.
 func optionEndpoint(name string, c config) (chatEndpoint, error) {
-	e := chatEndpoint{apiKey: c.apiKey, baseURL: c.baseURL, region: c.region, isExplicit: true}
+	e := chatEndpoint{apiKey: c.apiKey, tokens: c.tokens, baseURL: c.baseURL, region: c.region, isExplicit: true}
+	if c.tokens != nil {
+		switch {
+		case name != Anthropic && name != OpenAICodex:
+			return e, fmt.Errorf("%s does not sign in with oauth: WithTokenSource is for %s and %s", name, Anthropic, OpenAICodex)
+		case c.apiKey != "":
+			return e, errors.New("WithAPIKey and WithTokenSource both sign the requests in: set one")
+		}
+		return e, nil
+	}
 	switch name {
 	case "":
 		return e, errors.New("New needs the provider name")
@@ -260,15 +284,17 @@ func envEndpoint(name string) (chatEndpoint, error) {
 		// Without a key, anthropic.New reads the bearer tokens itself.
 		e.apiKey = os.Getenv("ANTHROPIC_API_KEY")
 		if e.apiKey == "" && os.Getenv("ANTHROPIC_AUTH_TOKEN") == "" && os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") == "" {
-			err = errors.New("ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN is not set")
+			e.tokens = anthropic.NewTokenSource("")
 		}
 		e.baseURL = os.Getenv("ANTHROPIC_BASE_URL")
 	case OpenAI:
 		e.apiKey, err = requireEnv("OPENAI_API_KEY")
 		e.baseURL = os.Getenv("OPENAI_BASE_URL")
 	case OpenAICodex:
-		// Optional: without it, Codex CLI's sign-in is read when needed.
 		e.apiKey = os.Getenv("OPENAI_CODEX_TOKEN")
+		if e.apiKey == "" {
+			e.tokens = openaicodex.NewTokenSource("")
+		}
 	case OpenRouter:
 		e.apiKey, err = requireEnv("OPENROUTER_API_KEY")
 	case Azure:
@@ -289,12 +315,19 @@ func envEndpoint(name string) (chatEndpoint, error) {
 	return e, err
 }
 
+func anthropicModel(e chatEndpoint, id string) *anthropicmessages.Model {
+	if e.tokens != nil {
+		return anthropic.NewSubscription(e.tokens, id)
+	}
+	return anthropic.New(e.apiKey, id)
+}
+
 // chatModel returns model id of provider name at e, for New and FromEnv
 // alike.
 func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) {
 	switch name {
 	case Anthropic:
-		m := anthropic.New(e.apiKey, cmp.Or(id, DefaultAnthropicModel))
+		m := anthropicModel(e, cmp.Or(id, DefaultAnthropicModel))
 		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, anthropic.BaseURL), c.maxRetries
 		return m, nil
 	case OpenAI:
@@ -311,9 +344,9 @@ func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) 
 		m.MaxRetries = c.maxRetries
 		return m, nil
 	case OpenAICodex:
-		var tokens openaicodex.TokenSource = openaicodex.NewAuthFile("")
-		if e.apiKey != "" {
-			tokens = openaicodex.StaticToken(e.apiKey)
+		tokens := e.tokens
+		if tokens == nil {
+			tokens = oauth.StaticToken(e.apiKey)
 		}
 		m := openaicodex.New(tokens, cmp.Or(id, DefaultOpenAICodexModel))
 		m.BaseURL, m.MaxRetries = e.baseURL, c.maxRetries
@@ -513,9 +546,9 @@ func unknownProvider(name string) error {
 }
 
 // An Option configures the model New, FromEnv, ClassifierFromEnv,
-// ImageFromEnv or EmbeddingFromEnv returns. WithAPIKey, WithBaseURL and
-// WithRegion are for New: the …FromEnv functions fail with them rather
-// than mix a key the program holds with the environment's.
+// ImageFromEnv or EmbeddingFromEnv returns. WithAPIKey, WithTokenSource,
+// WithBaseURL and WithRegion are for New: the …FromEnv functions fail with
+// them rather than mix a key the program holds with the environment's.
 type Option func(*config)
 
 type config struct {
@@ -524,7 +557,9 @@ type config struct {
 	retry      *retry.Policy
 
 	apiKey, baseURL, region string
-	// hasNewOnlyOption reports WithAPIKey, WithBaseURL or WithRegion.
+	tokens                  oauth.TokenSource
+	// hasNewOnlyOption reports WithAPIKey, WithTokenSource, WithBaseURL or
+	// WithRegion.
 	hasNewOnlyOption bool
 }
 
@@ -543,7 +578,7 @@ func newConfig(opts []Option) config {
 func (c config) checkEnvOnly(fn string) error {
 	if c.hasNewOnlyOption {
 		return fmt.Errorf("%s reads keys and endpoints from the environment: "+
-			"WithAPIKey, WithBaseURL and WithRegion are for New", fn)
+			"WithAPIKey, WithTokenSource, WithBaseURL and WithRegion are for New", fn)
 	}
 	return nil
 }
@@ -594,6 +629,13 @@ func (c config) wrapEmbedding(a *openaiembeddings.Model) ai.EmbeddingModel {
 // a bearer token. New fails without one, but for OpenAI with WithBaseURL.
 func WithAPIKey(key string) Option {
 	return func(c *config) { c.apiKey, c.hasNewOnlyOption = key, true }
+}
+
+// WithTokenSource signs the requests of New's Anthropic and OpenAI Codex
+// models in with the OAuth access tokens of a subscription, fetched before
+// each request (an oauth.Source refreshes them), in place of WithAPIKey.
+func WithTokenSource(tokens oauth.TokenSource) Option {
+	return func(c *config) { c.tokens, c.hasNewOnlyOption = tokens, true }
 }
 
 // WithBaseURL sets the server New sends requests to. For OpenAI it is a

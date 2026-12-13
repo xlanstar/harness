@@ -38,7 +38,7 @@ go get github.com/xlanstar/harness/ai@latest
 四種模型共用的能力：
 
 - **依名稱選模型**：`provider.FromEnv`、`ClassifierFromEnv`、`ImageFromEnv`、`EmbeddingFromEnv` 讓使用者在執行時選 provider 與模型，金鑰只從環境變數讀取。自己持有金鑰的程式（例如每個租戶一把）用 `provider.New`：金鑰與端點只取自參數，不讀環境變數。`provider.WithRetry` 包上 `ai/retry` 並關掉 SDK 自己的重試。
-- **訂閱帳號**：Anthropic 與 OpenAI 都能用訂閱帳號的 OAuth token，消耗訂閱的額度而不是 API 計費。Claude（Pro、Max）：`claude setup-token` 產生的 token 放在 `CLAUDE_CODE_OAUTH_TOKEN`（或任何 Anthropic 金鑰變數），`anthropic` provider 自動改用 bearer 並加上訂閱需要的 Claude Code 身分。ChatGPT（Plus、Pro…）：`openai-codex` provider（`ai/provider/openaicodex`）讀 `OPENAI_CODEX_TOKEN`，沒有設定時讀 Codex CLI 登入（`codex login`）留下的 `~/.codex/auth.json`，快到期時自動 refresh 並寫回。回報的成本是同樣用量在 API 的價格。
+- **訂閱帳號**：Anthropic 與 OpenAI 都能用訂閱帳號的 OAuth token，消耗訂閱的額度而不是 API 計費。`ai/oauth` 提供共通的登入（authorization code + PKCE）、保存與自動 refresh，provider 只描述自己的 OAuth client。Claude（Pro、Max）：`claude setup-token` 產生的 token 放在 `CLAUDE_CODE_OAUTH_TOKEN`（或任何 Anthropic 金鑰變數）；沒有設定時，`provider.FromEnv("anthropic", …)` 讀 Claude Code 登入留下的 `~/.claude/.credentials.json`，快到期時自動 refresh 並寫回；請求以 Claude Code 的身分送出。ChatGPT（Plus、Pro…）：`openai-codex` provider（`ai/provider/openaicodex`）讀 `OPENAI_CODEX_TOKEN`，沒有設定時讀 Codex CLI 登入（`codex login`）留下的 `~/.codex/auth.json`，同樣自動 refresh。不想依賴 CLI 時，用 `oauth.Login` 搭配 `anthropic.OAuthConfig()` 或 `openaicodex.OAuthConfig()` 自己登入，存進對應的檔案。回報的成本是同樣用量在 API 的價格。
 - **包裝器**：`ai/retry` 重試暫時性失敗（指數退避）；`ai/fallback` 依序改用下一個模型（例如另一家 provider）；`ai/otelmodel` 用 OpenTelemetry 記錄每次呼叫。對話模型只在回覆內容開始之前重試或切換，畫面上不會出現重複的內容。
 - **統一的錯誤分類**：context 超限（`ErrContextOverflow`，Kernel 會壓縮後重試）、暫時性失敗（`ErrTransient`）、拒答（`ErrRefused`），用 `errors.Is` 判斷。
 - **用量與成本**：每次呼叫回報實際回應的 provider 與 model、token 用量與美元成本；provider 回報實際收費時（OpenRouter）以它為準。

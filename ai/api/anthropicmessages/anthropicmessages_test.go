@@ -14,6 +14,7 @@ import (
 
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/cache"
+	"github.com/xlanstar/harness/ai/oauth"
 )
 
 // sampleStream is a reply with thinking, text and a tool call.
@@ -174,7 +175,10 @@ func TestSystemPreamble(t *testing.T) {
 		_, _ = io.WriteString(w, sampleStream)
 	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, AuthToken: "t", BaseURL: srv.URL, ID: "claude-x", Compat: Compat{SystemPreamble: "I am"}}
+	m := &Model{
+		Provider: testProvider, Tokens: oauth.StaticToken("t"), BaseURL: srv.URL, ID: "claude-x",
+		Compat: Compat{SystemPreamble: "I am"},
+	}
 	for _, tc := range []struct {
 		name string
 		msgs []ai.Message
@@ -218,7 +222,10 @@ func TestCompat_ToolNames(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(sampleStream, `"name":"echo"`, `"name":"`+reply+`"`, 1))
 	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, AuthToken: "t", BaseURL: srv.URL, ID: "claude-x", Compat: Compat{ToolNames: []string{"Echo"}}}
+	m := &Model{
+		Provider: testProvider, Tokens: oauth.StaticToken("t"), BaseURL: srv.URL, ID: "claude-x",
+		Compat: Compat{ToolNames: []string{"Echo"}},
+	}
 	schema := json.RawMessage(`{"type":"object"}`)
 	call := ai.ToolCall{ID: "toolu_0", Name: "echo", Args: json.RawMessage(`{}`)}
 	for _, tc := range []struct {
@@ -578,7 +585,7 @@ func TestOtherProvider(t *testing.T) {
 	}
 	// Without Compat.ReportsCost the reported cost is not read; an auth
 	// token is sent as a bearer token.
-	m.Compat, m.APIKey, m.AuthToken = Compat{}, "", "token"
+	m.Compat, m.APIKey, m.Tokens = Compat{}, "", oauth.StaticToken("token")
 	if msg, err = ai.Collect(m.Stream(t.Context(), req)); err != nil || msg.Usage.CostUSD != 0 {
 		t.Fatalf("msg = %+v, err = %v", msg, err)
 	}
