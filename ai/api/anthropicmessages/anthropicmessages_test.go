@@ -199,6 +199,76 @@ func TestSystemPreamble(t *testing.T) {
 	}
 }
 
+// A tool matching a spelling but for case is sent under it everywhere its
+// name is (declaration, past calls, tool choice), and its calls are
+// reported under its own name. A spelling two tools match is not used.
+func TestCompat_ToolNames(t *testing.T) {
+	var body struct {
+		Tools      []struct{ Name string } `json:"tools"`
+		ToolChoice struct{ Name string }   `json:"tool_choice"`
+		Messages   []struct {
+			Content []struct{ Type, Name string } `json:"content"`
+		} `json:"messages"`
+	}
+	var reply string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &body)
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, strings.Replace(sampleStream, `"name":"echo"`, `"name":"`+reply+`"`, 1))
+	}))
+	defer srv.Close()
+	m := &Model{Provider: testProvider, AuthToken: "t", BaseURL: srv.URL, ID: "claude-x", Compat: Compat{ToolNames: []string{"Echo"}}}
+	schema := json.RawMessage(`{"type":"object"}`)
+	call := ai.ToolCall{ID: "toolu_0", Name: "echo", Args: json.RawMessage(`{}`)}
+	for _, tc := range []struct {
+		name          string
+		tools         []string
+		reply         string
+		expectedWire  []string // tools, past call, tool choice
+		expectedLocal string
+	}{
+		{
+			name: "renamed", tools: []string{"echo", "other"}, reply: "Echo",
+			expectedWire: []string{"Echo", "other", "Echo", "Echo"}, expectedLocal: "echo",
+		},
+		{
+			name: "ambiguous", tools: []string{"echo", "ECHO"}, reply: "echo",
+			expectedWire: []string{"echo", "ECHO", "echo", "echo"}, expectedLocal: "echo",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply = tc.reply
+			req := ai.ChatRequest{
+				Messages: []ai.Message{
+					ai.UserText("hi"),
+					{Role: ai.RoleAssistant, Provider: testProvider, Content: []ai.Part{{Type: ai.PartToolCall, ToolCall: &call}}},
+					{Role: ai.RoleTool, ToolCallID: "toolu_0", Content: []ai.Part{ai.TextPart("a")}},
+				},
+				ToolChoice: ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "echo"},
+			}
+			for _, name := range tc.tools {
+				req.Tools = append(req.Tools, ai.ToolDecl{Name: name, Schema: schema})
+			}
+			msg, err := ai.Collect(m.Stream(t.Context(), req))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wireNames []string
+			for _, tool := range body.Tools {
+				wireNames = append(wireNames, tool.Name)
+			}
+			wireNames = append(wireNames, body.Messages[1].Content[0].Name, body.ToolChoice.Name)
+			if strings.Join(wireNames, ",") != strings.Join(tc.expectedWire, ",") {
+				t.Errorf("sent names %q, want %q", wireNames, tc.expectedWire)
+			}
+			if calls := msg.ToolCalls(); len(calls) != 1 || calls[0].Name != tc.expectedLocal {
+				t.Errorf("calls = %+v, want one of %q", calls, tc.expectedLocal)
+			}
+		})
+	}
+}
+
 func TestModel_Stream_usageBreakdown(t *testing.T) {
 	const split = `"usage":{"input_tokens":10,"cache_creation_input_tokens":300,` +
 		`"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200},"output_tokens":1}`

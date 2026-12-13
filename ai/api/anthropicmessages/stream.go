@@ -17,8 +17,11 @@ import (
 )
 
 // readStream converts SDK stream events to chunks, ending with the final
-// chunk or an error, unless the consumer stops first.
-func (m *Model) readStream(stream *ssestream.Stream[sdk.MessageStreamEventUnion], yield func(ai.Chunk, error) bool) {
+// chunk or an error, unless the consumer stops first. Tool calls are
+// reported under the names the request's tools have (names).
+func (m *Model) readStream(
+	stream *ssestream.Stream[sdk.MessageStreamEventUnion], names toolNames, yield func(ai.Chunk, error) bool,
+) {
 	var (
 		u           ai.Usage
 		model       = m.ID
@@ -41,7 +44,7 @@ func (m *Model) readStream(stream *ssestream.Stream[sdk.MessageStreamEventUnion]
 			u = startUsage(event.Message.Usage)
 			isWriteSplit = event.Message.Usage.JSON.CacheCreation.Valid()
 		case "content_block_start":
-			chunk = blockStartChunk(int(event.Index), event.ContentBlock)
+			chunk = blockStartChunk(int(event.Index), event.ContentBlock, names)
 		case "content_block_delta":
 			chunk = blockDeltaChunk(int(event.Index), event.Delta)
 		case "message_delta":
@@ -86,7 +89,7 @@ func (m *Model) readStream(stream *ssestream.Stream[sdk.MessageStreamEventUnion]
 
 // blockStartChunk returns the first chunk of content block index, or nil
 // for blocks that are not part of the message.
-func blockStartChunk(index int, block sdk.ContentBlockStartEventContentBlockUnion) *ai.Chunk {
+func blockStartChunk(index int, block sdk.ContentBlockStartEventContentBlockUnion, names toolNames) *ai.Chunk {
 	switch block.Type {
 	case "text":
 		return &ai.Chunk{Index: index, Type: ai.PartText, Text: block.Text}
@@ -95,7 +98,7 @@ func blockStartChunk(index int, block sdk.ContentBlockStartEventContentBlockUnio
 	case "redacted_thinking":
 		return &ai.Chunk{Index: index, Type: ai.PartThinking, Redacted: true, Text: block.Data}
 	case "tool_use":
-		return &ai.Chunk{Index: index, Type: ai.PartToolCall, ToolCallID: block.ID, ToolName: block.Name}
+		return &ai.Chunk{Index: index, Type: ai.PartToolCall, ToolCallID: block.ID, ToolName: names.local(block.Name)}
 	}
 	return nil
 }

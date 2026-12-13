@@ -51,6 +51,6 @@ func BenchmarkConvert(b *testing.B) {
 	m := &Model{Provider: testProvider, ID: "claude-sonnet-4-5"}
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _ = m.convert(req)
+		_, _ = m.convert(req, toolNames{})
 	}
 }

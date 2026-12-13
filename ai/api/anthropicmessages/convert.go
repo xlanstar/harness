@@ -2,6 +2,7 @@ package anthropicmessages
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"slices"
@@ -16,23 +17,24 @@ import (
 	"github.com/xlanstar/harness/ai/internal/transcript"
 )
 
-// convert builds the SDK request and the betas it needs.
-func (m *Model) convert(req ai.ChatRequest) (sdk.MessageNewParams, []string) {
+// convert builds the SDK request, with tools named as names sends them,
+// and the betas it needs.
+func (m *Model) convert(req ai.ChatRequest, names toolNames) (sdk.MessageNewParams, []string) {
 	out := sdk.MessageNewParams{Model: m.ID, MaxTokens: int64(m.maxTokens(req))}
 	msgs := transcript.Prepare(req.Messages, transcript.Options{
 		Provider: m.Provider, ToolID: claude.ToolID, MaxImages: m.Compat.MaxImages,
 		NoDocuments: !claude.HasDocuments(m.ID),
 	})
-	out.System, out.Messages = convertMessages(msgs)
+	out.System, out.Messages = convertMessages(msgs, names)
 	if p := m.Compat.SystemPreamble; p != "" {
 		out.System = slices.Insert(out.System, 0, sdk.TextBlockParam{Text: p})
 	}
 	if cc, ok := m.cacheControl(); ok {
 		markCache(&out, cc)
 	}
-	out.Tools = toolParams(req.Tools)
+	out.Tools = toolParams(req.Tools, names)
 	if len(out.Tools) > 0 { // Anthropic rejects tool_choice without tools
-		out.ToolChoice = toolChoice(req.ToolChoice)
+		out.ToolChoice = toolChoice(req.ToolChoice, names)
 	}
 	isForced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
 	thinking := claude.ThinkingFor(m.ID, req.Thinking, isForced)
@@ -81,7 +83,7 @@ func (m *Model) maxTokens(req ai.ChatRequest) int {
 // become the system prompt; later ones (Loadout differences) become user
 // text: the API takes mid-conversation system messages only from some
 // models, and only right after a user turn.
-func convertMessages(msgs []ai.Message) (system []sdk.TextBlockParam, out []sdk.MessageParam) {
+func convertMessages(msgs []ai.Message, names toolNames) (system []sdk.TextBlockParam, out []sdk.MessageParam) {
 	var i int
 	for ; i < len(msgs) && msgs[i].Role == ai.RoleSystem; i++ {
 		if t := msgs[i].Text(); strings.TrimSpace(t) != "" {
@@ -96,16 +98,16 @@ func convertMessages(msgs []ai.Message) (system []sdk.TextBlockParam, out []sdk.
 				out = appendMessage(out, sdk.NewUserMessage(note))
 			}
 		case ai.RoleUser:
-			out = appendMessage(out, sdk.NewUserMessage(contentBlocks(msg.Content)...))
+			out = appendMessage(out, sdk.NewUserMessage(contentBlocks(msg.Content, names)...))
 		case ai.RoleAssistant:
-			out = appendMessage(out, sdk.NewAssistantMessage(contentBlocks(msg.Content)...))
+			out = appendMessage(out, sdk.NewAssistantMessage(contentBlocks(msg.Content, names)...))
 		case ai.RoleTool:
 			// Error results take only text: their images follow the turn's
 			// tool results.
 			content, after := transcript.SplitErrorImages(msg)
 			msg.Content = content
 			out = appendMessage(out, sdk.NewUserMessage(toolResultBlock(msg)))
-			out = appendMessage(out, sdk.NewUserMessage(contentBlocks(after)...))
+			out = appendMessage(out, sdk.NewUserMessage(contentBlocks(after, names)...))
 		}
 	}
 	return system, out
@@ -145,7 +147,7 @@ func blocksOf(msg *sdk.MessageParam) *[]sdk.ContentBlockParamUnion {
 	return &msg.OfUser.Content
 }
 
-func contentBlocks(parts []ai.Part) []sdk.ContentBlockParamUnion {
+func contentBlocks(parts []ai.Part, names toolNames) []sdk.ContentBlockParamUnion {
 	var out []sdk.ContentBlockParamUnion
 	for _, p := range parts {
 		switch p.Type {
@@ -167,7 +169,7 @@ func contentBlocks(parts []ai.Part) []sdk.ContentBlockParamUnion {
 			}
 		case ai.PartToolCall:
 			if c := p.ToolCall; c != nil {
-				out = append(out, sdk.NewToolUseBlock(c.ID, objectArgs(c.Args), c.Name))
+				out = append(out, sdk.NewToolUseBlock(c.ID, objectArgs(c.Args), names.wire(c.Name)))
 			}
 		}
 	}
@@ -314,14 +316,14 @@ func markCache(out *sdk.MessageNewParams, cc sdk.CacheControlEphemeralParam) {
 	}
 }
 
-func toolParams(decls []ai.ToolDecl) []sdk.ToolUnionParam {
+func toolParams(decls []ai.ToolDecl, names toolNames) []sdk.ToolUnionParam {
 	if len(decls) == 0 {
 		return nil // an empty list would be sent as "tools": []
 	}
 	out := make([]sdk.ToolUnionParam, 0, len(decls))
 	for _, t := range decls {
 		tool := &sdk.ToolParam{
-			Name:        t.Name,
+			Name:        names.wire(t.Name),
 			InputSchema: param.Override[sdk.ToolInputSchemaParam](objectSchema(t.Schema)),
 			// Stream the arguments as they are generated rather than after
 			// the whole call, which matters for calls that carry documents.
@@ -388,17 +390,48 @@ func mayOverflowFloat64(raw []byte) bool {
 	return false
 }
 
-func toolChoice(choice ai.ToolChoice) sdk.ToolChoiceUnionParam {
+func toolChoice(choice ai.ToolChoice, names toolNames) sdk.ToolChoiceUnionParam {
 	switch choice.Mode {
 	case ai.ToolChoiceNone:
 		return sdk.ToolChoiceUnionParam{OfNone: &sdk.ToolChoiceNoneParam{}}
 	case ai.ToolChoiceRequired:
 		return sdk.ToolChoiceUnionParam{OfAny: &sdk.ToolChoiceAnyParam{}}
 	case ai.ToolChoiceNamed:
-		return sdk.ToolChoiceParamOfTool(choice.Name)
+		return sdk.ToolChoiceParamOfTool(names.wire(choice.Name))
 	}
 	return sdk.ToolChoiceUnionParam{}
 }
+
+// toolNames maps the request's tool names to the names they are sent
+// under (Compat.ToolNames) and back. The zero value sends every name as
+// it is.
+type toolNames struct{ toWire, fromWire map[string]string }
+
+func newToolNames(spellings []string, decls []ai.ToolDecl) toolNames {
+	if len(spellings) == 0 || len(decls) == 0 {
+		return toolNames{}
+	}
+	names := toolNames{toWire: map[string]string{}, fromWire: map[string]string{}}
+	for _, spelling := range spellings {
+		var match string
+		var nMatches int
+		for _, d := range decls {
+			if strings.EqualFold(d.Name, spelling) {
+				match = d.Name
+				nMatches++
+			}
+		}
+		if nMatches == 1 && match != spelling {
+			names.toWire[match] = spelling
+			names.fromWire[spelling] = match
+		}
+	}
+	return names
+}
+
+func (n toolNames) wire(name string) string { return cmp.Or(n.toWire[name], name) }
+
+func (n toolNames) local(name string) string { return cmp.Or(n.fromWire[name], name) }
 
 // setThinking sets the thinking configuration of out, whose max_tokens and
 // tools are set, and returns the betas it needs.

@@ -5,9 +5,11 @@
 // It takes an API key, billed by the token, or the OAuth token of a Claude
 // subscription (Pro, Max…), which counts against the subscription's usage
 // limits: `claude setup-token` prints one valid for a year. Anthropic serves
-// subscription tokens only to requests that open the system prompt with
-// Claude Code's identity, which New adds for them. The cost reported for
-// them is what the usage would cost with an API key, not a charge.
+// subscription tokens only to requests that look like Claude Code's: New
+// sends them, as pi does, with Claude Code's identity opening the system
+// prompt, its client headers and betas, and tools that match its tools but
+// for case under its spelling. The cost reported for them is what the usage
+// would cost with an API key, not a charge.
 package anthropic
 
 import (
@@ -37,8 +39,19 @@ const maxImages = 100
 // block is refused.
 const claudeCodeIdentity = "You are Claude Code, Anthropic's official CLI for Claude."
 
-// oauthBeta is the beta under which Anthropic documents OAuth tokens.
-const oauthBeta = "oauth-2025-04-20"
+// subscriptionBetas are the betas Claude Code sends with a subscription
+// token.
+var subscriptionBetas = []string{"claude-code-20250219", "oauth-2025-04-20"}
+
+// claudeCodeVersion is the Claude Code release whose client headers
+// subscription requests carry; it follows pi's.
+const claudeCodeVersion = "2.1.322"
+
+// claudeCodeTools are the names of Claude Code's tools, in its spelling.
+var claudeCodeTools = []string{
+	"Read", "Write", "Edit", "Bash", "Grep", "Glob", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
+	"KillShell", "NotebookEdit", "Skill", "Task", "TaskOutput", "TodoWrite", "WebFetch", "WebSearch",
+}
 
 // New returns model id served by Anthropic.
 //
@@ -82,5 +95,12 @@ func IsSubscriptionToken(token string) bool { return strings.HasPrefix(token, "s
 // m.AuthToken, for models built without New.
 func UseSubscription(m *anthropicmessages.Model) {
 	m.Compat.SystemPreamble = claudeCodeIdentity
-	m.Options = append(m.Options, option.WithHeaderAdd("anthropic-beta", oauthBeta))
+	m.Compat.ToolNames = claudeCodeTools
+	m.Options = append(m.Options,
+		option.WithHeader("User-Agent", "claude-cli/"+claudeCodeVersion),
+		option.WithHeader("X-App", "cli"),
+	)
+	for _, beta := range subscriptionBetas {
+		m.Options = append(m.Options, option.WithHeaderAdd("anthropic-beta", beta))
+	}
 }

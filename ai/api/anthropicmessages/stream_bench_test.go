@@ -62,6 +62,6 @@ func BenchmarkReadStream(b *testing.B) {
 			Body:   io.NopCloser(strings.NewReader(benchStream)),
 		}
 		stream := ssestream.NewStream[sdk.MessageStreamEventUnion](ssestream.NewDecoder(res), nil)
-		m.readStream(stream, yield)
+		m.readStream(stream, toolNames{}, yield)
 	}
 }

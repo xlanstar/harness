@@ -40,10 +40,20 @@ func env(t *testing.T, kv ...string) {
 }
 
 func TestNew(t *testing.T) {
-	type got struct{ path, auth, key, beta, system string }
+	type got struct{ path, auth, key, beta, system, client, tool string }
+	// A subscription token is sent as Claude Code sends it.
+	subscription := func(token string) got {
+		return got{
+			path: "/v1/messages", auth: "Bearer " + token, beta: strings.Join(subscriptionBetas, ","),
+			system: claudeCodeIdentity, client: "claude-cli/" + claudeCodeVersion + " cli", tool: "Read",
+		}
+	}
 	var g got
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ System []struct{ Text string } }
+		var body struct {
+			System []struct{ Text string }
+			Tools  []struct{ Name string }
+		}
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &body)
 		g = got{
@@ -52,6 +62,12 @@ func TestNew(t *testing.T) {
 		}
 		if len(body.System) > 0 {
 			g.system = body.System[0].Text
+		}
+		if ua := r.Header.Get("User-Agent"); strings.HasPrefix(ua, "claude-cli/") {
+			g.client = ua + " " + r.Header.Get("X-App")
+		}
+		if len(body.Tools) > 0 {
+			g.tool = body.Tools[0].Name
 		}
 		w.Header().Set("content-type", "text/event-stream")
 		_, _ = io.WriteString(w, sampleStream)
@@ -65,33 +81,37 @@ func TestNew(t *testing.T) {
 		"key": {
 			env:    []string{"ANTHROPIC_AUTH_TOKEN", "tok"},
 			apiKey: "k",
-			want:   got{path: "/v1/messages", key: "k"},
+			want:   got{path: "/v1/messages", key: "k", tool: "read"},
 		},
 		"env key": {
 			env:  []string{"ANTHROPIC_API_KEY", "env", "ANTHROPIC_AUTH_TOKEN", "tok"},
-			want: got{path: "/v1/messages", key: "env"},
+			want: got{path: "/v1/messages", key: "env", tool: "read"},
 		},
 		"auth token": {
 			env:  []string{"ANTHROPIC_AUTH_TOKEN", "tok", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c"},
-			want: got{path: "/v1/messages", auth: "Bearer tok"},
+			want: got{path: "/v1/messages", auth: "Bearer tok", tool: "read"},
 		},
 		"subscription token": {
 			env:  []string{"CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c"},
-			want: got{path: "/v1/messages", auth: "Bearer sk-ant-oat01-c", beta: oauthBeta, system: claudeCodeIdentity},
+			want: subscription("sk-ant-oat01-c"),
 		},
 		"subscription token as the key": {
 			apiKey: "sk-ant-oat01-k",
-			want:   got{path: "/v1/messages", auth: "Bearer sk-ant-oat01-k", beta: oauthBeta, system: claudeCodeIdentity},
+			want:   subscription("sk-ant-oat01-k"),
 		},
 		"subscription token in the key variable": {
 			env:  []string{"ANTHROPIC_API_KEY", "sk-ant-oat01-e"},
-			want: got{path: "/v1/messages", auth: "Bearer sk-ant-oat01-e", beta: oauthBeta, system: claudeCodeIdentity},
+			want: subscription("sk-ant-oat01-e"),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env(t, append(tc.env, "ANTHROPIC_BASE_URL", srv.URL)...)
 			m := New(tc.apiKey, "claude-x")
-			msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+			req := ai.ChatRequest{
+				Messages: []ai.Message{ai.UserText("x")},
+				Tools:    []ai.ToolDecl{{Name: "read", Schema: json.RawMessage(`{"type":"object"}`)}},
+			}
+			msg, err := ai.Collect(m.Stream(t.Context(), req))
 			if err != nil {
 				t.Fatal(err)
 			}

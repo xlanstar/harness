@@ -21,7 +21,7 @@ func requestParams(m *Model, req ai.ChatRequest) sdk.MessageNewParams {
 	if m.Provider == "" {
 		m.Provider = testProvider
 	}
-	p, _ := m.convert(req)
+	p, _ := m.convert(req, toolNames{})
 	return p
 }
 
@@ -439,7 +439,7 @@ func TestToolsAndMaxTokens(t *testing.T) {
 		Tools:    []ai.ToolDecl{{Name: "t"}},
 		Thinking: ai.ThinkingLow,
 	}
-	p, betas := (&Model{ID: "claude-sonnet-4-5", ContextWindow: 20_000}).convert(req)
+	p, betas := (&Model{ID: "claude-sonnet-4-5", ContextWindow: 20_000}).convert(req, toolNames{})
 	b, _ := json.Marshal(p)
 	if !strings.Contains(string(b), `"eager_input_streaming":true`) {
 		t.Errorf("tools: %s", b)
@@ -451,7 +451,7 @@ func TestToolsAndMaxTokens(t *testing.T) {
 	if len(betas) != 1 || betas[0] != "interleaved-thinking-2025-05-14" {
 		t.Errorf("betas = %v", betas)
 	}
-	if _, betas := (&Model{ID: "claude-sonnet-5-5"}).convert(req); len(betas) != 0 {
+	if _, betas := (&Model{ID: "claude-sonnet-5-5"}).convert(req, toolNames{}); len(betas) != 0 {
 		t.Errorf("adaptive betas = %v", betas)
 	}
 }

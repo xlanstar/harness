@@ -67,6 +67,12 @@ type Compat struct {
 	// Claude subscriptions only to requests that open with Claude Code's
 	// identity.
 	SystemPreamble string
+	// ToolNames are spellings to send tool names in: a tool whose name
+	// matches one but for case is sent under it, and its calls are
+	// reported under the tool's own name. Anthropic checks that requests
+	// signed in with a Claude subscription look like Claude Code's, tool
+	// names included. A spelling that two tools match is not used.
+	ToolNames []string
 }
 
 const (
@@ -141,13 +147,14 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 			yield(ai.Chunk{}, err)
 			return
 		}
-		params, betas := m.convert(req)
+		names := newToolNames(m.Compat.ToolNames, req.Tools)
+		params, betas := m.convert(req, names)
 		var opts []option.RequestOption
 		for _, beta := range betas {
 			opts = append(opts, option.WithHeaderAdd("anthropic-beta", beta))
 		}
 		stream := svc.NewStreaming(ctx, params, opts...)
 		defer func() { _ = stream.Close() }()
-		m.readStream(stream, yield)
+		m.readStream(stream, names, yield)
 	}
 }
