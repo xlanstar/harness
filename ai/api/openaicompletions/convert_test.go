@@ -281,6 +281,53 @@ func TestOpenRouterCompat(t *testing.T) {
 	}
 }
 
+func TestNoThinkingWhenToolForced(t *testing.T) {
+	tools := []ai.ToolDecl{{Name: "t", Schema: json.RawMessage(`{"type":"object"}`)}}
+	efforts := map[ai.Thinking]string{ai.ThinkingOff: "none"}
+	for _, tc := range []struct {
+		name     string
+		compat   Compat
+		choice   ai.ToolChoice
+		thinking ai.Thinking
+		want     any
+	}{
+		{
+			name:     "required call turns thinking off",
+			compat:   Compat{NoThinkingWhenToolForced: true},
+			choice:   ai.ToolChoice{Mode: ai.ToolChoiceRequired},
+			thinking: ai.ThinkingHigh,
+			want:     "none",
+		},
+		{
+			name:     "named call turns the default thinking off",
+			compat:   Compat{NoThinkingWhenToolForced: true},
+			choice:   ai.ToolChoice{Mode: ai.ToolChoiceNamed, Name: "t"},
+			thinking: ai.ThinkingDefault,
+			want:     "none",
+		},
+		{
+			name:     "auto keeps thinking",
+			compat:   Compat{NoThinkingWhenToolForced: true},
+			thinking: ai.ThinkingHigh,
+			want:     "high",
+		},
+		{
+			name:     "without the quirk thinking stays",
+			choice:   ai.ToolChoice{Mode: ai.ToolChoiceRequired},
+			thinking: ai.ThinkingHigh,
+			want:     "high",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Model{ID: "x", Reasoning: true, Efforts: efforts, Compat: tc.compat}
+			req := ai.ChatRequest{Tools: tools, ToolChoice: tc.choice, Thinking: tc.thinking}
+			if got := requestBody(t, m, req)["reasoning_effort"]; got != tc.want {
+				t.Errorf("reasoning_effort = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCompatQuirks(t *testing.T) {
 	m := &Model{ID: "x", Provider: "local", BaseURL: "http://x", Reasoning: true, Compat: Compat{
 		LegacyMaxTokens: true, ToolResultName: true, AssistantAfterToolResult: true,
@@ -384,6 +431,10 @@ func TestFinishReasons(t *testing.T) {
 		"content filter": {delta: `{"content":"x"}`, finish: "content_filter", isRefusal: true},
 		"refusal":        {delta: `{"refusal":"x"}`, finish: "stop", isRefusal: true},
 		"network error":  {delta: `{"content":"x"}`, finish: "network_error", isTransient: true},
+		"insufficient system resource": {
+			delta: `{"content":"x"}`, finish: "insufficient_system_resource", isTransient: true,
+		},
+		"aborted": {delta: `{"content":"x"}`, finish: "aborted", isTransient: true},
 	} {
 		event := `data: {"model":"m-1","choices":[{"index":0,"delta":` + tc.delta + `,"finish_reason":"` + tc.finish + `"}]}`
 		srv := serve(t, event+"\n\n")

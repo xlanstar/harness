@@ -49,7 +49,7 @@ func env(t *testing.T, kv ...string) {
 		"AZURE_OPENAI_API_KEY", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_VERSION",
 		"AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "TYPESAFE_API_KEY",
 		"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "OPENAI_CODEX_TOKEN", "CODEX_HOME",
-		"CLAUDE_CODE_OAUTH_TOKEN",
+		"CLAUDE_CODE_OAUTH_TOKEN", "DEEPSEEK_API_KEY",
 	} {
 		t.Setenv(k, "")
 	}
@@ -76,7 +76,7 @@ func leakyEnv(t *testing.T) {
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID",
 		"OPENROUTER_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_VERSION",
 		"AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_PROFILE", "TYPESAFE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-		"OPENAI_CODEX_TOKEN", "CODEX_HOME", "CLAUDE_CODE_OAUTH_TOKEN",
+		"OPENAI_CODEX_TOKEN", "CODEX_HOME", "CLAUDE_CODE_OAUTH_TOKEN", "DEEPSEEK_API_KEY",
 	} {
 		t.Setenv(k, "env-"+strings.ToLower(k))
 	}
@@ -122,6 +122,7 @@ func TestNew(t *testing.T) {
 			path: "/chat/completions", header: "Authorization", key: "Bearer k",
 		},
 		{name: provider.Azure, id: "prod", path: "/responses", header: "api-key", key: "k"},
+		{name: provider.DeepSeek, id: "deepseek-x", path: "/chat/completions", header: "Authorization", key: "Bearer k"},
 		{
 			name: provider.OpenAICodex, id: "gpt-x", opts: []provider.Option{provider.WithAPIKey(codexToken)},
 			path: "/responses", header: "Authorization", key: "Bearer " + codexToken,
@@ -213,6 +214,15 @@ func TestNew_defaultEndpoints(t *testing.T) {
 		t.Fatalf("openai-codex = %+v", c)
 	}
 
+	m, err = provider.New(provider.DeepSeek, "", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := m.(*openaicompletions.Model); d.BaseURL != "https://api.deepseek.com" || d.APIKey != "k" ||
+		d.ID != provider.DefaultDeepSeekModel || d.Provider != provider.DeepSeek {
+		t.Fatalf("deepseek = %+v", d)
+	}
+
 	m, err = provider.New(provider.Bedrock, "", key, provider.WithRegion("eu-west-1"))
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +257,7 @@ func TestNew_errors(t *testing.T) {
 		{name: provider.OpenRouter, want: "WithAPIKey"},
 		{name: provider.Google, want: "WithAPIKey"},
 		{name: provider.OpenAICodex, want: "WithAPIKey"},
+		{name: provider.DeepSeek, want: "WithAPIKey"},
 		{name: provider.Azure, id: "prod", opts: []provider.Option{provider.WithBaseURL("res")}, want: "WithAPIKey"},
 		{name: provider.Azure, id: "prod", opts: []provider.Option{provider.WithAPIKey("k")}, want: "WithBaseURL"},
 		{
@@ -290,10 +301,11 @@ func TestFromEnv_picksFirstKey(t *testing.T) {
 		},
 		{name: "bedrock", env: []string{"AWS_BEARER_TOKEN_BEDROCK", "b", "GEMINI_API_KEY", "g"}, want: provider.Bedrock},
 		{name: "gemini key", env: []string{"GEMINI_API_KEY", "g"}, want: provider.Google},
+		{name: "google before deepseek", env: []string{"GOOGLE_API_KEY", "o", "DEEPSEEK_API_KEY", "d"}, want: provider.Google},
 		{
-			name: "google before openai codex",
-			env:  []string{"GOOGLE_API_KEY", "o", "OPENAI_CODEX_TOKEN", "c"},
-			want: provider.Google,
+			name: "deepseek before openai codex",
+			env:  []string{"DEEPSEEK_API_KEY", "d", "OPENAI_CODEX_TOKEN", "c"},
+			want: provider.DeepSeek,
 		},
 		{name: "openai codex token", env: []string{"OPENAI_CODEX_TOKEN", "c"}, want: provider.OpenAICodex},
 	} {
@@ -389,6 +401,20 @@ func TestFromEnv_google(t *testing.T) {
 	}
 }
 
+func TestFromEnv_deepSeek(t *testing.T) {
+	env(t, "DEEPSEEK_API_KEY", "d", "OPENAI_API_KEY", "o", "OPENAI_BASE_URL", "http://localhost:1234/v1")
+	m, err := provider.FromEnv(provider.DeepSeek, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.(*openaicompletions.Model)
+	if d.APIKey != "d" || d.ID != provider.DefaultDeepSeekModel || d.Provider != provider.DeepSeek ||
+		d.BaseURL != "https://api.deepseek.com" || d.Pricing.Input == 0 {
+		t.Fatalf("deepseek = %+v", d)
+	}
+	checkHeaderTimeout(t, d.HTTPClient, provider.ResponseHeaderTimeout)
+}
+
 func TestFromEnv_claudeSubscription(t *testing.T) {
 	env(t, "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c")
 	m, err := provider.FromEnv(provider.Anthropic, "")
@@ -459,6 +485,7 @@ func TestFromEnv_errors(t *testing.T) {
 		provider.Azure:      "AZURE_OPENAI_API_KEY",
 		provider.TypeSafe:   "serves no chat models",
 		provider.Google:     "GEMINI_API_KEY or GOOGLE_API_KEY",
+		provider.DeepSeek:   "DEEPSEEK_API_KEY",
 		"gemini":            "unknown provider",
 	} {
 		m, err := provider.FromEnv(name, "")
@@ -494,7 +521,7 @@ func TestFromEnv_rejectsNewOptions(t *testing.T) {
 
 func TestFromEnv_maxRetries(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o", "OPENROUTER_API_KEY", "r",
-		"AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res", "GEMINI_API_KEY", "g")
+		"AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res", "GEMINI_API_KEY", "g", "DEEPSEEK_API_KEY", "d")
 	maxRetries := func(m ai.ChatModel) *int {
 		switch m := m.(type) {
 		case *anthropicmessages.Model:
@@ -540,6 +567,7 @@ func TestFromEnv_maxRetries(t *testing.T) {
 		provider.Bedrock,
 		provider.Google,
 		provider.OpenAICodex,
+		provider.DeepSeek,
 	} {
 		check(name)
 	}
@@ -730,6 +758,7 @@ func TestClassifierAndImageFromEnvErrors(t *testing.T) {
 		provider.Bedrock:     "serves no classifier models",
 		provider.Google:      "serves no classifier models",
 		provider.OpenAICodex: "serves no classifier models",
+		provider.DeepSeek:    "serves no classifier models",
 		"gemini":             "unknown provider",
 	} {
 		c, err := provider.ClassifierFromEnv(name, "")
@@ -750,6 +779,7 @@ func TestClassifierAndImageFromEnvErrors(t *testing.T) {
 		provider.TypeSafe:    "serves no image models",
 		provider.Google:      "serves no image models",
 		provider.OpenAICodex: "serves no image models",
+		provider.DeepSeek:    "serves no image models",
 		"gemini":             "unknown provider",
 	} {
 		i, err := provider.ImageFromEnv(name, "")

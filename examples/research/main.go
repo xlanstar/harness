@@ -72,7 +72,7 @@ func main() {
 	maxSteps := flag.Int("max-steps", 30, "maximum model calls per question")
 	maxUSD := flag.Float64("max-usd", 2, "maximum cost per question in US dollars (0: no limit)")
 	providerName := flag.String("provider", "",
-		"anthropic, openai, openai-codex, openrouter, azure, bedrock or google (default: whichever API key is set)")
+		"anthropic, openai, openai-codex, openrouter, azure, bedrock, google or deepseek (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	flag.Usage = func() {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "usage: research [flags] [question]\n")

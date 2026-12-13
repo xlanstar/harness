@@ -30,7 +30,7 @@ go get github.com/xlanstar/harness/ai@latest
 
 | 種類 | 介面 | 用途 | Provider |
 |---|---|---|---|
-| **對話** | `ai.ChatModel` | Agent Loop 的主模型：串流文字、thinking、tool call | Anthropic（含 Claude 訂閱帳號）、OpenAI、OpenAI Codex（ChatGPT 訂閱帳號）、Azure OpenAI、OpenRouter、Amazon Bedrock、Google Gemini、OpenAI 相容伺服器（vLLM、llama.cpp、Ollama…） |
+| **對話** | `ai.ChatModel` | Agent Loop 的主模型：串流文字、thinking、tool call | Anthropic（含 Claude 訂閱帳號）、OpenAI、OpenAI Codex（ChatGPT 訂閱帳號）、Azure OpenAI、OpenRouter、Amazon Bedrock、Google Gemini、DeepSeek、OpenAI 相容伺服器（vLLM、llama.cpp、Ollama…） |
 | **分類決策** | `ai.ClassifierModel` | 對一份 JSON 狀態（可附圖片）一次問多個問題：選擇題、評分題、是非題，答案都是機率與信心度。適合路由、審核、品質判斷 | OpenAI Decisions API（GPT-6 Luna）、TypeSafe System One（Jev）、OpenRouter 的決策模型、llama.cpp `/v1/systemone`；任何 Chat Completions 模型也能讀 logprobs 來分類 |
 | **圖片** | `ai.ImageModel` | 依文字生成圖片，或附上參考圖片來編輯 | OpenAI Images API |
 | **Embedding** | `ai.EmbeddingModel` | 把文字轉成向量，用於檢索與分群 | OpenAI Embeddings API |

@@ -1,16 +1,18 @@
 // Package openaicompletions implements the OpenAI Chat Completions API
 // (pi's "openai-completions") as an ai.ChatModel on the official SDK. It is
 // what OpenAI-compatible servers implement (vLLM, llama.cpp, Ollama…), and
-// how OpenRouter and Azure serve models other than OpenAI's.
+// how OpenRouter and Azure serve models other than OpenAI's, and DeepSeek
+// its own.
 //
 // It is the wire format only: the provider, endpoint, key and Compat are
-// inputs (filled in by packages openai, azure and openrouter), and nothing
-// is read from the environment.
+// inputs (filled in by packages openai, azure, openrouter and deepseek),
+// and nothing is read from the environment.
 package openaicompletions
 
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"iter"
 	"net/http"
 
@@ -119,6 +121,15 @@ type Compat struct {
 	// PromptCacheKey sends ChatRequest.CacheKey as prompt_cache_key, which
 	// OpenAI takes and other servers may reject.
 	PromptCacheKey bool
+	// NoThinkingWhenToolForced turns thinking off (ai.ThinkingOff) for
+	// requests that force a tool call, which DeepSeek rejects in thinking
+	// mode: the forced call is the request's contract, thinking is not.
+	NoThinkingWhenToolForced bool
+	// NoJSONSchema reports that the server takes no json_schema response
+	// format (DeepSeek takes json_object only). A request with an
+	// OutputSchema then fails before it is sent: unconstrained text would
+	// break its contract.
+	NoJSONSchema bool
 }
 
 const defaultContextWindow = 128_000
@@ -150,6 +161,10 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 	return func(yield func(ai.Chunk, error) bool) {
 		if err := req.Validate(); err != nil {
 			yield(ai.Chunk{}, err)
+			return
+		}
+		if req.OutputSchema != nil && m.Compat.NoJSONSchema {
+			yield(ai.Chunk{}, fmt.Errorf("%s: model %s takes no output schema", m.Provider, m.ID))
 			return
 		}
 		svc, err := m.service()

@@ -39,6 +39,9 @@ func TestSourceModels(t *testing.T) {
 			"chat:us-gov.anthropic.claude-sonnet-5": {"id": "us-gov.anthropic.claude-sonnet-5", "type": "chat", "contextWindow": 1000000, "maxTokens": 128000, "cost": {"input": 2}},
 			"chat:meta.llama4": {"id": "meta.llama4", "type": "chat", "contextWindow": 1000000, "maxTokens": 128000, "cost": {"input": 1}}}}`),
 		"google.json": []byte(`{}`),
+		"deepseek.json": []byte(`{"openai-completions": {
+			"chat:deepseek-flash": {"id": "deepseek-flash", "type": "chat", "reasoning": true, "input": ["text", "image"],
+				"contextWindow": 1000000, "maxTokens": 384000, "cost": {"input": 0.3, "output": 1.2, "cacheRead": 0.006}}}}`),
 	}}
 
 	entries, skipped, err := src.models()
@@ -57,6 +60,7 @@ func TestSourceModels(t *testing.T) {
 		"openai-codex gpt-6-astra":                 `{Provider: "openai-codex", ID: "gpt-6-astra", ContextWindow: 272_000, MaxOutput: 128_000, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 10, Output: 50}}`,
 		"openrouter openai/gpt-5":                  `{Provider: "openrouter", ID: "openai/gpt-5", ContextWindow: 400_000, MaxOutput: 128_000, Tools: true, Pricing: ai.Pricing{Input: 1.25}}`,
 		"bedrock us-gov.anthropic.claude-sonnet-5": `{Provider: "bedrock", ID: "us-gov.anthropic.claude-sonnet-5", ContextWindow: 1_000_000, MaxOutput: 128_000, Tools: true, Pricing: ai.Pricing{Input: 2, CacheWriteLong: 4}}`,
+		"deepseek deepseek-flash":                  `{Provider: "deepseek", ID: "deepseek-flash", ContextWindow: 1_000_000, MaxOutput: 384_000, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 0.3, Output: 1.2, CacheRead: 0.006}}`,
 	}
 	for k, w := range want {
 		if got[k] != w {

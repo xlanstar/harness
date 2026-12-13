@@ -38,7 +38,7 @@
 //	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
 //	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	go run ./examples/servicehost [-addr localhost:8080] [-journal $TMPDIR/harness/servicehost/journal.jsonl] \
-//	    [-notes $TMPDIR/harness/servicehost/notes] [-provider anthropic|openai|openai-codex|openrouter|azure|bedrock|google] [-model ID]
+//	    [-notes $TMPDIR/harness/servicehost/notes] [-provider anthropic|openai|openai-codex|openrouter|azure|bedrock|google|deepseek] [-model ID]
 //
 //	curl -N localhost:8080/v1/turns -d '{
 //	  "runId": "run-1",
@@ -91,7 +91,7 @@ func main() {
 	journalPath := flag.String("journal", filepath.Join(dataDir, "journal.jsonl"), "append-only journal of the turns")
 	notesDir := flag.String("notes", filepath.Join(dataDir, "notes"), "directory save_note writes to")
 	providerName := flag.String("provider", "",
-		"anthropic, openai, openai-codex, openrouter, azure, bedrock or google (default: whichever API key is set)")
+		"anthropic, openai, openai-codex, openrouter, azure, bedrock, google or deepseek (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	maxIterations := flag.Int("max-iterations", 8, "model calls per turn, at most")
 	maxTurnTime := flag.Duration("max-turn-time", 5*time.Minute, "time a turn may take, at most")

@@ -40,7 +40,12 @@ func (m *Model) convert(req ai.ChatRequest) sdk.ChatCompletionNewParams {
 	if len(out.Tools) > 0 { // OpenAI rejects tool_choice without tools
 		out.ToolChoice = toolChoice(req.ToolChoice)
 	}
-	rejectsSampling := m.Reasoning && m.setReasoningEffort(&out, req.Thinking)
+	thinking := req.Thinking
+	isToolForced := req.ToolChoice.Mode == ai.ToolChoiceRequired || req.ToolChoice.Mode == ai.ToolChoiceNamed
+	if c.NoThinkingWhenToolForced && isToolForced && len(out.Tools) > 0 {
+		thinking = ai.ThinkingOff
+	}
+	rejectsSampling := m.Reasoning && m.setReasoningEffort(&out, thinking)
 	if !rejectsSampling {
 		out.Temperature = openaiwire.Float(req.Temperature)
 		out.TopP = openaiwire.Float(req.TopP)

@@ -54,6 +54,7 @@ var (
 		},
 		{provider: "bedrock", file: "amazon-bedrock.json", includes: bedrockModel.MatchString, comment: "Amazon Bedrock."},
 		{provider: "google", file: "google.json", comment: "Google."},
+		{provider: "deepseek", file: "deepseek.json", comment: "DeepSeek: the peak-hour prices, which off-peak hours halve."},
 	}
 	bedrockModel = regexp.MustCompile(`^(?:[a-z-]+\.)?(?:anthropic|openai)\.`)
 )

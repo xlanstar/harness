@@ -32,6 +32,7 @@
 //	openrouter   openrouter.New: Anthropic Messages for anthropic/ models, Chat Completions otherwise
 //	bedrock      bedrock.New (Bedrock Converse)
 //	google       google.New (Google Generative AI)
+//	deepseek     deepseek.New (Chat Completions)
 //
 // Classifier models are served by OpenAI (openai.NewClassifier, Decisions)
 // and by the decision models of TypeSafe (typesafe.New) and OpenRouter
@@ -68,6 +69,7 @@ import (
 	"github.com/xlanstar/harness/ai/provider/anthropic"
 	"github.com/xlanstar/harness/ai/provider/azure"
 	"github.com/xlanstar/harness/ai/provider/bedrock"
+	"github.com/xlanstar/harness/ai/provider/deepseek"
 	"github.com/xlanstar/harness/ai/provider/google"
 	"github.com/xlanstar/harness/ai/provider/openai"
 	"github.com/xlanstar/harness/ai/provider/openaicodex"
@@ -87,6 +89,7 @@ const (
 	Bedrock     = bedrock.Provider
 	TypeSafe    = typesafe.Provider
 	Google      = google.Provider
+	DeepSeek    = deepseek.Provider
 )
 
 // Default model IDs, used when New, FromEnv, ClassifierFromEnv,
@@ -104,6 +107,7 @@ const (
 	DefaultTypeSafeClassifierModel   = "jev-latest"
 	DefaultBedrockModel              = "global.anthropic.claude-sonnet-4-6"
 	DefaultGoogleModel               = "gemini-3.1-pro-preview"
+	DefaultDeepSeekModel             = "deepseek-v4-pro"
 )
 
 // ResponseHeaderTimeout bounds the wait for a chat model's response to
@@ -152,9 +156,9 @@ func New(name, id string, opts ...Option) (ai.ChatModel, error) {
 //
 // An empty name picks the first provider whose key is set:
 // ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN),
-// OPENAI_API_KEY, OPENROUTER_API_KEY,
-// AZURE_OPENAI_API_KEY, AWS_BEARER_TOKEN_BEDROCK, then GEMINI_API_KEY or
-// GOOGLE_API_KEY. Bedrock may also be named explicitly to use the AWS
+// OPENAI_API_KEY, OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY,
+// AWS_BEARER_TOKEN_BEDROCK, GEMINI_API_KEY or GOOGLE_API_KEY, then
+// DEEPSEEK_API_KEY. Bedrock may also be named explicitly to use the AWS
 // credential chain (AWS_PROFILE, an IAM role…); its region comes from
 // AWS_REGION or the AWS configuration.
 //
@@ -231,7 +235,7 @@ func optionEndpoint(name string, c config) (chatEndpoint, error) {
 			return e, errors.New("bedrock needs WithAPIKey and WithRegion; " +
 				"use FromEnv or bedrock.New for the AWS credential chain")
 		}
-	case Anthropic, OpenRouter, Google, OpenAICodex:
+	case Anthropic, OpenRouter, Google, OpenAICodex, DeepSeek:
 	case TypeSafe:
 		return e, servesNo(name, "chat")
 	default:
@@ -279,6 +283,8 @@ func envEndpoint(name string) (chatEndpoint, error) {
 	case Google:
 		e.apiKey, err = googleKey()
 		e.baseURL = os.Getenv("GOOGLE_GEMINI_BASE_URL")
+	case DeepSeek:
+		e.apiKey, err = requireEnv("DEEPSEEK_API_KEY")
 	}
 	return e, err
 }
@@ -338,6 +344,10 @@ func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) 
 	case Google:
 		m := google.New(e.apiKey, cmp.Or(id, DefaultGoogleModel))
 		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, google.BaseURL), c.maxRetries
+		return m, nil
+	case DeepSeek:
+		m := deepseek.New(e.apiKey, cmp.Or(id, DefaultDeepSeekModel))
+		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, deepseek.BaseURL), c.maxRetries
 		return m, nil
 	case TypeSafe:
 		return nil, servesNo(name, "chat")
@@ -408,7 +418,7 @@ func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
 		}
 		m := openrouter.NewClassifier(key, cmp.Or(id, DefaultOpenRouterClassifierModel))
 		return m, nil
-	case Anthropic, OpenAICodex, Azure, Bedrock, Google:
+	case Anthropic, OpenAICodex, Azure, Bedrock, Google, DeepSeek:
 		return nil, servesNo(name, "classifier")
 	}
 	return nil, unknownProvider(name)
@@ -487,7 +497,7 @@ func openAIOnly(name, kind string) (string, error) {
 	switch name {
 	case "", OpenAI:
 		return requireEnv("OPENAI_API_KEY")
-	case Anthropic, OpenAICodex, OpenRouter, Azure, Bedrock, TypeSafe, Google:
+	case Anthropic, OpenAICodex, OpenRouter, Azure, Bedrock, TypeSafe, Google, DeepSeek:
 		return "", fmt.Errorf("%w: only %s does", servesNo(name, kind), OpenAI)
 	}
 	return "", unknownProvider(name)
@@ -498,8 +508,8 @@ func servesNo(name, kind string) error {
 }
 
 func unknownProvider(name string) error {
-	return fmt.Errorf("unknown provider %q: want %s, %s, %s, %s, %s, %s, %s or %s",
-		name, Anthropic, OpenAI, OpenAICodex, OpenRouter, Azure, Bedrock, Google, TypeSafe)
+	return fmt.Errorf("unknown provider %q: want %s, %s, %s, %s, %s, %s, %s, %s or %s",
+		name, Anthropic, OpenAI, OpenAICodex, OpenRouter, Azure, Bedrock, Google, DeepSeek, TypeSafe)
 }
 
 // An Option configures the model New, FromEnv, ClassifierFromEnv,
@@ -638,6 +648,7 @@ func providerWithKey() (string, error) {
 		{name: Bedrock, env: "AWS_BEARER_TOKEN_BEDROCK"},
 		{name: Google, env: "GEMINI_API_KEY"},
 		{name: Google, env: "GOOGLE_API_KEY"},
+		{name: DeepSeek, env: "DEEPSEEK_API_KEY"},
 		{name: OpenAICodex, env: "OPENAI_CODEX_TOKEN"},
 	} {
 		if os.Getenv(p.env) != "" {
@@ -645,7 +656,7 @@ func providerWithKey() (string, error) {
 		}
 	}
 	return "", errors.New("set ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, OPENAI_API_KEY, OPENROUTER_API_KEY, AZURE_OPENAI_API_KEY, " +
-		"AWS_BEARER_TOKEN_BEDROCK, GEMINI_API_KEY or OPENAI_CODEX_TOKEN, or name the bedrock provider " +
+		"AWS_BEARER_TOKEN_BEDROCK, GEMINI_API_KEY, DEEPSEEK_API_KEY or OPENAI_CODEX_TOKEN, or name the bedrock provider " +
 		"to use AWS credentials or the openai-codex provider to use Codex CLI's sign-in")
 }
 

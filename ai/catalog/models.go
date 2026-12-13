@@ -313,4 +313,7 @@ var models = []ai.ModelInfo{
 	{Provider: "google", ID: "gemini-flash-lite-latest", ContextWindow: 1_048_576, MaxOutput: 65_536, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 0.25, Output: 1.5, CacheRead: 0.025}},
 	{Provider: "google", ID: "gemini-pro-latest", ContextWindow: 1_048_576, MaxOutput: 65_536, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 2, Output: 12, CacheRead: 0.2, LongContext: &ai.Pricing{Input: 4, Output: 18, CacheRead: 0.4}, LongContextThreshold: 200_000}},
 	{Provider: "google", ID: "gemini-robotics-er-2-preview", ContextWindow: 131_072, MaxOutput: 65_536, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 1, Output: 5, CacheRead: 0.1}},
+	// DeepSeek: the peak-hour prices, which off-peak hours halve.
+	{Provider: "deepseek", ID: "deepseek-flash", ContextWindow: 1_000_000, MaxOutput: 384_000, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 0.3, Output: 1.2, CacheRead: 0.006}},
+	{Provider: "deepseek", ID: "deepseek-v4-pro", ContextWindow: 1_000_000, MaxOutput: 384_000, Thinking: true, Tools: true, Pricing: ai.Pricing{Input: 1.32, Output: 3.96, CacheRead: 0.044}},
 }

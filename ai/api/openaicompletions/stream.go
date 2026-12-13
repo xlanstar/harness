@@ -235,6 +235,8 @@ func (m *Model) stopReason(finish string, hasCalls, isRefused bool) (ai.StopReas
 		return ai.StopToolUse, nil
 	case finish == "network_error", finish == "error":
 		return "", transient.Wrap(fmt.Errorf("%s: finish_reason %s", m.Provider, finish), 0, finish)
+	case finish == "insufficient_system_resource", finish == "aborted": // DeepSeek's interruptions
+		return "", fmt.Errorf("%w: %s: finish_reason %s", ai.ErrTransient, m.Provider, finish)
 	}
 	if hasCalls {
 		return ai.StopToolUse, nil

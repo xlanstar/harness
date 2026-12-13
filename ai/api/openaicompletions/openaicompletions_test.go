@@ -311,3 +311,25 @@ func TestModel_Stream_invalidRequest(t *testing.T) {
 		t.Errorf("sent %d requests, want none", sent.Load())
 	}
 }
+
+// A server without json_schema fails a request with an output schema
+// before sending it.
+func TestModel_Stream_noJSONSchema(t *testing.T) {
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+	defer srv.Close()
+	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x", Compat: Compat{NoJSONSchema: true}}
+	req := ai.ChatRequest{
+		Messages:     []ai.Message{ai.UserText("x")},
+		OutputSchema: &ai.OutputSchema{Name: "answer", Schema: json.RawMessage(`{"type":"object"}`)},
+	}
+
+	_, err := ai.Collect(m.Stream(t.Context(), req))
+
+	if err == nil || !strings.Contains(err.Error(), "output schema") {
+		t.Errorf("err = %v, want the missing output schema", err)
+	}
+	if sent.Load() != 0 {
+		t.Errorf("sent %d requests, want none", sent.Load())
+	}
+}

@@ -105,8 +105,8 @@ ai         Message · 模型介面 · 串流型別（獨立 module）
 
 - 拒答、`pause_turn` 等「回覆不是答案或不完整」的停止原因都視為錯誤，不對應成 `stop` 或 `length`。拒答的文字當成回覆的文字串流，Kernel 以 `stopReason=error` 保留它。不是合法 JSON 的工具參數（例如被 `length` 截斷）不修補，原樣交給驗證回報錯誤。
 - 歷史可能混有不同 provider 的訊息。`ai.Normalize` 與各 API 的 transcript 修正，讓**任何歷史都能送給任何模型**：provider 專屬資料（thinking signature）依形式判斷歸屬，只重播給產生它的 API；沒有結果的 tool call 補錯誤結果；模型不收的圖片、文件以註明原因的文字替代。替代而不是失敗，因為歷史會隨 `SetModel`、`ai/fallback` 換到能力不同的模型，失敗會讓整段對話無法繼續。
-- **取樣與結構化輸出**（`Temperature`、`TopP`、`Stop`、`OutputSchema`、`CacheKey`）是每次請求的選項，零值為模型預設，不寫入 Path（7.3、第 10 章）。模型或設定拒收取樣時，adapter **丟棄取樣、不回報錯誤**：取樣是偏好，而 thinking 與模型會隨 `SetModel`、`ai/fallback` 改變，回報錯誤會讓同一個請求時好時壞。`Stop` 與 `OutputSchema` 是輸出的合約，**不丟棄**：API 沒有欄位時送出前失敗，默默丟掉會讓呼叫者收到它要求截斷或不是 JSON 的文字。
-- **Thinking 等級**依序排列；模型沒有所要求的等級時取**較低的最近等級**，沒有更低的才往上：寧可少想，也不默默花更多錢。各模型支援的等級依模型 ID 寫在 adapter 內，不放進 `ModelInfo`（多數模型的 `ModelInfo` 由應用程式提供，要求它宣告等級只會缺資料）。
+- **取樣與結構化輸出**（`Temperature`、`TopP`、`Stop`、`OutputSchema`、`CacheKey`）是每次請求的選項，零值為模型預設，不寫入 Path（7.3、第 10 章）。模型或設定拒收取樣時，adapter **丟棄取樣、不回報錯誤**：取樣是偏好，而 thinking 與模型會隨 `SetModel`、`ai/fallback` 改變，回報錯誤會讓同一個請求時好時壞。`Stop` 與 `OutputSchema` 是輸出的合約，**不丟棄**：API 沒有欄位時（例如 DeepSeek 沒有 `json_schema`）送出前失敗，默默丟掉會讓呼叫者收到它要求截斷或不是 JSON 的文字。
+- **Thinking 等級**依序排列；模型沒有所要求的等級時取**較低的最近等級**，沒有更低的才往上：寧可少想，也不默默花更多錢。各模型支援的等級依模型 ID 寫在 adapter 內，不放進 `ModelInfo`（多數模型的 `ModelInfo` 由應用程式提供，要求它宣告等級只會缺資料）。模型在 thinking 時拒收強制的 tool call（`ToolChoiceRequired`、`ToolChoiceNamed`；Claude 4.6 以前、DeepSeek）時，這種請求**關閉 thinking**：強制呼叫是請求的合約，thinking 不是。
 
 **Adapter 的分法**：**API**（`ai/api/`）是線路格式，各實作一次，只做型別轉換：不讀環境變數，也不判斷 provider 名稱或 URL，各家的差異寫成該 API 的 `Compat` 設定（零值為標準行為）。**Provider**（`ai/provider/`）是端點、金鑰與特性，經由一或多個 API 提供模型；環境變數只由它讀取，每把金鑰只交給自己的 provider。`provider.FromEnv` 給 CLI 與操作者，金鑰只取自環境變數；`provider.New` 給自己持有金鑰的程式（例如每個租戶一把），金鑰與端點只取自參數、完全不讀環境變數：租戶漏給金鑰時回報錯誤，而不是默默用上操作者的金鑰。跟著模型而非 provider 的規則（例如 Claude、GPT 的 thinking）放在 `ai/internal`，各 API 共用。官方 SDK 自己的重試會與外層重試相乘，外層重試時應設為 0；`provider.WithRetry` 同時做這兩件事。Provider 的建構子預設的 HTTP client 限制回應開始前的等待（對話 2 分鐘；分類、圖片、embedding 的結果完成才開始回應，10 分鐘）：沒有它，卡住的連線要等到呼叫者自己的逾時才失敗；不設整體逾時，因為串流回覆可能持續數分鐘。
 

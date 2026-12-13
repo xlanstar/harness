@@ -49,7 +49,7 @@
 //	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
 //	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	go run ./examples/mcp [-config mcp.json] [-dir $TMPDIR/harness/mcp] \
-//	    [-provider anthropic|openai|openai-codex|openrouter|azure|bedrock|google] [-model ID] \
+//	    [-provider anthropic|openai|openai-codex|openrouter|azure|bedrock|google|deepseek] [-model ID] \
 //	    [-allow PATTERNS] [-deny PATTERNS]
 //
 // Type /tools to list the tools. Enter sends a message and Ctrl-D quits.
@@ -110,7 +110,7 @@ func main() {
 	connectTimeout := flag.Duration("connect-timeout", 30*time.Second, "time limit for connecting to one server")
 	callTimeout := flag.Duration("call-timeout", mcp.DefaultTimeout, "time limit of a tool call without progress")
 	providerName := flag.String("provider", "",
-		"anthropic, openai, openai-codex, openrouter, azure, bedrock or google (default: whichever API key is set)")
+		"anthropic, openai, openai-codex, openrouter, azure, bedrock, google or deepseek (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	allow := flag.String("allow", "", "comma-separated patterns of the server tools to allow (default: all)")
 	deny := flag.String("deny", "", "comma-separated patterns of the tools to block")
