@@ -54,7 +54,7 @@
 //	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	go run ./examples/coder [-root .] [-c | -r ID] [-sessions DIR] \
 //	    [-cmd-timeout 5m] [-tool-timeout 30m] [-max-steps 80] \
-//	    [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID] [-analyze localhost:9000]
+//	    [-provider anthropic|openai|openai-codex|openrouter|azure|bedrock|google] [-model ID] [-analyze localhost:9000]
 //	go run ./examples/coder -l    # list the sessions of the project
 //
 // -c continues the most recently updated session of the project; -r
@@ -150,7 +150,7 @@ func main() {
 		"time limit of any tool call, commands and scripts included")
 	flag.IntVar(&o.maxSteps, "max-steps", 80, "maximum model calls per turn")
 	flag.StringVar(&o.providerName, "provider", "",
-		"anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
+		"anthropic, openai, openai-codex, openrouter, azure, bedrock or google (default: whichever API key is set)")
 	flag.StringVar(&o.modelID, "model", "", "model ID (default: the provider's default)")
 	flag.StringVar(&o.analyzeAddr, "analyze", "",
 		"record model calls and serve their analysis at this address (e.g. localhost:9000)")

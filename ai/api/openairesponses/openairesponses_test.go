@@ -283,6 +283,11 @@ func TestCacheRetentionAndToolChoice(t *testing.T) {
 	if b["prompt_cache_retention"] != "24h" || jsonString(b["tool_choice"]) != `{"name":"t","type":"function"}` {
 		t.Errorf("body = %s", jsonString(b))
 	}
+
+	m.Compat.NoCacheRetention = true
+	if b := requestBody(t, m, ai.ChatRequest{}); b["prompt_cache_retention"] != nil {
+		t.Errorf("body = %s, want no prompt_cache_retention with NoCacheRetention", jsonString(b))
+	}
 }
 
 func TestNoToolChoiceWithoutTools(t *testing.T) {
@@ -323,6 +328,20 @@ func TestAPIError(t *testing.T) {
 	apiErr, ok := errors.AsType[*ai.APIError](err)
 	if !ok || apiErr.Status != 0 || apiErr.Code != "server_error" || apiErr.Message != "boom" {
 		t.Errorf("err = %v, want an ai.APIError for the event", err)
+	}
+
+	// The ChatGPT backend answers with a detail and no error object.
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"detail":"Unsupported parameter: temperature"}`)
+	}))
+	defer srv.Close()
+	m.BaseURL = srv.URL
+	_, err = ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
+	apiErr, ok = errors.AsType[*ai.APIError](err)
+	if !ok || apiErr.Status != 400 || apiErr.Message != "Unsupported parameter: temperature" {
+		t.Errorf("err = %v, want an ai.APIError with the detail", err)
 	}
 }
 
@@ -497,6 +516,11 @@ func TestSamplingAndOutputSchema(t *testing.T) {
 		{name: "reasoning off", model: newModel("gpt-5.5"), thinking: ai.ThinkingOff, wantFound: true},
 		{name: "reasoning drops sampling", model: newModel("gpt-5.5"), thinking: ai.ThinkingDefault},
 		{name: "lowest effort still reasons", model: newModel("gpt-5"), thinking: ai.ThinkingOff},
+		{
+			name:     "server without sampling",
+			model:    &Model{ID: "gpt-4.1", Compat: Compat{NoSampling: true}},
+			thinking: ai.ThinkingHigh,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := sampling

@@ -27,6 +27,9 @@ func TestSourceModels(t *testing.T) {
 				"chat:gpt-free": {"id": "gpt-free", "type": "chat", "contextWindow": 400000, "maxTokens": 128000, "cost": {"input": 0}},
 				"chat:gpt-huge-output": {"id": "gpt-huge-output", "type": "chat", "contextWindow": 1000, "maxTokens": 2000,
 					"cost": {"input": 1}}}}`),
+		"openai-codex.json": []byte(`{"openai-codex-responses": {
+			"chat:gpt-6-astra": {"id": "gpt-6-astra", "type": "chat", "reasoning": true, "input": ["text", "image"],
+				"contextWindow": 272000, "maxTokens": 128000, "cost": {"input": 10, "output": 50}}}}`),
 		"openrouter.json": []byte(`{"openai-completions": {
 			"chat:openai/gpt-5": {"id": "openai/gpt-5", "type": "chat", "contextWindow": 400000, "maxTokens": 128000, "cost": {"input": 1.25}},
 			"chat:openai/gpt-5:batch": {"id": "openai/gpt-5:batch", "type": "chat", "contextWindow": 400000, "maxTokens": 128000, "cost": {"input": 0.6}},
@@ -51,6 +54,7 @@ func TestSourceModels(t *testing.T) {
 		"anthropic claude-haiku-5-5":               `{Provider: "anthropic", ID: "claude-haiku-5-5", ContextWindow: 1_000_000, MaxOutput: 128_000, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 0.1, Output: 0.5, CacheRead: 0.01, CacheWrite: 0.125, CacheWriteLong: 0.2, LongContext: &ai.Pricing{Input: 0.5, Output: 2.5, CacheRead: 0.05, CacheWrite: 0.625, CacheWriteLong: 1}, LongContextThreshold: 100_000}}`,
 		"anthropic claude-sonnet-4-5":              `{Provider: "anthropic", ID: "claude-sonnet-4-5", ContextWindow: 200_000, MaxOutput: 64_000, Tools: true, Pricing: ai.Pricing{Input: 3, Output: 15, CacheWriteLong: 6}}`,
 		"openai gpt-6-luna (classifier)":           `{Provider: "openai", ID: "gpt-6-luna", Type: ai.ModelTypeClassifier, ContextWindow: 922_000, Pricing: ai.Pricing{Input: 0.1, LongContext: &ai.Pricing{Input: 0.2}, LongContextThreshold: 272_000}}`,
+		"openai-codex gpt-6-astra":                 `{Provider: "openai-codex", ID: "gpt-6-astra", ContextWindow: 272_000, MaxOutput: 128_000, Thinking: true, Images: true, Tools: true, Pricing: ai.Pricing{Input: 10, Output: 50}}`,
 		"openrouter openai/gpt-5":                  `{Provider: "openrouter", ID: "openai/gpt-5", ContextWindow: 400_000, MaxOutput: 128_000, Tools: true, Pricing: ai.Pricing{Input: 1.25}}`,
 		"bedrock us-gov.anthropic.claude-sonnet-5": `{Provider: "bedrock", ID: "us-gov.anthropic.claude-sonnet-5", ContextWindow: 1_000_000, MaxOutput: 128_000, Tools: true, Pricing: ai.Pricing{Input: 2, CacheWriteLong: 4}}`,
 	}

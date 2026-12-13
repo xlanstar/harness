@@ -4,10 +4,12 @@
 package openaiwire
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -72,6 +74,9 @@ func WrapError(provider string, err error) error {
 	if msg == "" {
 		msg = strings.TrimSpace(sdkErr.RawJSON())
 	}
+	if msg == "" {
+		msg = errorDetail(sdkErr.Response)
+	}
 	apiErr := &ai.APIError{
 		Provider: provider, Status: status, Code: sdkErr.Code, Message: msg,
 		Err: fmt.Errorf("%d %s: %s: %w", status, http.StatusText(status), msg, err),
@@ -81,6 +86,26 @@ func WrapError(provider string, err error) error {
 	}
 	msg = sdkErr.Code + " " + msg // codes such as context_length_exceeded are matched too
 	return transient.Wrap(overflow.Wrap(apiErr, status, msg), status, msg)
+}
+
+// maxErrorBody bounds what errorDetail reads of an error reply.
+const maxErrorBody = 64 << 10
+
+// errorDetail returns the "detail" of an error reply without an "error"
+// object, as the ChatGPT backend answers (`{"detail":"Unsupported
+// parameter: temperature"}`): the SDK finds no message in it. The SDK has
+// buffered the body; it is put back for whoever dumps the response.
+func errorDetail(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(b), resp.Body))
+	var body struct {
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal(b, &body)
+	return strings.TrimSpace(body.Detail)
 }
 
 // MediaURL returns the URL of an image or document part, a data URL for

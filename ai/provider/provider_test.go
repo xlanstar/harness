@@ -1,6 +1,7 @@
 package provider_test
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/openairesponses"
 	"github.com/xlanstar/harness/ai/api/systemone"
 	"github.com/xlanstar/harness/ai/provider"
+	"github.com/xlanstar/harness/ai/provider/openaicodex"
 	"github.com/xlanstar/harness/ai/provider/openrouter"
 	"github.com/xlanstar/harness/ai/retry"
 )
@@ -46,7 +48,8 @@ func env(t *testing.T, kv ...string) {
 		"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID", "OPENROUTER_API_KEY",
 		"AZURE_OPENAI_API_KEY", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_VERSION",
 		"AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "TYPESAFE_API_KEY",
-		"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL",
+		"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "OPENAI_CODEX_TOKEN", "CODEX_HOME",
+		"CLAUDE_CODE_OAUTH_TOKEN",
 	} {
 		t.Setenv(k, "")
 	}
@@ -73,6 +76,7 @@ func leakyEnv(t *testing.T) {
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID",
 		"OPENROUTER_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_RESOURCE_NAME", "AZURE_OPENAI_API_VERSION",
 		"AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_PROFILE", "TYPESAFE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+		"OPENAI_CODEX_TOKEN", "CODEX_HOME", "CLAUDE_CODE_OAUTH_TOKEN",
 	} {
 		t.Setenv(k, "env-"+strings.ToLower(k))
 	}
@@ -83,6 +87,10 @@ func leakyEnv(t *testing.T) {
 		t.Setenv(k, "http://env-host.invalid")
 	}
 }
+
+// codexToken is an unsigned ChatGPT access token for account acct-1.
+var codexToken = "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(
+	[]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct-1"}}`)) + ".sig"
 
 // The request goes to the WithBaseURL server with the WithAPIKey key, and
 // nothing from the environment.
@@ -114,6 +122,10 @@ func TestNew(t *testing.T) {
 			path: "/chat/completions", header: "Authorization", key: "Bearer k",
 		},
 		{name: provider.Azure, id: "prod", path: "/responses", header: "api-key", key: "k"},
+		{
+			name: provider.OpenAICodex, id: "gpt-x", opts: []provider.Option{provider.WithAPIKey(codexToken)},
+			path: "/responses", header: "Authorization", key: "Bearer " + codexToken,
+		},
 		{
 			name: provider.Google, id: "gemini-x",
 			path: "/v1beta/models/gemini-x:streamGenerateContent", header: "x-goog-api-key", key: "k",
@@ -192,6 +204,15 @@ func TestNew_defaultEndpoints(t *testing.T) {
 		t.Fatalf("openrouter = %+v", r)
 	}
 
+	m, err = provider.New(provider.OpenAICodex, "", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := m.(*openaicodex.Model); c.BaseURL != "" || c.Tokens != openaicodex.StaticToken("k") ||
+		c.ID != provider.DefaultOpenAICodexModel {
+		t.Fatalf("openai-codex = %+v", c)
+	}
+
 	m, err = provider.New(provider.Bedrock, "", key, provider.WithRegion("eu-west-1"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +246,7 @@ func TestNew_errors(t *testing.T) {
 		{name: provider.OpenAI, want: "WithAPIKey"},
 		{name: provider.OpenRouter, want: "WithAPIKey"},
 		{name: provider.Google, want: "WithAPIKey"},
+		{name: provider.OpenAICodex, want: "WithAPIKey"},
 		{name: provider.Azure, id: "prod", opts: []provider.Option{provider.WithBaseURL("res")}, want: "WithAPIKey"},
 		{name: provider.Azure, id: "prod", opts: []provider.Option{provider.WithAPIKey("k")}, want: "WithBaseURL"},
 		{
@@ -250,6 +272,11 @@ func TestFromEnv_picksFirstKey(t *testing.T) {
 		want string // provider of the model
 	}{
 		{name: "anthropic first", env: []string{"ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o"}, want: provider.Anthropic},
+		{
+			name: "claude subscription",
+			env:  []string{"CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c", "OPENAI_API_KEY", "o"},
+			want: provider.Anthropic,
+		},
 		{name: "openai", env: []string{"OPENAI_API_KEY", "o", "OPENROUTER_API_KEY", "r"}, want: provider.OpenAI},
 		{
 			name: "openrouter",
@@ -263,7 +290,12 @@ func TestFromEnv_picksFirstKey(t *testing.T) {
 		},
 		{name: "bedrock", env: []string{"AWS_BEARER_TOKEN_BEDROCK", "b", "GEMINI_API_KEY", "g"}, want: provider.Bedrock},
 		{name: "gemini key", env: []string{"GEMINI_API_KEY", "g"}, want: provider.Google},
-		{name: "google api key", env: []string{"GOOGLE_API_KEY", "o"}, want: provider.Google},
+		{
+			name: "google before openai codex",
+			env:  []string{"GOOGLE_API_KEY", "o", "OPENAI_CODEX_TOKEN", "c"},
+			want: provider.Google,
+		},
+		{name: "openai codex token", env: []string{"OPENAI_CODEX_TOKEN", "c"}, want: provider.OpenAICodex},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env(t, tc.env...)
@@ -357,6 +389,43 @@ func TestFromEnv_google(t *testing.T) {
 	}
 }
 
+func TestFromEnv_claudeSubscription(t *testing.T) {
+	env(t, "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c")
+	m, err := provider.FromEnv(provider.Anthropic, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := m.(*anthropicmessages.Model); a.APIKey != "" || a.AuthToken != "sk-ant-oat01-c" || a.Compat.SystemPreamble == "" {
+		t.Fatalf("anthropic = %+v, want the subscription token", a)
+	}
+	m, err = provider.New(provider.Anthropic, "", provider.WithAPIKey("sk-ant-oat01-k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := m.(*anthropicmessages.Model); a.APIKey != "" || a.AuthToken != "sk-ant-oat01-k" || a.Compat.SystemPreamble == "" {
+		t.Fatalf("anthropic = %+v, want the subscription token", a)
+	}
+}
+
+func TestFromEnv_openAICodex(t *testing.T) {
+	env(t, "OPENAI_API_KEY", "o")
+	m, err := provider.FromEnv(provider.OpenAICodex, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := m.(*openaicodex.Model)
+	if _, ok := c.Tokens.(*openaicodex.AuthFile); !ok || c.ID != provider.DefaultOpenAICodexModel || c.BaseURL != "" {
+		t.Fatalf("openai-codex = %+v, want Codex CLI's sign-in", c)
+	}
+	checkHeaderTimeout(t, c.HTTPClient, provider.ResponseHeaderTimeout)
+
+	t.Setenv("OPENAI_CODEX_TOKEN", "c")
+	if m, err = provider.FromEnv(provider.OpenAICodex, "gpt-x"); err != nil ||
+		m.(*openaicodex.Model).Tokens != openaicodex.StaticToken("c") {
+		t.Fatalf("FromEnv = %+v, %v; want OPENAI_CODEX_TOKEN", m, err)
+	}
+}
+
 func TestFromEnv_routers(t *testing.T) {
 	env(t, "OPENROUTER_API_KEY", "r", "AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res")
 
@@ -440,6 +509,8 @@ func TestFromEnv_maxRetries(t *testing.T) {
 			return m.MaxRetries
 		case *googlegenai.Model:
 			return m.MaxRetries
+		case *openaicodex.Model:
+			return m.MaxRetries
 		}
 		t.Fatalf("unexpected model %T", m)
 		return nil
@@ -468,6 +539,7 @@ func TestFromEnv_maxRetries(t *testing.T) {
 		provider.Azure,
 		provider.Bedrock,
 		provider.Google,
+		provider.OpenAICodex,
 	} {
 		check(name)
 	}
@@ -649,15 +721,16 @@ func TestEmbeddingFromEnv(t *testing.T) {
 func TestClassifierAndImageFromEnvErrors(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "AZURE_OPENAI_API_KEY", "z", "AWS_BEARER_TOKEN_BEDROCK", "b")
 	for name, want := range map[string]string{
-		"":                  "OPENAI_API_KEY, TYPESAFE_API_KEY or OPENROUTER_API_KEY",
-		provider.OpenAI:     "OPENAI_API_KEY",
-		provider.TypeSafe:   "TYPESAFE_API_KEY",
-		provider.OpenRouter: "OPENROUTER_API_KEY",
-		provider.Anthropic:  "serves no classifier models",
-		provider.Azure:      "serves no classifier models",
-		provider.Bedrock:    "serves no classifier models",
-		provider.Google:     "serves no classifier models",
-		"gemini":            "unknown provider",
+		"":                   "OPENAI_API_KEY, TYPESAFE_API_KEY or OPENROUTER_API_KEY",
+		provider.OpenAI:      "OPENAI_API_KEY",
+		provider.TypeSafe:    "TYPESAFE_API_KEY",
+		provider.OpenRouter:  "OPENROUTER_API_KEY",
+		provider.Anthropic:   "serves no classifier models",
+		provider.Azure:       "serves no classifier models",
+		provider.Bedrock:     "serves no classifier models",
+		provider.Google:      "serves no classifier models",
+		provider.OpenAICodex: "serves no classifier models",
+		"gemini":             "unknown provider",
 	} {
 		c, err := provider.ClassifierFromEnv(name, "")
 		if err == nil || !strings.Contains(err.Error(), want) || c != nil {
@@ -668,15 +741,16 @@ func TestClassifierAndImageFromEnvErrors(t *testing.T) {
 	env(t, "ANTHROPIC_API_KEY", "a", "OPENROUTER_API_KEY", "r", "AZURE_OPENAI_API_KEY", "z",
 		"AWS_BEARER_TOKEN_BEDROCK", "b", "TYPESAFE_API_KEY", "t")
 	for name, want := range map[string]string{
-		"":                  "OPENAI_API_KEY",
-		provider.OpenAI:     "OPENAI_API_KEY",
-		provider.Anthropic:  "serves no image models",
-		provider.OpenRouter: "serves no image models",
-		provider.Azure:      "serves no image models",
-		provider.Bedrock:    "serves no image models",
-		provider.TypeSafe:   "serves no image models",
-		provider.Google:     "serves no image models",
-		"gemini":            "unknown provider",
+		"":                   "OPENAI_API_KEY",
+		provider.OpenAI:      "OPENAI_API_KEY",
+		provider.Anthropic:   "serves no image models",
+		provider.OpenRouter:  "serves no image models",
+		provider.Azure:       "serves no image models",
+		provider.Bedrock:     "serves no image models",
+		provider.TypeSafe:    "serves no image models",
+		provider.Google:      "serves no image models",
+		provider.OpenAICodex: "serves no image models",
+		"gemini":             "unknown provider",
 	} {
 		i, err := provider.ImageFromEnv(name, "")
 		if err == nil || !strings.Contains(err.Error(), want) || i != nil {
@@ -928,5 +1002,27 @@ func TestWithInfo_google(t *testing.T) {
 	// price.
 	if !strings.Contains(body, `"maxOutputTokens":1234`) || msg.Usage.CostUSD != 1 {
 		t.Fatalf("cost = %v, body = %s", msg.Usage.CostUSD, body)
+	}
+}
+
+func TestWithInfo_openAICodex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: "+`{"type":"response.completed","response":{"status":"completed",`+
+			`"output":[],"usage":{"input_tokens":1000000,"output_tokens":0}}}`+"\n\n")
+	}))
+	defer srv.Close()
+	env(t)
+	m, err := provider.New(provider.OpenAICodex, "gpt-x", provider.WithAPIKey(codexToken), provider.WithBaseURL(srv.URL),
+		provider.WithInfo(func(info *ai.ModelInfo) { info.Pricing.Input = 1 }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Usage.CostUSD != 1 {
+		t.Fatalf("cost = %v, want the edited price", msg.Usage.CostUSD)
 	}
 }

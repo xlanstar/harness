@@ -25,7 +25,7 @@
 //	export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY (and OPENAI_BASE_URL), OPENROUTER_API_KEY,
 //	                               # AZURE_OPENAI_API_KEY, GEMINI_API_KEY…
 //	go run ./examples/branch [-dir $TMPDIR/harness/branch] \
-//	    [-provider anthropic|openai|openrouter|azure|bedrock|google] [-model ID]
+//	    [-provider anthropic|openai|openai-codex|openrouter|azure|bedrock|google] [-model ID]
 //
 // Enter sends a message and Ctrl-D quits. Ctrl-C stops a reply in progress,
 // records it as aborted, and quits. Use one process per -dir.
@@ -69,7 +69,7 @@ func main() {
 	dir := flag.String("dir", filepath.Join(os.TempDir(), "harness", "branch"),
 		"directory where the conversation tree is stored")
 	providerName := flag.String("provider", "",
-		"anthropic, openai, openrouter, azure, bedrock or google (default: whichever API key is set)")
+		"anthropic, openai, openai-codex, openrouter, azure, bedrock or google (default: whichever API key is set)")
 	model := flag.String("model", "", "model ID (default: the provider's default)")
 	flag.Parse()
 

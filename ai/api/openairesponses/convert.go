@@ -40,7 +40,7 @@ func (m *Model) convert(req ai.ChatRequest) responses.ResponseNewParams {
 	isReasoning := m.Reasoning && m.setReasoning(&out, req.Thinking)
 	// Reasoning models reject sampling while they reason; it is a
 	// preference, so it is dropped rather than failing the request.
-	if !isReasoning {
+	if !isReasoning && !m.Compat.NoSampling {
 		out.Temperature = openaiwire.Float(req.Temperature)
 		out.TopP = openaiwire.Float(req.TopP)
 	}
@@ -50,7 +50,7 @@ func (m *Model) convert(req ai.ChatRequest) responses.ResponseNewParams {
 		out.Text.Format = format
 	}
 	out.PromptCacheKey = openaiwire.CacheKey(req.CacheKey)
-	if m.Cache == cache.Long {
+	if m.Cache == cache.Long && !m.Compat.NoCacheRetention {
 		out.PromptCacheRetention = responses.ResponseNewParamsPromptCacheRetention24h
 	}
 	return out

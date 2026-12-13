@@ -45,6 +45,10 @@ var (
 		{provider: "anthropic", file: "anthropic.json", comment: "Anthropic."},
 		{provider: "openai", file: "openai.json", hasClassifiers: true, comment: "OpenAI."},
 		{
+			provider: "openai-codex", file: "openai-codex.json",
+			comment: "OpenAI Codex: ChatGPT subscriptions are not billed by the token; the\nprices are the API's.",
+		},
+		{
 			provider: "openrouter", file: "openrouter.json", includes: isOpenRouterModel,
 			comment: "OpenRouter: it reports the cost it charged, so the prices only fill in\nfor replies that lack it.",
 		},

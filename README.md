@@ -30,7 +30,7 @@ go get github.com/xlanstar/harness/ai@latest
 
 | 種類 | 介面 | 用途 | Provider |
 |---|---|---|---|
-| **對話** | `ai.ChatModel` | Agent Loop 的主模型：串流文字、thinking、tool call | Anthropic、OpenAI、Azure OpenAI、OpenRouter、Amazon Bedrock、Google Gemini、OpenAI 相容伺服器（vLLM、llama.cpp、Ollama…） |
+| **對話** | `ai.ChatModel` | Agent Loop 的主模型：串流文字、thinking、tool call | Anthropic（含 Claude 訂閱帳號）、OpenAI、OpenAI Codex（ChatGPT 訂閱帳號）、Azure OpenAI、OpenRouter、Amazon Bedrock、Google Gemini、OpenAI 相容伺服器（vLLM、llama.cpp、Ollama…） |
 | **分類決策** | `ai.ClassifierModel` | 對一份 JSON 狀態（可附圖片）一次問多個問題：選擇題、評分題、是非題，答案都是機率與信心度。適合路由、審核、品質判斷 | OpenAI Decisions API（GPT-6 Luna）、TypeSafe System One（Jev）、OpenRouter 的決策模型、llama.cpp `/v1/systemone`；任何 Chat Completions 模型也能讀 logprobs 來分類 |
 | **圖片** | `ai.ImageModel` | 依文字生成圖片，或附上參考圖片來編輯 | OpenAI Images API |
 | **Embedding** | `ai.EmbeddingModel` | 把文字轉成向量，用於檢索與分群 | OpenAI Embeddings API |
@@ -38,6 +38,7 @@ go get github.com/xlanstar/harness/ai@latest
 四種模型共用的能力：
 
 - **依名稱選模型**：`provider.FromEnv`、`ClassifierFromEnv`、`ImageFromEnv`、`EmbeddingFromEnv` 讓使用者在執行時選 provider 與模型，金鑰只從環境變數讀取。自己持有金鑰的程式（例如每個租戶一把）用 `provider.New`：金鑰與端點只取自參數，不讀環境變數。`provider.WithRetry` 包上 `ai/retry` 並關掉 SDK 自己的重試。
+- **訂閱帳號**：Anthropic 與 OpenAI 都能用訂閱帳號的 OAuth token，消耗訂閱的額度而不是 API 計費。Claude（Pro、Max）：`claude setup-token` 產生的 token 放在 `CLAUDE_CODE_OAUTH_TOKEN`（或任何 Anthropic 金鑰變數），`anthropic` provider 自動改用 bearer 並加上訂閱需要的 Claude Code 身分。ChatGPT（Plus、Pro…）：`openai-codex` provider（`ai/provider/openaicodex`）讀 `OPENAI_CODEX_TOKEN`，沒有設定時讀 Codex CLI 登入（`codex login`）留下的 `~/.codex/auth.json`，快到期時自動 refresh 並寫回。回報的成本是同樣用量在 API 的價格。
 - **包裝器**：`ai/retry` 重試暫時性失敗（指數退避）；`ai/fallback` 依序改用下一個模型（例如另一家 provider）；`ai/otelmodel` 用 OpenTelemetry 記錄每次呼叫。對話模型只在回覆內容開始之前重試或切換，畫面上不會出現重複的內容。
 - **統一的錯誤分類**：context 超限（`ErrContextOverflow`，Kernel 會壓縮後重試）、暫時性失敗（`ErrTransient`）、拒答（`ErrRefused`），用 `errors.Is` 判斷。
 - **用量與成本**：每次呼叫回報實際回應的 provider 與 model、token 用量與美元成本；provider 回報實際收費時（OpenRouter）以它為準。

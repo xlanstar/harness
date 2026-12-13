@@ -1,9 +1,11 @@
 package anthropic
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/xlanstar/harness/ai"
@@ -29,7 +31,7 @@ data: {"type":"message_stop"}
 // env clears the variables New reads, then sets kv.
 func env(t *testing.T, kv ...string) {
 	t.Helper()
-	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
 		t.Setenv(k, "")
 	}
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -38,10 +40,19 @@ func env(t *testing.T, kv ...string) {
 }
 
 func TestNew(t *testing.T) {
-	type got struct{ path, auth, key string }
+	type got struct{ path, auth, key, beta, system string }
 	var g got
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g = got{path: r.URL.Path, auth: r.Header.Get("Authorization"), key: r.Header.Get("x-api-key")}
+		var body struct{ System []struct{ Text string } }
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &body)
+		g = got{
+			path: r.URL.Path, auth: r.Header.Get("Authorization"), key: r.Header.Get("x-api-key"),
+			beta: strings.Join(r.Header.Values("anthropic-beta"), ","),
+		}
+		if len(body.System) > 0 {
+			g.system = body.System[0].Text
+		}
 		w.Header().Set("content-type", "text/event-stream")
 		_, _ = io.WriteString(w, sampleStream)
 	}))
@@ -61,8 +72,20 @@ func TestNew(t *testing.T) {
 			want: got{path: "/v1/messages", key: "env"},
 		},
 		"auth token": {
-			env:  []string{"ANTHROPIC_AUTH_TOKEN", "tok"},
+			env:  []string{"ANTHROPIC_AUTH_TOKEN", "tok", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c"},
 			want: got{path: "/v1/messages", auth: "Bearer tok"},
+		},
+		"subscription token": {
+			env:  []string{"CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-c"},
+			want: got{path: "/v1/messages", auth: "Bearer sk-ant-oat01-c", beta: oauthBeta, system: claudeCodeIdentity},
+		},
+		"subscription token as the key": {
+			apiKey: "sk-ant-oat01-k",
+			want:   got{path: "/v1/messages", auth: "Bearer sk-ant-oat01-k", beta: oauthBeta, system: claudeCodeIdentity},
+		},
+		"subscription token in the key variable": {
+			env:  []string{"ANTHROPIC_API_KEY", "sk-ant-oat01-e"},
+			want: got{path: "/v1/messages", auth: "Bearer sk-ant-oat01-e", beta: oauthBeta, system: claudeCodeIdentity},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

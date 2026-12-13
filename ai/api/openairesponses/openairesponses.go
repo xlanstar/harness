@@ -71,6 +71,12 @@ type Compat struct {
 	// MaxImages is the most images a request may carry; older ones are
 	// replaced with a note. 0 is no limit.
 	MaxImages int
+	// NoSampling drops temperature and top_p, for servers that reject them
+	// (the ChatGPT backend), as for reasoning models.
+	NoSampling bool
+	// NoCacheRetention ignores Cache.Long, for servers that reject
+	// prompt_cache_retention (the ChatGPT backend).
+	NoCacheRetention bool
 }
 
 const defaultContextWindow = 128_000

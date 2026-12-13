@@ -62,6 +62,11 @@ type Compat struct {
 	// MaxImages is the most images a request may carry; older ones are
 	// replaced with a note. 0 is no limit.
 	MaxImages int
+	// SystemPreamble is sent as the first block of the system prompt, on
+	// its own, before the request's: Anthropic serves the OAuth tokens of
+	// Claude subscriptions only to requests that open with Claude Code's
+	// identity.
+	SystemPreamble string
 }
 
 const (

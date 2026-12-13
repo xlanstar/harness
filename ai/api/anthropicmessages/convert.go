@@ -24,6 +24,9 @@ func (m *Model) convert(req ai.ChatRequest) (sdk.MessageNewParams, []string) {
 		NoDocuments: !claude.HasDocuments(m.ID),
 	})
 	out.System, out.Messages = convertMessages(msgs)
+	if p := m.Compat.SystemPreamble; p != "" {
+		out.System = slices.Insert(out.System, 0, sdk.TextBlockParam{Text: p})
+	}
 	if cc, ok := m.cacheControl(); ok {
 		markCache(&out, cc)
 	}

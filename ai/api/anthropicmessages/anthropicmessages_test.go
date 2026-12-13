@@ -163,6 +163,42 @@ func TestModel_Stream(t *testing.T) {
 	}
 }
 
+// The preamble opens the system prompt as a block of its own, also without
+// a system message, and the cache breakpoint stays on the last block.
+func TestSystemPreamble(t *testing.T) {
+	var got wire
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &got)
+		w.Header().Set("content-type", "text/event-stream")
+		_, _ = io.WriteString(w, sampleStream)
+	}))
+	defer srv.Close()
+	m := &Model{Provider: testProvider, AuthToken: "t", BaseURL: srv.URL, ID: "claude-x", Compat: Compat{SystemPreamble: "I am"}}
+	for _, tc := range []struct {
+		name string
+		msgs []ai.Message
+		want []string
+	}{
+		{name: "with a system prompt", msgs: []ai.Message{ai.SystemText("be nice"), ai.UserText("hi")}, want: []string{"I am", "be nice"}},
+		{name: "without one", msgs: []ai.Message{ai.UserText("hi")}, want: []string{"I am"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got = wire{}
+			if _, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: tc.msgs})); err != nil {
+				t.Fatal(err)
+			}
+			var texts []string
+			for _, b := range got.System {
+				texts = append(texts, b.Text)
+			}
+			if strings.Join(texts, "|") != strings.Join(tc.want, "|") || got.System[len(got.System)-1].CacheControl == nil {
+				t.Errorf("system = %+v, want %q with the last block cached", got.System, tc.want)
+			}
+		})
+	}
+}
+
 func TestModel_Stream_usageBreakdown(t *testing.T) {
 	const split = `"usage":{"input_tokens":10,"cache_creation_input_tokens":300,` +
 		`"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200},"output_tokens":1}`

@@ -11,6 +11,7 @@ import (
 	"github.com/xlanstar/harness/ai/api/openaiimages"
 	"github.com/xlanstar/harness/ai/api/openairesponses"
 	"github.com/xlanstar/harness/ai/api/systemone"
+	"github.com/xlanstar/harness/ai/provider/openaicodex"
 	"github.com/xlanstar/harness/ai/provider/openrouter"
 )
 
@@ -40,6 +41,9 @@ func editChatInfo(m ai.ChatModel, edit func(*ai.ModelInfo)) ai.ChatModel {
 	case *anthropicmessages.Model:
 		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 	case *openairesponses.Model:
+		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
+		a.Reasoning = info.Thinking
+	case *openaicodex.Model:
 		chatLimits{contextWindow: &a.ContextWindow, maxOutput: &a.MaxOutput, pricing: &a.Pricing}.set(info)
 		a.Reasoning = info.Thinking
 	case *openaicompletions.Model:
