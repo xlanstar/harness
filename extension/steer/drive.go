@@ -37,37 +37,47 @@ func Drive(
 		}
 	}
 	return func(yield func(agent.Event, error) bool) {
-		for {
-			flushed, err := q.Flush(ctx, sess)
-			report(flushed)
-			if err != nil {
-				yield(agent.Event{}, err)
-				return
-			}
-			var last agent.Event
-			for ev, err := range sess.Run(ctx) {
-				if err != nil {
-					yield(agent.Event{}, err)
-					return
-				}
-				if ev.Kind == agent.EventStepAppended && ev.StepKind == string(session.KindMessage) {
-					report(q.Delivered(sess.State()))
-				}
-				if !yield(ev, nil) {
-					return
-				}
-				last = ev
-			}
-			switch last.Reason {
-			case session.ReasonSuspended, session.ReasonAborted, session.ReasonError, session.ReasonIdle:
-				return
-			}
-			// A message taken at the safe point where another hook's End
-			// settled the turn is written after the Settled: only another
-			// Run answers it.
-			if q.Len() == 0 && sess.State().Settled {
-				return
-			}
+		shouldRunAgain := true
+		for shouldRunAgain {
+			shouldRunAgain = flushAndRun(ctx, q, sess, report, yield)
 		}
 	}
+}
+
+// flushAndRun flushes q, runs sess once and yields the events of the Run. It
+// reports whether another Run must follow.
+func flushAndRun(
+	ctx context.Context,
+	q *Queue,
+	sess *session.Session,
+	report func([]Message),
+	yield func(agent.Event, error) bool,
+) bool {
+	flushed, err := q.Flush(ctx, sess)
+	report(flushed)
+	if err != nil {
+		yield(agent.Event{}, err)
+		return false
+	}
+	var last agent.Event
+	for ev, err := range sess.Run(ctx) {
+		if err != nil {
+			yield(agent.Event{}, err)
+			return false
+		}
+		if ev.Kind == agent.EventStepAppended && ev.StepKind == string(session.KindMessage) {
+			report(q.Delivered(sess.State()))
+		}
+		if !yield(ev, nil) {
+			return false
+		}
+		last = ev
+	}
+	switch last.Reason {
+	case session.ReasonSuspended, session.ReasonAborted, session.ReasonError, session.ReasonIdle:
+		return false
+	}
+	// A message taken at the safe point where another hook's End settled the
+	// turn is written after the Settled: only another Run answers it.
+	return q.Len() > 0 || !sess.State().Settled
 }
