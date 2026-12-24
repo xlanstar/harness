@@ -118,131 +118,167 @@ const (
 // error means a fact could not be recorded; the caller must stop without
 // recording anything else (recovery resumes from the Path).
 func (l *Loop) Run(ctx context.Context, start Start) (Outcome, error) {
-	var (
-		next       = phaseModel
-		batch      *Batch
-		it         Iteration
-		iterations int
-		overflow   error // the context overflow being recovered from
-		// Each model call is retried once after an overflow: a second
-		// overflow of the same call fails the turn.
-		hasRetriedOverflow bool
-	)
+	r := newLoopRun(l, start)
+	for ctx.Err() == nil {
+		outcome, err := r.runPhase(ctx)
+		if err != nil || outcome.Status != 0 {
+			return outcome, err
+		}
+	}
+	return Outcome{Status: StatusAborted}, nil
+}
+
+// loopRun is the working state of one Loop.Run. A phase that does not end
+// the run returns a zero Outcome, and next says how to go on.
+type loopRun struct {
+	loop       *Loop
+	next       phase
+	batch      *Batch
+	it         Iteration
+	iterations int
+	overflow   error // the context overflow being recovered from
+	// Each model call is retried once after an overflow: a second
+	// overflow of the same call fails the turn.
+	hasRetriedOverflow bool
+}
+
+func newLoopRun(l *Loop, start Start) *loopRun {
+	r := &loopRun{loop: l, next: phaseModel}
 	switch {
 	case start.Batch != nil:
-		batch, next = start.Batch, phaseTools
+		r.batch, r.next = start.Batch, phaseTools
 	case start.Iteration != nil:
-		it, next = *start.Iteration, phaseAfter
+		r.it, r.next = *start.Iteration, phaseAfter
 	case start.Settle:
-		next = phaseSettle
+		r.next = phaseSettle
 	}
-	emit := func(ev Event) {
-		ev.Iteration = iterations
-		l.Emit(ev)
-	}
-	aborted := Outcome{Status: StatusAborted}
+	return r
+}
 
-	for {
-		if ctx.Err() != nil {
-			return aborted, nil
+func (r *loopRun) emit(ev Event) {
+	ev.Iteration = r.iterations
+	r.loop.Emit(ev)
+}
+
+func (r *loopRun) runPhase(ctx context.Context) (Outcome, error) {
+	switch r.next {
+	case phaseTools:
+		return r.runTools(ctx)
+	case phaseAfter:
+		return r.afterIteration(ctx)
+	case phaseSettle:
+		return r.settle(ctx)
+	default:
+		return r.callModel(ctx)
+	}
+}
+
+func (r *loopRun) callModel(ctx context.Context) (Outcome, error) {
+	l := r.loop
+	if r.overflow == nil {
+		r.iterations++
+		if l.MaxIterations > 0 && r.iterations > l.MaxIterations {
+			return Outcome{Status: StatusSettled, Reason: ReasonMaxIterations}, nil
 		}
-		switch next {
-		case phaseModel:
-			if overflow == nil {
-				iterations++
-				if l.MaxIterations > 0 && iterations > l.MaxIterations {
-					return Outcome{Status: StatusSettled, Reason: ReasonMaxIterations}, nil
-				}
-				emit(Event{Kind: EventIterationStart})
-			}
-			prepared, err := l.Hooks.PrepareModel(ctx, overflow)
-			overflow = nil
-			if err != nil {
-				return l.outcomeOfHookError(ctx, err)
-			}
-			// A reply that completed is recorded as it is even when the run
-			// was cancelled meanwhile: the cancellation is handled after it.
-			msg, err := l.stream(ctx, prepared, emit)
-			if err != nil {
-				if ctx.Err() != nil {
-					return l.abortModel(ctx, msg, err)
-				}
-				if errors.Is(err, ai.ErrContextOverflow) && !hasRetriedOverflow {
-					hasRetriedOverflow, overflow = true, err
-					continue
-				}
-				return l.failModel(ctx, msg, err)
-			}
-			hasRetriedOverflow = false
-			id, err := l.Commit(ctx, Fact{Kind: FactAssistant, Message: msg})
-			if err != nil {
-				return Outcome{}, err
-			}
-			emit(Event{Kind: EventModelDone, Message: new(msg)})
-			if len(msg.ToolCalls()) == 0 {
-				it, next = Iteration{Assistant: msg, AssistantID: id}, phaseAfter
-				continue
-			}
-			batch = NewBatch(msg, id)
-			// Past the cancellation check at the top of the loop: after a
-			// cancellation the batch still records an aborted result for
-			// each call (invariant 1).
-			fallthrough
-
-		case phaseTools:
-			batchIt, wasAborted, err := l.runBatch(ctx, batch, iterations)
-			if err != nil {
-				return Outcome{}, err
-			}
-			if wasAborted {
-				return aborted, nil
-			}
-			it, next = batchIt, phaseAfter
-
-		case phaseAfter:
-			ctrl, err := l.Hooks.AfterIteration(ctx, it)
-			if err != nil {
-				return l.outcomeOfHookError(ctx, err)
-			}
-			if ctx.Err() != nil {
-				return aborted, nil
-			}
-			hasResultsForModel := len(it.Results) > 0 && !it.IsTerminated()
-			switch {
-			case ctrl.Batch != nil:
-				batch, next = ctrl.Batch, phaseTools
-			case len(it.Pending) > 0:
-				return Outcome{Status: StatusSuspended, Pending: it.Pending}, nil
-			case ctrl.End:
-				return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
-			case ctrl.Continue || hasResultsForModel:
-				next = phaseModel
-			default:
-				next = phaseSettle
-			}
-
-		case phaseSettle:
-			ctrl, err := l.Hooks.BeforeSettle(ctx)
-			if err != nil {
-				return l.outcomeOfHookError(ctx, err)
-			}
-			if ctx.Err() != nil {
-				return aborted, nil
-			}
-			if ctrl.End {
-				return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
-			}
-			if ctrl.Continue {
-				next = phaseModel
-				continue
-			}
-			reason := ReasonStop
-			if it.IsTerminated() {
-				reason = ReasonTerminate
-			}
-			return Outcome{Status: StatusSettled, Reason: reason}, nil
-		}
+		r.emit(Event{Kind: EventIterationStart})
 	}
+	prepared, err := l.Hooks.PrepareModel(ctx, r.overflow)
+	r.overflow = nil
+	if err != nil {
+		return l.outcomeOfHookError(ctx, err)
+	}
+	// A reply that completed is recorded as it is even when the run
+	// was cancelled meanwhile: the cancellation is handled after it.
+	msg, err := l.stream(ctx, prepared, r.emit)
+	if err != nil {
+		return r.recoverModelError(ctx, msg, err)
+	}
+	r.hasRetriedOverflow = false
+	id, err := l.Commit(ctx, Fact{Kind: FactAssistant, Message: msg})
+	if err != nil {
+		return Outcome{}, err
+	}
+	r.emit(Event{Kind: EventModelDone, Message: new(msg)})
+	if len(msg.ToolCalls()) == 0 {
+		r.it, r.next = Iteration{Assistant: msg, AssistantID: id}, phaseAfter
+		return Outcome{}, nil
+	}
+	r.batch = NewBatch(msg, id)
+	// Called here, past the cancellation check of Run: after a
+	// cancellation the batch still records an aborted result for each
+	// call (invariant 1).
+	return r.runTools(ctx)
+}
+
+// recoverModelError has the call retried after its first context overflow;
+// any other error ends the run.
+func (r *loopRun) recoverModelError(ctx context.Context, msg ai.Message, err error) (Outcome, error) {
+	if ctx.Err() != nil {
+		return r.loop.abortModel(ctx, msg, err)
+	}
+	if errors.Is(err, ai.ErrContextOverflow) && !r.hasRetriedOverflow {
+		r.hasRetriedOverflow, r.overflow, r.next = true, err, phaseModel
+		return Outcome{}, nil
+	}
+	return r.loop.failModel(ctx, msg, err)
+}
+
+func (r *loopRun) runTools(ctx context.Context) (Outcome, error) {
+	it, wasAborted, err := r.loop.runBatch(ctx, r.batch, r.iterations)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if wasAborted {
+		return Outcome{Status: StatusAborted}, nil
+	}
+	r.it, r.next = it, phaseAfter
+	return Outcome{}, nil
+}
+
+func (r *loopRun) afterIteration(ctx context.Context) (Outcome, error) {
+	ctrl, err := r.loop.Hooks.AfterIteration(ctx, r.it)
+	if err != nil {
+		return r.loop.outcomeOfHookError(ctx, err)
+	}
+	if ctx.Err() != nil {
+		return Outcome{Status: StatusAborted}, nil
+	}
+	hasResultsForModel := len(r.it.Results) > 0 && !r.it.IsTerminated()
+	switch {
+	case ctrl.Batch != nil:
+		r.batch, r.next = ctrl.Batch, phaseTools
+	case len(r.it.Pending) > 0:
+		return Outcome{Status: StatusSuspended, Pending: r.it.Pending}, nil
+	case ctrl.End:
+		return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
+	case ctrl.Continue || hasResultsForModel:
+		r.next = phaseModel
+	default:
+		r.next = phaseSettle
+	}
+	return Outcome{}, nil
+}
+
+func (r *loopRun) settle(ctx context.Context) (Outcome, error) {
+	ctrl, err := r.loop.Hooks.BeforeSettle(ctx)
+	if err != nil {
+		return r.loop.outcomeOfHookError(ctx, err)
+	}
+	if ctx.Err() != nil {
+		return Outcome{Status: StatusAborted}, nil
+	}
+	if ctrl.End {
+		return Outcome{Status: StatusSettled, Reason: cmp.Or(ctrl.Reason, ReasonEnd)}, nil
+	}
+	if ctrl.Continue {
+		r.next = phaseModel
+		return Outcome{}, nil
+	}
+	reason := ReasonStop
+	if r.it.IsTerminated() {
+		reason = ReasonTerminate
+	}
+	return Outcome{Status: StatusSettled, Reason: reason}, nil
 }
 
 func (l *Loop) outcomeOfHookError(ctx context.Context, err error) (Outcome, error) {
