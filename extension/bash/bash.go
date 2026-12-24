@@ -251,7 +251,7 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 			return agent.Result{}, errors.New("timeout must be a positive number of seconds")
 		}
 		limit := t.timeout(in.Timeout)
-		runCtx, cancel := ctx, context.CancelFunc(func() {})
+		runCtx, cancel := ctx, context.CancelFunc(func() { /* no limit, no timer to release */ })
 		if limit > 0 {
 			runCtx, cancel = context.WithTimeout(ctx, limit)
 		}

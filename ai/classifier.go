@@ -69,9 +69,9 @@ type BoolQuestion struct {
 	False string `json:"false"`
 }
 
-func (ChoiceQuestion) isClassifierQuestion() {}
-func (ScoreQuestion) isClassifierQuestion()  {}
-func (BoolQuestion) isClassifierQuestion()   {}
+func (ChoiceQuestion) isClassifierQuestion() { /* seals ClassifierQuestion */ }
+func (ScoreQuestion) isClassifierQuestion()  { /* seals ClassifierQuestion */ }
+func (BoolQuestion) isClassifierQuestion()   { /* seals ClassifierQuestion */ }
 
 // The question and answer types marshal with their "type": the interface
 // they are held in loses it.
@@ -149,9 +149,9 @@ type BoolAnswer struct {
 	Probability float64 `json:"probability"`
 }
 
-func (ChoiceAnswer) isClassifierAnswer() {}
-func (ScoreAnswer) isClassifierAnswer()  {}
-func (BoolAnswer) isClassifierAnswer()   {}
+func (ChoiceAnswer) isClassifierAnswer() { /* seals ClassifierAnswer */ }
+func (ScoreAnswer) isClassifierAnswer()  { /* seals ClassifierAnswer */ }
+func (BoolAnswer) isClassifierAnswer()   { /* seals ClassifierAnswer */ }
 
 // MarshalJSON adds the type.
 func (a ChoiceAnswer) MarshalJSON() ([]byte, error) {

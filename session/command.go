@@ -132,17 +132,17 @@ type (
 	End struct{ Reason string }
 )
 
-func (Send) command()         {}
-func (Abort) command()        {}
-func (Resume) command()       {}
-func (SetModel) command()     {}
-func (SetSection) command()   {}
-func (SetTools) command()     {}
-func (Compact) command()      {}
-func (EditContext) command()  {}
-func (AppendCustom) command() {}
-func (Continue) command()     {}
-func (End) command()          {}
+func (Send) command()         { /* seals Command */ }
+func (Abort) command()        { /* seals Command */ }
+func (Resume) command()       { /* seals Command */ }
+func (SetModel) command()     { /* seals Command */ }
+func (SetSection) command()   { /* seals Command */ }
+func (SetTools) command()     { /* seals Command */ }
+func (Compact) command()      { /* seals Command */ }
+func (EditContext) command()  { /* seals Command */ }
+func (AppendCustom) command() { /* seals Command */ }
+func (Continue) command()     { /* seals Command */ }
+func (End) command()          { /* seals Command */ }
 
 // origin is who issued a command.
 type origin int

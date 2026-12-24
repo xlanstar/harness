@@ -103,7 +103,7 @@ func trySend(results chan<- authResult, r authResult) {
 // port, and the function that stops serving it. It reports why it serves
 // none.
 func serveRedirect(ctx context.Context, c Config, state string, results chan<- authResult) (redirect string, stop func(), err error) {
-	stop = func() {}
+	stop = func() { /* for the error returns, which serve nothing */ }
 	u, err := url.Parse(c.RedirectURL)
 	if err != nil {
 		return c.RedirectURL, stop, fmt.Errorf("the redirect url: %w", err)

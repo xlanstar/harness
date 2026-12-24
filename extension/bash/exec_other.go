@@ -7,8 +7,9 @@ import (
 	"os/exec"
 )
 
-// killGroup keeps the default cancellation, which kills only the shell;
-// WaitDelay still keeps the call from hanging on its children.
-func killGroup(*exec.Cmd) {}
+func killGroup(*exec.Cmd) {
+	// The default cancellation is kept, which kills only the shell;
+	// WaitDelay still keeps the call from hanging on its children.
+}
 
 func exitCode(s *os.ProcessState) int { return s.ExitCode() }

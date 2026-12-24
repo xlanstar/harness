@@ -99,7 +99,9 @@ func WithEmitter(ctx context.Context, fn func(Event)) context.Context {
 func emitterFrom(ctx context.Context) func(Event) {
 	fn := callValuesFrom(ctx).emit
 	if fn == nil {
-		return func(Event) {}
+		return func(Event) {
+			// Outside a call nobody listens; callers need no nil check.
+		}
 	}
 	return fn
 }

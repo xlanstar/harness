@@ -178,7 +178,7 @@ func (h *Hub) SubscribeSnapshot() (snapshot Snapshot, events <-chan agent.Event,
 		ch := make(chan agent.Event, 1)
 		ch <- h.final
 		close(ch)
-		return snapshot, ch, func() {}
+		return snapshot, ch, func() { /* ch is not in subs and already closed */ }
 	}
 	s := &subscriber{ch: make(chan agent.Event, h.buffer+1)}
 	h.subs[s] = struct{}{}

@@ -226,7 +226,7 @@ func (rs *Runs[K]) conversationLocked(key K) *conversation {
 // call that starts it.
 func (rs *Runs[K]) newRunLocked(ctx context.Context, c *conversation) (*Run, context.Context) {
 	runCtx := context.WithoutCancel(ctx)
-	stopTimeout := context.CancelFunc(func() {})
+	stopTimeout := context.CancelFunc(func() { /* no MaxDuration, no timer to release */ })
 	if rs.MaxDuration > 0 {
 		cause := session.AbortError{Reason: fmt.Sprintf("the run took longer than %s", rs.MaxDuration)}
 		runCtx, stopTimeout = context.WithTimeoutCause(runCtx, rs.MaxDuration, cause)
@@ -310,7 +310,7 @@ func startFailed(runCtx context.Context, err error) (agent.Event, error) {
 
 // drive runs Drive until a run ends with no message waiting, or stops.
 func (rs *Runs[K]) drive(runCtx context.Context, key K, c *conversation, run *Run, sess *session.Session) {
-	ctx, stopWatching := runCtx, context.CancelFunc(func() {})
+	ctx, stopWatching := runCtx, context.CancelFunc(func() { /* no WatchAbort, no watcher to stop */ })
 	if rs.WatchAbort != nil {
 		interval := rs.WatchInterval
 		if interval <= 0 {
