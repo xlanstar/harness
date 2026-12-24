@@ -22,58 +22,21 @@ import (
 func (m *Model) readStream(
 	stream *ssestream.Stream[sdk.MessageStreamEventUnion], names toolNames, yield func(ai.Chunk, error) bool,
 ) {
-	var (
-		u           ai.Usage
-		model       = m.ID
-		stop        sdk.StopReason
-		stopDetails sdk.RefusalStopDetails
-		cost        float64
-		hasCost     bool
-		// isWriteSplit reports that the usage splits cache writes by
-		// retention; proxies may leave it out.
-		isWriteSplit bool
-	)
+	r := &streamReader{m: m, model: m.ID}
 	for stream.Next() {
 		event := stream.Current()
 		var chunk *ai.Chunk
 		switch event.Type {
 		case "message_start":
-			if event.Message.Model != "" {
-				model = event.Message.Model
-			}
-			u = startUsage(event.Message.Usage)
-			isWriteSplit = event.Message.Usage.JSON.CacheCreation.Valid()
+			r.startMessage(event.Message)
 		case "content_block_start":
 			chunk = blockStartChunk(int(event.Index), event.ContentBlock, names)
 		case "content_block_delta":
 			chunk = blockDeltaChunk(int(event.Index), event.Delta)
 		case "message_delta":
-			if event.Delta.StopReason != "" {
-				stop, stopDetails = event.Delta.StopReason, event.Delta.StopDetails
-			}
-			applyDeltaUsage(&u, event.Usage)
-			if m.Compat.ReportsCost {
-				if c, ok := usage.Cost(event.Usage.RawJSON()); ok {
-					cost, hasCost = c, true
-				}
-			}
+			r.updateMessage(event)
 		case "message_stop":
-			reason, err := m.stopReason(stop, stopDetails)
-			if err != nil {
-				// The provider answered: who did is reported with the error.
-				if yield(ai.Chunk{Provider: m.Provider, Model: model}, nil) {
-					yield(ai.Chunk{}, err)
-				}
-				return
-			}
-			if !isWriteSplit && m.Cache == cache.Long {
-				u.CacheWriteLong = u.CacheWrite
-			}
-			u.CostUSD = m.Pricing.Cost(u)
-			if hasCost {
-				u.CostUSD = cost
-			}
-			yield(ai.Chunk{StopReason: reason, Usage: &u, Provider: m.Provider, Model: model}, nil)
+			r.finish(yield)
 			return
 		}
 		if chunk != nil && !yield(*chunk, nil) {
@@ -85,6 +48,62 @@ func (m *Model) readStream(
 		return
 	}
 	yield(ai.Chunk{}, ai.ErrIncomplete)
+}
+
+// streamReader collects what the events of a streamed message report about
+// it as a whole, for the final chunk.
+type streamReader struct {
+	m           *Model
+	usage       ai.Usage
+	model       string
+	stop        sdk.StopReason
+	stopDetails sdk.RefusalStopDetails
+	cost        float64
+	hasCost     bool
+	// isWriteSplit reports that the usage splits cache writes by
+	// retention; proxies may leave it out.
+	isWriteSplit bool
+}
+
+func (r *streamReader) startMessage(msg sdk.Message) {
+	if msg.Model != "" {
+		r.model = msg.Model
+	}
+	r.usage = startUsage(msg.Usage)
+	r.isWriteSplit = msg.Usage.JSON.CacheCreation.Valid()
+}
+
+func (r *streamReader) updateMessage(event sdk.MessageStreamEventUnion) {
+	if event.Delta.StopReason != "" {
+		r.stop, r.stopDetails = event.Delta.StopReason, event.Delta.StopDetails
+	}
+	applyDeltaUsage(&r.usage, event.Usage)
+	if !r.m.Compat.ReportsCost {
+		return
+	}
+	if cost, ok := usage.Cost(event.Usage.RawJSON()); ok {
+		r.cost, r.hasCost = cost, true
+	}
+}
+
+// finish yields the final chunk, or the error the stop reason stands for.
+func (r *streamReader) finish(yield func(ai.Chunk, error) bool) {
+	reason, err := r.m.stopReason(r.stop, r.stopDetails)
+	if err != nil {
+		// The provider answered: who did is reported with the error.
+		if yield(ai.Chunk{Provider: r.m.Provider, Model: r.model}, nil) {
+			yield(ai.Chunk{}, err)
+		}
+		return
+	}
+	if !r.isWriteSplit && r.m.Cache == cache.Long {
+		r.usage.CacheWriteLong = r.usage.CacheWrite
+	}
+	r.usage.CostUSD = r.m.Pricing.Cost(r.usage)
+	if r.hasCost {
+		r.usage.CostUSD = r.cost
+	}
+	yield(ai.Chunk{StopReason: reason, Usage: &r.usage, Provider: r.m.Provider, Model: r.model}, nil)
 }
 
 // blockStartChunk returns the first chunk of content block index, or nil
