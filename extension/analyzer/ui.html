@@ -193,7 +193,9 @@ async function poll() {
         render();
       }
     }
-  } catch (e) { /* server gone; keep trying */ }
+  } catch {
+    // The server is gone, or restarting: keep trying.
+  }
   setTimeout(poll, 2000);
 }
 
@@ -310,7 +312,9 @@ async function renderDetail(force) {
       const res = await fetch("api/records/" + seq, { cache: "no-store" });
       if (!res.ok) { box.replaceChildren(el("p", { class: "muted" }, "This call is no longer kept.")); box.dataset.seq = seq; return; }
       d = await res.json();
-    } catch (e) { return; }
+    } catch {
+      return; // the server is gone: the next render asks again
+    }
     details.set(seq, d);
     if (details.size > 50) details.delete(details.keys().next().value);
   }
