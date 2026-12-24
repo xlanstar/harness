@@ -169,16 +169,9 @@ func run(ctx context.Context, o options) (err error) {
 	if o.shouldContinueLast && o.resumeRef != "" {
 		return errors.New("use -c or -r, not both")
 	}
-	root, err := filepath.Abs(o.root)
+	root, err := projectRoot(o.root)
 	if err != nil {
 		return err
-	}
-	info, err := os.Stat(root)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", root)
 	}
 	sessionsDir, err := resolveSessionsDir(o.sessionsDir, root)
 	if err != nil {
@@ -193,24 +186,76 @@ func run(ctx context.Context, o options) (err error) {
 		return err
 	}
 
-	// The SDK's own retries are turned off: retry.Wrap repeats the call
-	// instead, and the two would multiply.
-	model, err := provider.FromEnv(o.providerName, o.modelID, provider.WithMaxRetries(0))
+	model, err := newModel(o)
 	if err != nil {
 		return err
 	}
-	model = retry.Wrap(model, retry.Policy{
-		OnRetry: func(_ context.Context, n int, delay time.Duration, err error) {
-			fmt.Fprintf(os.Stderr, "  (retry %d in %s: %v)\n", n, delay.Round(time.Second), err)
-		},
-	})
-
 	// Extensions must not do I/O, so everything they show the model is read
 	// now: the project instructions and the skill catalog.
 	project, err := projectInstructions(root)
 	if err != nil {
 		return err
 	}
+	skills := loadSkills(ctx, root)
+
+	cfg := conversationConfig{exts: extensions(o, root, model, project, skills)}
+	if o.analyzeAddr != "" {
+		var stopAnalysis func() error
+		if cfg.analysis, stopAnalysis, err = startAnalysis(ctx, o.analyzeAddr); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, stopAnalysis()) }()
+	}
+	c := &chat{sessionsDir: sessionsDir, cfg: cfg}
+	if c.conv, err = openConversation(ctx, sessionsDir, id, cfg); err != nil {
+		return err
+	}
+	defer func() {
+		if c.conv.sess.State().Head != "" {
+			fmt.Printf("session %s · continue it with -r %s\n", c.conv.id, c.conv.id)
+		}
+		err = errors.Join(err, c.conv.close())
+	}()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c.term = &term{w: os.Stdout, input: newLineReader(ctx, os.Stdin, os.Stdout)}
+	c.term.greet(root, project, skills)
+	c.term.banner(c.conv)
+	return ignoreQuit(c.converse(ctx))
+}
+
+// projectRoot returns the absolute path of dir, which must be a directory.
+func projectRoot(dir string) (string, error) {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", root)
+	}
+	return root, nil
+}
+
+func newModel(o options) (ai.ChatModel, error) {
+	// The SDK's own retries are turned off: retry.Wrap repeats the call
+	// instead, and the two would multiply.
+	model, err := provider.FromEnv(o.providerName, o.modelID, provider.WithMaxRetries(0))
+	if err != nil {
+		return nil, err
+	}
+	return retry.Wrap(model, retry.Policy{
+		OnRetry: func(_ context.Context, n int, delay time.Duration, err error) {
+			fmt.Fprintf(os.Stderr, "  (retry %d in %s: %v)\n", n, delay.Round(time.Second), err)
+		},
+	}), nil
+}
+
+func loadSkills(ctx context.Context, root string) skill.Skills {
 	sources := []skill.Source{skill.Dir(filepath.Join(root, ".agents", "skills"))}
 	if home, err := os.UserHomeDir(); err == nil {
 		sources = append(sources, skill.Dir(filepath.Join(home, ".agents", "skills")))
@@ -219,7 +264,16 @@ func run(ctx context.Context, o options) (err error) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "coder: warning:", err) // the skills that loaded are still usable
 	}
+	return skills
+}
 
+func extensions(
+	o options,
+	root string,
+	model ai.ChatModel,
+	project instructions,
+	skills skill.Skills,
+) []session.Extension {
 	exts := []session.Extension{
 		// Stop and Limit end turns from AfterIteration, so they come before
 		// validate.Reply and codemode, which write steps there: a crash in
@@ -248,79 +302,68 @@ func run(ctx context.Context, o options) (err error) {
 		approval.Gate{Needs: needsApproval},
 	}
 	// rules.Collect also gathers the rules of approval.Gate and todo.Tool.
-	exts = append(exts,
+	return append(exts,
 		rules.Collect(codingRules, exts...),
 		compact.Compactor{Compact: compact.Model(model), OnFailure: compactionFailed},
 	)
-	cfg := conversationConfig{exts: exts}
-	if o.analyzeAddr != "" {
-		var stopAnalysis func() error
-		if cfg.analysis, stopAnalysis, err = startAnalysis(ctx, o.analyzeAddr); err != nil {
-			return err
-		}
-		defer func() { err = errors.Join(err, stopAnalysis()) }()
-	}
-	conv, err := openConversation(ctx, sessionsDir, id, cfg)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if conv.sess.State().Head != "" {
-			fmt.Printf("session %s · continue it with -r %s\n", conv.id, conv.id)
-		}
-		err = errors.Join(err, conv.close())
-	}()
+}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	t := &term{w: os.Stdout, input: newLineReader(ctx, os.Stdin, os.Stdout)}
-	t.printf("coder in %s", root)
-	if project.path != "" {
-		t.printf(" · %s", filepath.Base(project.path))
-	}
-	if len(skills) > 0 {
-		t.printf(" · %d skills", len(skills))
-	}
-	t.printf("\n")
-	t.banner(conv)
+// chat is the conversation with the user, who may switch between sessions.
+type chat struct {
+	term        *term
+	sessionsDir string
+	cfg         conversationConfig
+	conv        *conversation
+}
 
+// converse runs a turn for every message until the user quits (errQuit).
+func (c *chat) converse(ctx context.Context) error {
 	// Recovery: finish an interrupted turn or ask the approvals that were
 	// waiting when the program last stopped.
-	if err := t.turn(ctx, conv.sess); err != nil {
-		return ignoreQuit(err)
+	if err := c.term.turn(ctx, c.conv.sess); err != nil {
+		return err
 	}
 	for {
-		text, err := t.ask(ctx, "> ")
+		text, err := c.term.ask(ctx, "> ")
 		if err != nil {
-			return ignoreQuit(err)
+			return err
 		}
 		if text == "" {
 			continue
 		}
-		switch name, arg := parseCommand(text); name {
-		case "":
-			if err := conv.sess.Do(ctx, session.Send{Msg: ai.UserText(text)}); err != nil {
-				return err
-			}
-		case "/sessions":
-			if err := listSessions(ctx, t.w, sessionsDir, conv.id); err != nil {
-				t.printf("error: %v\n", err)
-			}
+		hasTurn, err := c.handle(ctx, text)
+		if err != nil {
+			return err
+		}
+		if !hasTurn {
 			continue
-		case "/new", "/resume":
-			next, err := t.switchTo(ctx, sessionsDir, conv, name, arg, cfg)
-			if err != nil {
-				return err
-			}
-			if next == nil {
-				continue
-			}
-			conv = next
-			t.banner(conv)
 		}
-		if err := t.turn(ctx, conv.sess); err != nil {
-			return ignoreQuit(err)
+		if err := c.term.turn(ctx, c.conv.sess); err != nil {
+			return err
 		}
+	}
+}
+
+// handle sends a message or carries out a command, and reports whether the
+// session has a turn to run then: a session switched to may have one to
+// finish.
+func (c *chat) handle(ctx context.Context, text string) (hasTurn bool, err error) {
+	switch name, arg := parseCommand(text); name {
+	case "/sessions":
+		if err := listSessions(ctx, c.term.w, c.sessionsDir, c.conv.id); err != nil {
+			c.term.printf("error: %v\n", err)
+		}
+		return false, nil
+	case "/new", "/resume":
+		next, err := c.term.switchTo(ctx, c.sessionsDir, c.conv, name, arg, c.cfg)
+		if err != nil || next == nil {
+			return false, err
+		}
+		c.conv = next
+		c.term.banner(next)
+		return true, nil
+	default:
+		return true, c.conv.sess.Do(ctx, session.Send{Msg: ai.UserText(text)})
 	}
 }
 
@@ -385,6 +428,17 @@ func (t *term) switchTo(
 		return nil, errors.Join(err, next.close())
 	}
 	return next, nil
+}
+
+func (t *term) greet(root string, project instructions, skills skill.Skills) {
+	t.printf("coder in %s", root)
+	if project.path != "" {
+		t.printf(" · %s", filepath.Base(project.path))
+	}
+	if len(skills) > 0 {
+		t.printf(" · %d skills", len(skills))
+	}
+	t.printf("\n")
 }
 
 func (t *term) banner(c *conversation) {
