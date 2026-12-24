@@ -101,66 +101,80 @@ func (m *Model) toolID(id string) string {
 // messages converts a prepared history. Tool messages carry only text:
 // the images of a run of tool results follow it in a user message.
 func (m *Model) messages(msgs []ai.Message) []sdk.ChatCompletionMessageParamUnion {
-	c := m.Compat
-	var (
-		out           []sdk.ChatCompletionMessageParamUnion
-		pendingImages []ai.Part // of the current run of tool messages
-		lastWasTool   bool
-	)
-	out = slices.Grow(out, len(msgs)) // stays nil without messages, which omits the field
-	push := func(msg sdk.ChatCompletionMessageParamUnion) {
-		bridgesToolResults := c.AssistantAfterToolResult && lastWasTool
-		if bridgesToolResults && msg.OfUser != nil {
-			out = append(out, bridgeMessage())
-		}
-		out = append(out, msg)
-		lastWasTool = msg.OfTool != nil
-	}
-	flushImages := func() {
-		if len(pendingImages) > 0 {
-			msg, _ := userMessage(pendingImages)
-			push(msg)
-			pendingImages = nil
-		}
-	}
+	list := messageList{shouldBridge: m.Compat.AssistantAfterToolResult}
+	list.messages = slices.Grow(list.messages, len(msgs)) // stays nil without messages, which omits the field
 	for _, msg := range msgs {
 		if msg.Role != ai.RoleTool {
-			flushImages()
+			list.flushImages()
 		}
 		switch msg.Role {
 		case ai.RoleSystem:
-			if c.DeveloperRole && m.Reasoning {
-				push(sdk.DeveloperMessage(msg.Text()))
-			} else {
-				push(sdk.SystemMessage(msg.Text()))
-			}
+			list.push(m.systemMessage(msg.Text()))
 		case ai.RoleUser:
 			if u, ok := userMessage(msg.Content); ok {
-				push(u)
+				list.push(u)
 			}
 		case ai.RoleAssistant:
 			if a, ok := m.assistantMessage(msg); ok {
-				push(a)
+				list.push(a)
 			}
 		case ai.RoleTool:
-			text := ai.PartsText(toolDocumentNotes(msg.Content))
 			images := toolImages(msg)
-			pendingImages = append(pendingImages, images...)
-			switch {
-			case strings.TrimSpace(text) == "" && len(images) > 0:
-				text = "(images follow)"
-			case strings.TrimSpace(text) == "":
-				text = "(no output)"
-			}
-			result := sdk.ToolMessage(text, msg.ToolCallID)
-			if c.ToolResultName && msg.ToolName != "" {
-				result.OfTool.SetExtraFields(map[string]any{"name": msg.ToolName})
-			}
-			push(result)
+			list.pendingImages = append(list.pendingImages, images...)
+			list.push(m.toolMessage(msg, len(images) > 0))
 		}
 	}
-	flushImages()
-	return out
+	list.flushImages()
+	return list.messages
+}
+
+// messageList collects the messages of a request.
+type messageList struct {
+	messages      []sdk.ChatCompletionMessageParamUnion
+	pendingImages []ai.Part // of the current run of tool messages
+	shouldBridge  bool      // see bridgeMessage
+	lastWasTool   bool
+}
+
+func (l *messageList) push(msg sdk.ChatCompletionMessageParamUnion) {
+	bridgesToolResults := l.shouldBridge && l.lastWasTool
+	if bridgesToolResults && msg.OfUser != nil {
+		l.messages = append(l.messages, bridgeMessage())
+	}
+	l.messages = append(l.messages, msg)
+	l.lastWasTool = msg.OfTool != nil
+}
+
+func (l *messageList) flushImages() {
+	if len(l.pendingImages) > 0 {
+		msg, _ := userMessage(l.pendingImages)
+		l.push(msg)
+		l.pendingImages = nil
+	}
+}
+
+func (m *Model) systemMessage(text string) sdk.ChatCompletionMessageParamUnion {
+	if m.Compat.DeveloperRole && m.Reasoning {
+		return sdk.DeveloperMessage(text)
+	}
+	return sdk.SystemMessage(text)
+}
+
+// toolMessage converts the text of a tool result; hasImages tells that its
+// images follow in a user message.
+func (m *Model) toolMessage(msg ai.Message, hasImages bool) sdk.ChatCompletionMessageParamUnion {
+	text := ai.PartsText(toolDocumentNotes(msg.Content))
+	if strings.TrimSpace(text) == "" {
+		text = "(no output)"
+		if hasImages {
+			text = "(images follow)"
+		}
+	}
+	result := sdk.ToolMessage(text, msg.ToolCallID)
+	if m.Compat.ToolResultName && msg.ToolName != "" {
+		result.OfTool.SetExtraFields(map[string]any{"name": msg.ToolName})
+	}
+	return result
 }
 
 // userMessage converts the content of a user message, or reports false
