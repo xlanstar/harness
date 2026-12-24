@@ -303,6 +303,21 @@ func loadConfig(path string, log *slog.Logger) (map[string]*route, map[string]*c
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
+	routes, err := newRoutes(cfg, log)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(routes) == 0 || len(cfg.Clients) == 0 {
+		return nil, nil, fmt.Errorf("%s: needs models and clients", path)
+	}
+	clients, err := newClients(cfg.Clients, routes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return routes, clients, nil
+}
+
+func newRoutes(cfg config, log *slog.Logger) (map[string]*route, error) {
 	routes := map[string]*route{}
 	for _, kind := range []struct {
 		typ    ai.ModelType
@@ -315,45 +330,56 @@ func loadConfig(path string, log *slog.Logger) (map[string]*route, map[string]*c
 	} {
 		for _, name := range slices.Sorted(maps.Keys(kind.models)) {
 			if other := routes[name]; other != nil {
-				return nil, nil, fmt.Errorf("%s: model %s is declared as both %s and %s models",
-					path, name, kindName(other.info.Type), kindName(kind.typ))
+				return nil, fmt.Errorf("model %s is declared as both %s and %s models",
+					name, kindName(other.info.Type), kindName(kind.typ))
 			}
 			targets := kind.models[name]
 			if len(targets) == 0 {
-				return nil, nil, fmt.Errorf("%s: model %s has no targets", path, name)
+				return nil, fmt.Errorf("model %s has no targets", name)
 			}
 			rt, err := newRoute(name, kind.typ, targets, log)
 			if err != nil {
-				return nil, nil, fmt.Errorf("%s: model %s: %w", path, name, err)
+				return nil, fmt.Errorf("model %s: %w", name, err)
 			}
 			routes[name] = rt
 		}
 	}
-	if len(routes) == 0 || len(cfg.Clients) == 0 {
-		return nil, nil, fmt.Errorf("%s: needs models and clients", path)
-	}
+	return routes, nil
+}
+
+// newClients returns the clients by token hash.
+func newClients(specs map[string]clientConfig, routes map[string]*route) (map[string]*client, error) {
 	clients := map[string]*client{}
-	for name, spec := range cfg.Clients {
+	for name, spec := range specs {
 		tokenHash := strings.ToLower(spec.TokenSHA256)
 		if digest, err := hex.DecodeString(tokenHash); err != nil || len(digest) != sha256.Size {
-			return nil, nil, fmt.Errorf("%s: client %s: tokenSHA256 is not a sha-256 hex digest", path, name)
+			return nil, fmt.Errorf("client %s: tokenSHA256 is not a sha-256 hex digest", name)
 		}
 		if other, isDup := clients[tokenHash]; isDup {
-			return nil, nil, fmt.Errorf("%s: clients %s and %s have the same token", path, other.name, name)
+			return nil, fmt.Errorf("clients %s and %s have the same token", other.name, name)
 		}
-		c := &client{name: name, monthlyQuota: spec.MonthlyTokens}
-		if spec.Models != nil {
-			c.models = map[string]bool{}
-			for _, model := range spec.Models {
-				if routes[model] == nil {
-					return nil, nil, fmt.Errorf("%s: client %s: unknown model %s", path, name, model)
-				}
-				c.models[model] = true
-			}
+		models, err := allowedModels(spec.Models, routes)
+		if err != nil {
+			return nil, fmt.Errorf("client %s: %w", name, err)
 		}
-		clients[tokenHash] = c
+		clients[tokenHash] = &client{name: name, monthlyQuota: spec.MonthlyTokens, models: models}
 	}
-	return routes, clients, nil
+	return clients, nil
+}
+
+// allowedModels returns the set of names, or nil (all models) for nil.
+func allowedModels(names []string, routes map[string]*route) (map[string]bool, error) {
+	if names == nil {
+		return nil, nil
+	}
+	models := map[string]bool{}
+	for _, name := range names {
+		if routes[name] == nil {
+			return nil, fmt.Errorf("unknown model %s", name)
+		}
+		models[name] = true
+	}
+	return models, nil
 }
 
 // kindName names a model type in messages: the chat type is the empty
