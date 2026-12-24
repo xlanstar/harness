@@ -133,10 +133,22 @@ function svg(tag, attrs, ...kids) {
   return e;
 }
 const fmt = n => (n ?? 0).toLocaleString();
-const pct = x => (x * 100).toFixed(x > 0 && x < 0.01 ? 2 : x > 0 && x < 0.1 ? 1 : 0) + "%";
+function pct(x) {
+  let digits = 0;
+  if (x > 0 && x < 0.01) digits = 2;
+  else if (x > 0 && x < 0.1) digits = 1;
+  return (x * 100).toFixed(digits) + "%";
+}
 const hit = x => (x * 100).toFixed(2) + "%"; // cache hit rate
-const usd = x => x ? "$" + (x < 0.01 ? x.toFixed(4) : x.toFixed(3)) : "–";
-const since = ms => ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${(ms / 60000).toFixed(1)} min`;
+function usd(x) {
+  if (!x) return "–";
+  return "$" + x.toFixed(x < 0.01 ? 4 : 3);
+}
+function since(ms) {
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${(ms / 60000).toFixed(1)} min`;
+}
 const inputOf = r => r.analysis.input || r.analysis.estimated;
 const visible = () => records.filter(r =>
   (scopeFilter == null || (r.scope || "") === scopeFilter) && (!labelFilter || r.label === labelFilter));
@@ -251,7 +263,8 @@ function renderChart() {
         stroke: "currentColor", "stroke-opacity": 0.6, "stroke-dasharray": "2 2" }));
     }
     const st = STATUS[r.analysis.prefix.status];
-    g.append(svg("rect", { x, y: H + 3, width: w, height: 6, fill: r.error ? "#dc2626" : (st ? st[1] : "#94a3b8") }));
+    const statusColor = st ? st[1] : "#94a3b8";
+    g.append(svg("rect", { x, y: H + 3, width: w, height: 6, fill: r.error ? "#dc2626" : statusColor }));
     if (r.seq === selected) {
       g.append(svg("rect", { x: x - 0.5, y: 0.5, width: w + 1, height: H + 9, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }));
     }
@@ -412,9 +425,11 @@ function cacheText(r, c) {
   if (c.source) {
     const src = records.find(x => x.seq === c.source);
     const gap = src ? ` ${since(Math.max(0, Date.parse(r.start) - Date.parse(src.start) - src.durationMs))} before this call started` : "";
+    const sourceScope = src?.scope ? ": " + src.scope : "";
+    const otherScope = c.crossScope ? ` (another scope${sourceScope})` : "";
     parts.push("Predicted from all kept calls of this model and cache key, whatever their scope: ",
       el("a", { href: "#" + c.source, onclick: e => { e.preventDefault(); select(c.source); } }, "#" + c.source),
-      `${c.crossScope ? ` (another scope${src?.scope ? ": " + src.scope : ""})` : ""} ended${gap} ` +
+      `${otherScope} ended${gap} ` +
       `and shares ~${fmt(c.prefixTokens)} tokens of prefix with this call. `);
   }
   switch (c.verdict) {
