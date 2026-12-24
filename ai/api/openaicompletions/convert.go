@@ -210,15 +210,40 @@ func userMessage(parts []ai.Part) (sdk.ChatCompletionMessageParamUnion, bool) {
 // assistantMessage converts an assistant message, or reports false when
 // nothing is left to send (servers reject empty assistant messages).
 func (m *Model) assistantMessage(msg ai.Message) (sdk.ChatCompletionMessageParamUnion, bool) {
-	c := m.Compat
-	a := &sdk.ChatCompletionAssistantMessageParam{}
-	var text, thinking, signatures []string
-	for _, p := range msg.Content {
+	text, thinking, signatures := assistantParts(msg.Content)
+	a := &sdk.ChatCompletionAssistantMessageParam{ToolCalls: assistantToolCalls(msg.ToolCalls())}
+	switch {
+	case len(thinking) > 0 && m.Compat.ThinkingAsText:
+		texts := []string{strings.Join(thinking, "\n\n")}
+		if len(text) > 0 {
+			texts = append(texts, strings.Join(text, ""))
+		}
+		a.Content.OfArrayOfContentParts = assistantTextParts(texts)
+	case len(text) > 0:
+		// A plain string: some models mirror content parts in their output.
+		a.Content.OfString = param.NewOpt(strings.Join(text, ""))
+	}
+	isEmpty := !a.Content.OfString.Valid() && len(a.Content.OfArrayOfContentParts) == 0 && len(a.ToolCalls) == 0
+	if isEmpty {
+		return sdk.ChatCompletionMessageParamUnion{}, false
+	}
+	if extra := m.reasoningExtra(thinking, signatures); len(extra) > 0 {
+		a.SetExtraFields(extra)
+	}
+	return sdk.ChatCompletionMessageParamUnion{OfAssistant: a}, true
+}
+
+// assistantParts returns the non-blank text and thinking of an assistant
+// message, and the signatures of its thinking. Redacted thinking is left
+// out.
+func assistantParts(parts []ai.Part) (text, thinking, signatures []string) {
+	for _, p := range parts {
+		isBlank := strings.TrimSpace(p.Text) == ""
 		switch {
-		case p.Type == ai.PartText && strings.TrimSpace(p.Text) != "":
+		case p.Type == ai.PartText && !isBlank:
 			text = append(text, p.Text)
 		case p.Type == ai.PartThinking && !p.Redacted:
-			if strings.TrimSpace(p.Text) != "" {
+			if !isBlank {
 				thinking = append(thinking, p.Text)
 			}
 			if p.Signature != "" {
@@ -226,54 +251,44 @@ func (m *Model) assistantMessage(msg ai.Message) (sdk.ChatCompletionMessageParam
 			}
 		}
 	}
-	extra := map[string]any{}
-	// Signatures hold the reasoning_details read from this provider, or
-	// the field its reasoning text came in (ai.Normalize drops those of
-	// other providers).
-	details := replayDetails(signatures)
-	if details != nil {
-		extra["reasoning_details"] = details
-	}
-	switch {
-	case len(thinking) > 0 && c.ThinkingAsText:
-		texts := []string{strings.Join(thinking, "\n\n")}
-		if len(text) > 0 {
-			texts = append(texts, strings.Join(text, ""))
-		}
-		a.Content.OfArrayOfContentParts = assistantTextParts(texts)
-	case len(thinking) > 0 && details == nil:
-		for _, s := range signatures {
-			if slices.Contains(reasoningFields, s) {
-				extra[s] = strings.Join(thinking, "\n")
-				break
-			}
-		}
-	}
-	if len(text) > 0 && len(a.Content.OfArrayOfContentParts) == 0 {
-		// A plain string: some models mirror content parts in their output.
-		a.Content.OfString = param.NewOpt(strings.Join(text, ""))
-	}
-	for _, call := range msg.ToolCalls() {
+	return text, thinking, signatures
+}
+
+func assistantToolCalls(calls []ai.ToolCall) []sdk.ChatCompletionMessageToolCallUnionParam {
+	var out []sdk.ChatCompletionMessageToolCallUnionParam
+	for _, call := range calls {
 		function := sdk.ChatCompletionMessageFunctionToolCallFunctionParam{
 			Name: call.Name, Arguments: openaiwire.ObjectArgs(call.Args),
 		}
-		a.ToolCalls = append(a.ToolCalls, sdk.ChatCompletionMessageToolCallUnionParam{
+		out = append(out, sdk.ChatCompletionMessageToolCallUnionParam{
 			OfFunction: &sdk.ChatCompletionMessageFunctionToolCallParam{ID: call.ID, Function: function},
 		})
 	}
-	isEmpty := !a.Content.OfString.Valid() && len(a.Content.OfArrayOfContentParts) == 0 && len(a.ToolCalls) == 0
-	if isEmpty {
-		return sdk.ChatCompletionMessageParamUnion{}, false
+	return out
+}
+
+// reasoningExtra returns the fields that replay the reasoning of an
+// assistant message, which the SDK's type lacks.
+//
+// Signatures hold the reasoning_details read from this provider, or the
+// field its reasoning text came in (ai.Normalize drops those of other
+// providers).
+func (m *Model) reasoningExtra(thinking, signatures []string) map[string]any {
+	extra := map[string]any{}
+	if details := replayDetails(signatures); details != nil {
+		extra["reasoning_details"] = details
+	} else if len(thinking) > 0 && !m.Compat.ThinkingAsText {
+		isReasoningField := func(signature string) bool { return slices.Contains(reasoningFields, signature) }
+		if i := slices.IndexFunc(signatures, isReasoningField); i >= 0 {
+			extra[signatures[i]] = strings.Join(thinking, "\n")
+		}
 	}
 	_, hasReasoningContent := extra["reasoning_content"]
-	needsReasoningContent := c.EmptyReasoningContent && m.Reasoning
+	needsReasoningContent := m.Compat.EmptyReasoningContent && m.Reasoning
 	if needsReasoningContent && !hasReasoningContent {
 		extra["reasoning_content"] = ""
 	}
-	if len(extra) > 0 {
-		a.SetExtraFields(extra)
-	}
-	return sdk.ChatCompletionMessageParamUnion{OfAssistant: a}, true
+	return extra
 }
 
 func assistantTextParts(texts []string) []sdk.ChatCompletionAssistantMessageParamContentArrayOfContentPartUnion {
