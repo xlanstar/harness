@@ -9,6 +9,8 @@ import (
 	"github.com/xlanstar/harness/ai"
 )
 
+const headerContentType = "Content-Type"
+
 // WriteError replies with status and an error Frame: the reply to a call
 // refused before its stream starts, and to a failed classifier, image or
 // embedding call. Headers the status calls for (such as WWW-Authenticate)
@@ -31,7 +33,7 @@ func WriteFailure(w http.ResponseWriter, status int, e *Error) {
 		}
 		w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(headerContentType, "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(Frame{Error: e}) // the client may be gone
 }
@@ -50,7 +52,7 @@ func WriteResult[T ai.ClassifierResult | ai.ImageResult | ai.EmbeddingResult](w 
 		WriteError(w, http.StatusBadGateway, CodeUpstream, "the model's result does not encode: "+err.Error())
 		return err
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(headerContentType, "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	_, err = w.Write(body)
@@ -73,7 +75,7 @@ type StreamWriter struct {
 // that the client's response header timeout covers the proxy, not the
 // provider it calls next.
 func NewStreamWriter(w http.ResponseWriter) *StreamWriter {
-	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set(headerContentType, "application/x-ndjson")
 	w.Header().Set("X-Accel-Buffering", "no") // do not let a reverse proxy buffer the stream
 	w.WriteHeader(http.StatusOK)
 	s := &StreamWriter{enc: json.NewEncoder(w), rc: http.NewResponseController(w)}

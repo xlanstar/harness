@@ -17,6 +17,11 @@ import (
 	"golang.org/x/net/html"
 )
 
+const (
+	headerAuthorization = "Authorization"
+	mediaTypeJSON       = "application/json"
+)
+
 // Query is a web search.
 type Query struct {
 	Text string
@@ -95,7 +100,7 @@ func (b Brave) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("brave: %w", err)
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", mediaTypeJSON)
 	req.Header.Set("X-Subscription-Token", b.APIKey)
 	var out struct {
 		Web struct {
@@ -136,7 +141,7 @@ func (s SearXNG) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("searxng: %w", err)
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", mediaTypeJSON)
 	var out struct {
 		Results []struct {
 			Title   string `json:"title"`
@@ -270,7 +275,7 @@ func (t Tavily) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tavily: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+t.APIKey)
+	req.Header.Set(headerAuthorization, "Bearer "+t.APIKey)
 	var out struct {
 		Results []struct {
 			Title   string `json:"title"`
@@ -393,7 +398,7 @@ func (p Perplexity) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("perplexity: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	req.Header.Set(headerAuthorization, "Bearer "+p.APIKey)
 	var out struct {
 		Results []struct {
 			Title   string `json:"title"`
@@ -434,8 +439,8 @@ func (j Jina) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jina: %w", err)
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+j.APIKey)
+	req.Header.Set("Accept", mediaTypeJSON)
+	req.Header.Set(headerAuthorization, "Bearer "+j.APIKey)
 	req.Header.Set("X-Respond-With", "no-content")
 	var out struct {
 		Data []struct {
@@ -513,8 +518,8 @@ func newJSONRequest(ctx context.Context, endpoint string, body any) (*http.Reque
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", mediaTypeJSON)
+	req.Header.Set("Content-Type", mediaTypeJSON)
 	return req, nil
 }
 

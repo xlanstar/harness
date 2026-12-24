@@ -323,7 +323,7 @@ func (c *Client) post(
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(headerContentType, "application/json")
 	if key != nil {
 		if k := key(ctx); k != "" {
 			req.Header.Set(IdempotencyKeyHeader, k)

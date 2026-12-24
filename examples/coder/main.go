@@ -349,12 +349,12 @@ func (c *chat) converse(ctx context.Context) error {
 // finish.
 func (c *chat) handle(ctx context.Context, text string) (hasTurn bool, err error) {
 	switch name, arg := parseCommand(text); name {
-	case "/sessions":
+	case commandSessions:
 		if err := listSessions(ctx, c.term.w, c.sessionsDir, c.conv.id); err != nil {
 			c.term.printf("error: %v\n", err)
 		}
 		return false, nil
-	case "/new", "/resume":
+	case commandNew, commandResume:
 		next, err := c.term.switchTo(ctx, c.sessionsDir, c.conv, name, arg, c.cfg)
 		if err != nil || next == nil {
 			return false, err
@@ -382,12 +382,18 @@ func sessionToOpen(sessionsDir string, o options) (string, error) {
 	return "", nil
 }
 
+const (
+	commandSessions = "/sessions"
+	commandNew      = "/new"
+	commandResume   = "/resume"
+)
+
 // parseCommand returns an empty name for anything but a command: the line
 // is then a message.
 func parseCommand(text string) (name, arg string) {
 	name, arg, _ = strings.Cut(text, " ")
 	switch name {
-	case "/sessions", "/new", "/resume":
+	case commandSessions, commandNew, commandResume:
 		return name, strings.TrimSpace(arg)
 	}
 	return "", ""
@@ -404,7 +410,7 @@ func (t *term) switchTo(
 	cfg conversationConfig,
 ) (*conversation, error) {
 	var id string
-	if name == "/resume" {
+	if name == commandResume {
 		if arg == "" {
 			t.printf("usage: /resume ID (see /sessions)\n")
 			return nil, nil

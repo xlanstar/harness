@@ -25,6 +25,8 @@ import (
 	"strings"
 )
 
+const gitignoreName = ".gitignore"
+
 // Entry is a file or directory below the root.
 type Entry struct {
 	Path string // relative to the root, slash-separated
@@ -143,7 +145,7 @@ func dirRules(abs, rel string, entries []fs.DirEntry, stack []*ruleSet) []*ruleS
 		switch d.Name() {
 		case ".git":
 			isRepo = true
-		case ".gitignore":
+		case gitignoreName:
 			hasIgnore = d.Type().IsRegular() // git does not follow a linked .gitignore
 		}
 	}
@@ -156,7 +158,7 @@ func dirRules(abs, rel string, entries []fs.DirEntry, stack []*ruleSet) []*ruleS
 	}
 	if hasIgnore {
 		// Clipped so that append copies: siblings share the parent's stack.
-		stack = append(slices.Clip(stack), readIgnoreFile(filepath.Join(abs, ".gitignore"), "", strip)...)
+		stack = append(slices.Clip(stack), readIgnoreFile(filepath.Join(abs, gitignoreName), "", strip)...)
 	}
 	return stack
 }
@@ -187,7 +189,7 @@ func ancestorRules(root string) []*ruleSet {
 	stack := readIgnoreFile(filepath.Join(top, ".git", "info", "exclude"), add, "")
 	dir := top
 	for elem := range strings.SplitSeq(filepath.ToSlash(below), "/") {
-		stack = append(stack, readIgnoreFile(filepath.Join(dir, ".gitignore"), add, "")...)
+		stack = append(stack, readIgnoreFile(filepath.Join(dir, gitignoreName), add, "")...)
 		dir = filepath.Join(dir, elem)
 		add = strings.TrimPrefix(add, elem+"/")
 	}

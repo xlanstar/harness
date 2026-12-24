@@ -166,13 +166,17 @@ func renderState(state json.RawMessage) (string, error) {
 	return "State:\n" + b.String(), nil
 }
 
+// questionLabel starts every kind of question, so that the model reads them
+// alike.
+const questionLabel = "Question: "
+
 // renderTask writes a question and its options; labels, when set, mark the
 // options with the answer labels.
 func renderTask(question ai.ClassifierQuestion, keys, labels []string) string {
 	var b strings.Builder
 	switch question := question.(type) {
 	case ai.ChoiceQuestion:
-		b.WriteString("Question: ")
+		b.WriteString(questionLabel)
 		b.WriteString(question.Instructions)
 		b.WriteString("\n\nOptions:")
 		for i, key := range keys {
@@ -190,7 +194,7 @@ func renderTask(question ai.ClassifierQuestion, keys, labels []string) string {
 			}
 		}
 	case ai.ScoreQuestion:
-		b.WriteString("Question: ")
+		b.WriteString(questionLabel)
 		b.WriteString(question.Instructions)
 		b.WriteString("\n\nLevels:")
 		for i, level := range question.Levels {
@@ -200,7 +204,7 @@ func renderTask(question ai.ClassifierQuestion, keys, labels []string) string {
 			b.WriteString(level)
 		}
 	case ai.BoolQuestion:
-		b.WriteString("Question: ")
+		b.WriteString(questionLabel)
 		b.WriteString(question.Instructions)
 		b.WriteString("\n\nYes means: ")
 		b.WriteString(question.True)
