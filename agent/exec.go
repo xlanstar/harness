@@ -426,25 +426,11 @@ func (e *Executor) RunBatch(ctx context.Context, b Batch, env BatchEnv) (it Iter
 		env.Emit(ev)
 	}
 
-	// Gates always run one call at a time, in the original order (design doc chapter 8).
-	for _, s := range slots {
-		if ctx.Err() != nil {
-			break
-		}
-		if err := e.prepare(ctx, s, env); err != nil {
-			return Iteration{}, false, err
-		}
+	if err := e.prepareAll(ctx, slots, env); err != nil {
+		return Iteration{}, false, err
 	}
-
-	// One call that may not run in parallel makes the whole batch sequential.
-	var ready []*slot
-	for _, s := range slots {
-		if s.isReady {
-			ready = append(ready, s)
-		}
-	}
-	isParallel := len(ready) > 1 &&
-		!slices.ContainsFunc(ready, func(s *slot) bool { return !s.spec.canRunInParallel() })
+	ready := readySlots(slots)
+	isParallel := canRunTogether(ready)
 	if isParallel {
 		if err := e.runParallel(ctx, ready, env, emit); err != nil {
 			return Iteration{}, false, err
@@ -454,38 +440,96 @@ func (e *Executor) RunBatch(ctx context.Context, b Batch, env BatchEnv) (it Iter
 	// Results are recorded in the original order; sequential calls run here.
 	it = Iteration{Assistant: b.Assistant, AssistantID: b.AssistantID}
 	for _, s := range slots {
-		if s.bc.Status == CallDone {
-			if s.bc.Result != nil {
-				it.Results = append(it.Results, *s.bc.Result)
-			}
-			continue
-		}
-		if s.isSuspended {
-			it.Pending = append(it.Pending, s.bc.Call.ID)
-			continue
-		}
-		isSequentialCall := !isParallel && s.isReady // isReady implies no decided result
-		if isSequentialCall && ctx.Err() == nil {
-			if err := e.recordStarted(ctx, s, env); err != nil {
+		if !isParallel {
+			if err := e.runSequential(ctx, s, env, emit); err != nil {
 				return Iteration{}, false, err
 			}
-			s.output = new(e.invoke(ctx, s, emit, env.MaxParallel))
 		}
-		res := s.result()
-		if res.Suspend != nil {
-			if err := e.suspend(ctx, s, env, LayerTool, res.Suspend); err != nil {
-				return Iteration{}, false, err
-			}
-			it.Pending = append(it.Pending, s.bc.Call.ID)
-			continue
-		}
-		recorded, err := e.recordResult(ctx, s, res, env, emit)
-		if err != nil {
+		if err := e.recordOutcome(ctx, s, env, emit, &it); err != nil {
 			return Iteration{}, false, err
 		}
-		it.Results = append(it.Results, recorded)
 	}
 	return it, ctx.Err() != nil, nil
+}
+
+// prepareAll prepares one call at a time, in the original order, so that
+// gates never run concurrently (design doc chapter 8). It stops when ctx is
+// cancelled.
+func (e *Executor) prepareAll(ctx context.Context, slots []*slot, env BatchEnv) error {
+	for _, s := range slots {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := e.prepare(ctx, s, env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readySlots(slots []*slot) []*slot {
+	var ready []*slot
+	for _, s := range slots {
+		if s.isReady {
+			ready = append(ready, s)
+		}
+	}
+	return ready
+}
+
+// canRunTogether reports whether the ready calls run in parallel: one call
+// that may not makes the whole batch sequential.
+func canRunTogether(ready []*slot) bool {
+	return len(ready) > 1 &&
+		!slices.ContainsFunc(ready, func(s *slot) bool { return !s.spec.canRunInParallel() })
+}
+
+// runSequential runs a ready call, unless ctx was cancelled before it
+// started.
+func (e *Executor) runSequential(ctx context.Context, s *slot, env BatchEnv, emit func(Event)) error {
+	if !s.isReady || ctx.Err() != nil {
+		return nil
+	}
+	if err := e.recordStarted(ctx, s, env); err != nil {
+		return err
+	}
+	s.output = new(e.invoke(ctx, s, emit, env.MaxParallel))
+	return nil
+}
+
+// recordOutcome adds to it the result of a call, or the call as pending when
+// it is suspended, and records what the Path does not hold yet.
+func (e *Executor) recordOutcome(
+	ctx context.Context,
+	s *slot,
+	env BatchEnv,
+	emit func(Event),
+	it *Iteration,
+) error {
+	if s.bc.Status == CallDone {
+		if s.bc.Result != nil {
+			it.Results = append(it.Results, *s.bc.Result)
+		}
+		return nil
+	}
+	if s.isSuspended {
+		it.Pending = append(it.Pending, s.bc.Call.ID)
+		return nil
+	}
+	res := s.result()
+	if res.Suspend != nil {
+		if err := e.suspend(ctx, s, env, LayerTool, res.Suspend); err != nil {
+			return err
+		}
+		it.Pending = append(it.Pending, s.bc.Call.ID)
+		return nil
+	}
+	recorded, err := e.recordResult(ctx, s, res, env, emit)
+	if err != nil {
+		return err
+	}
+	it.Results = append(it.Results, recorded)
+	return nil
 }
 
 func (e *Executor) recordResult(
