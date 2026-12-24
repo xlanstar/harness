@@ -68,10 +68,13 @@ type searcher struct {
 	context int
 	yield   func(Line, error) bool
 
-	// Reused from file to file: a reader per file allocated its 64KB
-	// buffer for every file of a tree.
+	// Reused from file to file, as is before: a reader per file allocated
+	// its 64KB buffer for every file of a tree.
 	reader *bufio.Reader
-	before heldLines
+
+	// The context lines around a match in the file being searched.
+	before heldLines // kept for the next match
+	after  int       // still to yield after the last one
 }
 
 func newSearcher(q Query, yield func(Line, error) bool) (*searcher, error) {
@@ -157,62 +160,79 @@ func (s *searcher) searchFile(ctx context.Context, abs, name string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }() // only read
-	r := s.reader
-	r.Reset(f)
-	if head, _ := r.Peek(binaryProbe); bytes.IndexByte(head, 0) >= 0 {
+	s.reader.Reset(f)
+	if head, _ := s.reader.Peek(binaryProbe); bytes.IndexByte(head, 0) >= 0 {
 		return errBinary
 	}
-	before := &s.before // context lines kept for the next match
-	before.clear()
-	var after int   // context lines still to yield after a match
-	var long []byte // a line longer than the reader's buffer
-	emit := func(l Line) error {
-		if !s.yield(l, nil) {
-			return errStopped
-		}
-		return nil
-	}
+	s.before.clear()
+	s.after = 0
+	lines := lineReader{r: s.reader}
 	for num := 1; ; num++ {
 		if num%4096 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		line, err := r.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			long = append(long[:0], line...)
-			for errors.Is(err, bufio.ErrBufferFull) {
-				line, err = r.ReadSlice('\n')
-				long = append(long, line...)
-			}
-			line = long
-		}
-		if len(line) == 0 && err != nil {
+		line, readErr := lines.next()
+		if len(line) == 0 && readErr != nil {
 			return nil // end of file; a read error ends the search of this file
 		}
 		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
-		switch {
-		case s.matches(line):
-			for held := range before.all() {
-				if err := emit(Line{Path: name, Num: held.num, Text: string(held.text), IsContext: true}); err != nil {
-					return err
-				}
-			}
-			before.clear()
-			if err := emit(Line{Path: name, Num: num, Text: keptText(line)}); err != nil {
-				return err
-			}
-			after = s.context
-		case after > 0:
-			if err := emit(Line{Path: name, Num: num, Text: keptText(line), IsContext: true}); err != nil {
-				return err
-			}
-			after--
-		case s.context > 0:
-			before.add(num, line[:min(len(line), maxText)])
+		if err := s.searchLine(name, num, line); err != nil {
+			return err
 		}
-		if err != nil {
+		if readErr != nil {
 			return nil
 		}
 	}
+}
+
+// searchLine yields line num of the file shown as name when it matches,
+// after the context lines before it, or when it is context itself.
+func (s *searcher) searchLine(name string, num int, line []byte) error {
+	switch {
+	case s.matches(line):
+		for held := range s.before.all() {
+			if err := s.emit(Line{Path: name, Num: held.num, Text: string(held.text), IsContext: true}); err != nil {
+				return err
+			}
+		}
+		s.before.clear()
+		s.after = s.context
+		return s.emit(Line{Path: name, Num: num, Text: keptText(line)})
+	case s.after > 0:
+		s.after--
+		return s.emit(Line{Path: name, Num: num, Text: keptText(line), IsContext: true})
+	case s.context > 0:
+		s.before.add(num, line[:min(len(line), maxText)])
+	}
+	return nil
+}
+
+func (s *searcher) emit(l Line) error {
+	if !s.yield(l, nil) {
+		return errStopped
+	}
+	return nil
+}
+
+// lineReader reads lines of any length.
+type lineReader struct {
+	r    *bufio.Reader
+	long []byte // a line longer than the buffer of r
+}
+
+// next returns the next line with its line ending; it is valid until the
+// next call. An error may come with the last line.
+func (l *lineReader) next() ([]byte, error) {
+	line, err := l.r.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, err
+	}
+	l.long = append(l.long[:0], line...)
+	for errors.Is(err, bufio.ErrBufferFull) {
+		line, err = l.r.ReadSlice('\n')
+		l.long = append(l.long, line...)
+	}
+	return l.long, err
 }
 
 // keptText copies a line, without what the tool would not show.
