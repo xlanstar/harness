@@ -249,42 +249,17 @@ func Render(skills []Skill) string {
 	if len(skills) == 0 {
 		return ""
 	}
-	const (
-		header = "The following skills provide specialized instructions for specific tasks.\n" +
-			"When a task matches a skill's description, call the " + ToolName +
-			" tool with the skill's name to load its full instructions before doing the task.\n\n" +
-			"<available_skills>\n"
-		footer    = "</available_skills>"
-		skillOpen = "  <skill>\n    <name>"
-		skillMid  = "</name>\n    <description>"
-		skillEnd  = "</description>\n  </skill>\n"
-	)
-	// Size the buffer once: unescaped lengths are a close lower bound, so
-	// the builder rarely has to regrow.
-	n := len(header) + len(footer)
-	for _, sk := range skills {
-		n += len(skillOpen) + len(sk.Name) + len(skillMid) + len(sk.Description) + len(skillEnd)
-	}
 	var sb strings.Builder
-	sb.Grow(n)
-	sb.WriteString(header)
+	sb.WriteString("The following skills provide specialized instructions for specific tasks.\n" +
+		"When a task matches a skill's description, call the " + ToolName +
+		" tool with the skill's name to load its full instructions before doing the task.\n\n" +
+		"<available_skills>\n")
 	for _, sk := range skills {
-		sb.WriteString(skillOpen)
-		writeEscaped(&sb, sk.Name)
-		sb.WriteString(skillMid)
-		// Collapse whitespace runs to single spaces without building the
-		// intermediate slice and string of strings.Join(strings.Fields(...)).
-		isFirst := true
-		for f := range strings.FieldsSeq(sk.Description) {
-			if !isFirst {
-				sb.WriteByte(' ')
-			}
-			isFirst = false
-			writeEscaped(&sb, f)
-		}
-		sb.WriteString(skillEnd)
+		description := strings.Join(strings.Fields(sk.Description), " ")
+		fmt.Fprintf(&sb, "  <skill>\n    <name>%s</name>\n    <description>%s</description>\n  </skill>\n",
+			escaper.Replace(sk.Name), escaper.Replace(description))
 	}
-	sb.WriteString(footer)
+	sb.WriteString("</available_skills>")
 	return sb.String()
 }
 
@@ -293,51 +268,25 @@ func Render(skills []Skill) string {
 // when it has any. Applications can use it to expand a skill themselves,
 // for example for a slash command.
 func Format(sk Skill, text string) string {
-	const (
-		dirNote   = "Relative paths in this skill are relative to "
-		filesNote = "Read the files this skill refers to with the " + ToolName + " tool: name \""
-		filesTail = "\" and file set to their relative path.\n\n"
-	)
-	text = strings.TrimSpace(text)
-	_, hasFiles := sk.Body.(FileReader)
-
-	// Upper bound of the unescaped size, so the builder allocates once.
 	var sb strings.Builder
-	sb.Grow(len(`<skill name="" location="">`) + len(sk.Name) + 2*len(sk.Dir) +
-		len(filesNote) + len(filesTail) + len(sk.Name) + len(text) + len("\n\n</skill>"))
-
-	sb.WriteString(`<skill name="`)
-	writeEscaped(&sb, sk.Name)
-	sb.WriteByte('"')
+	fmt.Fprintf(&sb, `<skill name="%s"`, escaper.Replace(sk.Name))
 	if sk.Dir != "" {
-		sb.WriteString(` location="`)
-		writeEscaped(&sb, sk.Dir)
-		sb.WriteByte('"')
+		fmt.Fprintf(&sb, ` location="%s"`, escaper.Replace(sk.Dir))
 	}
 	sb.WriteString(">\n")
+	_, hasFiles := sk.Body.(FileReader)
 	switch {
 	case sk.Dir != "":
-		sb.WriteString(dirNote)
-		sb.WriteString(sk.Dir)
-		sb.WriteString(".\n\n")
+		fmt.Fprintf(&sb, "Relative paths in this skill are relative to %s.\n\n", sk.Dir)
 	case hasFiles:
-		sb.WriteString(filesNote)
-		sb.WriteString(sk.Name)
-		sb.WriteString(filesTail)
+		fmt.Fprintf(&sb, "Read the files this skill refers to with the "+ToolName+
+			" tool: name \"%s\" and file set to their relative path.\n\n", sk.Name)
 	}
-	sb.WriteString(text)
-	sb.WriteString("\n</skill>")
+	sb.WriteString(strings.TrimSpace(text) + "\n</skill>")
 	return sb.String()
 }
 
 // escaper is built once: NewReplacer constructs a lookup table, which cost
-// ~9 KB and a dozen allocations per call when built inside escape. A
+// ~9 KB and a dozen allocations per call when built where it is used. A
 // Replacer is immutable and safe for concurrent use.
 var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
-
-// writeEscaped writes s to sb with XML special characters escaped, without
-// materializing the escaped string.
-func writeEscaped(sb *strings.Builder, s string) {
-	// Writes to a strings.Builder cannot fail.
-	_, _ = escaper.WriteString(sb, s)
-}

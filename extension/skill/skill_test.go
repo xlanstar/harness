@@ -111,9 +111,42 @@ func TestSectionAndTool(t *testing.T) {
 }
 
 func TestFormat(t *testing.T) {
-	got := skill.Format(skill.Skill{Name: "csv", Body: skill.Text("ignored")}, "Use csvkit.")
-	if want := "<skill name=\"csv\">\nUse csvkit.\n</skill>"; got != want {
-		t.Fatalf("Format = %q, want %q", got, want)
+	inMemory := skill.Text("ignored")
+	withFiles := dbBody{}
+	tests := []struct {
+		name  string
+		skill skill.Skill
+		text  string
+		want  string
+	}{
+		{
+			name:  "no files",
+			skill: skill.Skill{Name: "csv", Body: inMemory},
+			text:  "Use csvkit.",
+			want:  "<skill name=\"csv\">\nUse csvkit.\n</skill>",
+		},
+		{
+			name:  "only the attributes are escaped, the text is trimmed",
+			skill: skill.Skill{Name: `a&"b"`, Dir: "/s/<a> & b", Body: withFiles},
+			text:  "\n Run <cmd> 100% & \"stop\".\n\n",
+			want: "<skill name=\"a&amp;&quot;b&quot;\" location=\"/s/&lt;a&gt; &amp; b\">\n" +
+				"Relative paths in this skill are relative to /s/<a> & b.\n\n" +
+				"Run <cmd> 100% & \"stop\".\n</skill>",
+		},
+		{
+			name:  "files read through the tool",
+			skill: skill.Skill{Name: `a&"b"`, Body: withFiles},
+			want: "<skill name=\"a&amp;&quot;b&quot;\">\n" +
+				"Read the files this skill refers to with the skill tool: name \"a&\"b\"\" and file set to their relative path.\n\n" +
+				"\n</skill>",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := skill.Format(tt.skill, tt.text); got != tt.want {
+				t.Fatalf("Format =\n%q\nwant\n%q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -153,9 +186,24 @@ func TestInvalidSkills(t *testing.T) {
 	}
 }
 
-func TestRenderEmpty(t *testing.T) {
+func TestRender(t *testing.T) {
 	if got := skill.Render(nil); got != "" {
 		t.Fatalf("Render(nil) = %q", got)
+	}
+	got := skill.Render([]skill.Skill{
+		{Name: `a & "b"`, Description: "\n Use <a>\t100%\u3000of\n\n the \"time\" & more. "},
+		{Name: " c  d ", Description: " \n"},
+	})
+	want := "The following skills provide specialized instructions for specific tasks.\n" +
+		"When a task matches a skill's description, call the skill tool with the skill's name " +
+		"to load its full instructions before doing the task.\n\n" +
+		"<available_skills>\n" +
+		"  <skill>\n    <name>a &amp; &quot;b&quot;</name>\n" +
+		"    <description>Use &lt;a&gt; 100% of the &quot;time&quot; &amp; more.</description>\n  </skill>\n" +
+		"  <skill>\n    <name> c  d </name>\n    <description></description>\n  </skill>\n" +
+		"</available_skills>"
+	if got != want {
+		t.Fatalf("Render =\n%s\nwant\n%s", got, want)
 	}
 }
 
