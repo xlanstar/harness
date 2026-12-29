@@ -51,7 +51,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	old, err := parseTable(code)
+	old, err := tableEntries(string(code))
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
@@ -89,7 +89,7 @@ func (k key) String() string {
 
 // merge returns fresh's entries and the retained ones pi does not list,
 // and how they differ from old.
-func merge(old, fresh, retained []ai.ModelInfo) ([]ai.ModelInfo, report, error) {
+func merge(old []tableEntry, fresh, retained []ai.ModelInfo) ([]ai.ModelInfo, report, error) {
 	var rep report
 	entries := slices.Clone(fresh)
 	inFresh := map[key]bool{}
@@ -106,9 +106,9 @@ func merge(old, fresh, retained []ai.ModelInfo) ([]ai.ModelInfo, report, error) 
 		entries = append(entries, m)
 	}
 
-	oldByKey := map[key]ai.ModelInfo{}
-	for _, m := range old {
-		oldByKey[keyOf(m)] = m
+	oldByKey := map[key]string{}
+	for _, e := range old {
+		oldByKey[e.key] = e.literal
 	}
 	for _, m := range entries {
 		k := keyOf(m)
@@ -120,13 +120,13 @@ func merge(old, fresh, retained []ai.ModelInfo) ([]ai.ModelInfo, report, error) 
 		switch {
 		case !known:
 			rep.added = append(rep.added, k)
-		case entryLiteral(before) != entryLiteral(m):
+		case before != entryLiteral(m):
 			rep.changed = append(rep.changed, k)
 		}
 	}
-	for _, m := range old {
-		if _, isLeft := oldByKey[keyOf(m)]; isLeft {
-			rep.removed = append(rep.removed, keyOf(m))
+	for _, e := range old {
+		if _, isLeft := oldByKey[e.key]; isLeft {
+			rep.removed = append(rep.removed, e.key)
 		}
 	}
 
