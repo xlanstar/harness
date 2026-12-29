@@ -225,11 +225,9 @@ type projector struct {
 	sendIDs               map[string]bool
 	calls                 map[string]*trackedCall // by call ID
 	callOrder             []*trackedCall          // every call, in order: an ID reused by a later message keeps both
-	batchAssistant        ai.Message              // last assistant message with tool calls
-	batchAssistantID      string                  // empty: the last assistant message had no tool calls
-	batchCallIDs          []string                // call IDs of batchAssistant, in order
-	lastAssistant         *entry
-	isAtIterationEnd      bool // the step applied last ended an iteration
+	lastAssistant         entry
+	batchCallIDs          []string // call IDs of lastAssistant, in order; empty when it made none
+	isAtIterationEnd      bool     // the step applied last ended an iteration
 	isLastBatchTerminated bool
 	failure               string
 	turn                  TurnStats
@@ -456,9 +454,8 @@ func (p *projector) applyUserMessage(id string, body MessageBody) {
 
 func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 	msg := body.Msg
-	assistant := entry{id: id, msg: msg}
-	p.entries = append(p.entries, assistant)
-	p.lastAssistant = &assistant
+	p.lastAssistant = entry{id: id, msg: msg}
+	p.entries = append(p.entries, p.lastAssistant)
 	p.lastAnswer = msg.Text()
 	p.isSettled = false
 	p.failure = ""
@@ -472,7 +469,7 @@ func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 		p.usageAnchorID, p.usageAnchorTokens = id, msg.Usage.ContextTokens()
 	}
 	toolCalls := msg.ToolCalls()
-	p.batchAssistant, p.batchAssistantID, p.batchCallIDs = msg, id, nil
+	p.batchCallIDs = nil
 	for _, toolCall := range toolCalls {
 		call := &trackedCall{batchCall: &agent.BatchCall{Call: toolCall}, setAt: p.statesBuilt}
 		p.calls[toolCall.ID] = call
@@ -480,7 +477,6 @@ func (p *projector) applyAssistantMessage(id string, body MessageBody) {
 		p.batchCallIDs = append(p.batchCallIDs, toolCall.ID)
 	}
 	if len(toolCalls) == 0 {
-		p.batchAssistantID = ""
 		p.isAtIterationEnd = true
 		p.isLastBatchTerminated = false
 	}
@@ -517,7 +513,7 @@ func (p *projector) applyToolResult(id string, body MessageBody) {
 	batchCall.Status = agent.CallDone
 	batchCall.Result = &result
 	call.isTerminating = body.Terminate
-	if p.batchAssistantID == "" {
+	if len(p.batchCallIDs) == 0 {
 		return
 	}
 	if p.isBatchComplete() {
@@ -752,10 +748,8 @@ func (p *projector) state() State {
 		st.Messages = slices.Clip(p.rendered.messages)
 	}
 	st.lastRole = p.rendered.lastRole
-	if p.batchAssistantID != "" {
-		st.Pending = p.pendingCalls()
-		st.batch = p.unfinishedBatch()
-	}
+	st.Pending = p.pendingCalls()
+	st.batch = p.unfinishedBatch()
 	if p.isAtIterationEnd {
 		st.endedIteration = p.endedIteration()
 	}
@@ -812,7 +806,7 @@ func (p *projector) unfinishedBatch() *agent.Batch {
 	if p.isBatchComplete() {
 		return nil
 	}
-	batch := &agent.Batch{Assistant: p.batchAssistant, AssistantID: p.batchAssistantID}
+	batch := &agent.Batch{Assistant: p.lastAssistant.msg, AssistantID: p.lastAssistant.id}
 	for _, callID := range p.batchCallIDs {
 		batch.Calls = append(batch.Calls, *p.calls[callID].batchCall)
 	}
@@ -820,17 +814,11 @@ func (p *projector) unfinishedBatch() *agent.Batch {
 }
 
 func (p *projector) endedIteration() *agent.Iteration {
-	iteration := &agent.Iteration{}
-	switch {
-	case p.batchAssistantID != "":
-		iteration.Assistant, iteration.AssistantID = p.batchAssistant, p.batchAssistantID
-		for _, callID := range p.batchCallIDs {
-			if result := p.calls[callID].batchCall.Result; result != nil {
-				iteration.Results = append(iteration.Results, *result)
-			}
+	iteration := &agent.Iteration{Assistant: p.lastAssistant.msg, AssistantID: p.lastAssistant.id}
+	for _, callID := range p.batchCallIDs {
+		if result := p.calls[callID].batchCall.Result; result != nil {
+			iteration.Results = append(iteration.Results, *result)
 		}
-	case p.lastAssistant != nil:
-		iteration.Assistant, iteration.AssistantID = p.lastAssistant.msg, p.lastAssistant.id
 	}
 	return iteration
 }
