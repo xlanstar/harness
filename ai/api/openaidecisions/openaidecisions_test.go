@@ -340,11 +340,11 @@ func TestLevelProbabilities(t *testing.T) {
 	}
 }
 
-// The gateway's 504 recurs for the same input: it is neither retried nor
-// marked transient, and its HTML page is not the message.
+// The gateway's 504 recurs for the same input: it is not marked
+// transient, and its HTML page is not the message.
 func TestModel_Classify_gatewayTimeout(t *testing.T) {
 	srv, sent, _ := serve(t, http.StatusGatewayTimeout, "<!DOCTYPE html><html>Gateway time-out</html>")
-	m := newModel(srv.URL) // the SDK's default retries
+	m := newModel(srv.URL)
 
 	_, err := m.Classify(t.Context(), ai.ClassifierRequest{Questions: questions})
 
@@ -363,15 +363,13 @@ func TestModel_Classify_gatewayTimeout(t *testing.T) {
 }
 
 func TestModel_Classify_transient(t *testing.T) {
-	srv, _, _ := serve(t, http.StatusServiceUnavailable, `{"error":{"message":"overloaded"}}`)
-	var noRetries int
+	srv, sent, _ := serve(t, http.StatusServiceUnavailable, `{"error":{"message":"overloaded"}}`)
 	m := newModel(srv.URL)
-	m.MaxRetries = &noRetries
 
 	_, err := m.Classify(t.Context(), ai.ClassifierRequest{Questions: questions})
 
-	if !errors.Is(err, ai.ErrTransient) {
-		t.Fatalf("err = %v, want ai.ErrTransient", err)
+	if !errors.Is(err, ai.ErrTransient) || sent.Load() != 1 {
+		t.Fatalf("err = %v after %d requests, want ai.ErrTransient after 1", err, sent.Load())
 	}
 }
 
@@ -379,9 +377,7 @@ func TestModel_Classify_transient(t *testing.T) {
 func TestModel_Classify_apiError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(rateLimited))
 	defer srv.Close()
-	var noRetries int
 	m := newModel(srv.URL)
-	m.MaxRetries = &noRetries
 
 	_, err := m.Classify(t.Context(), ai.ClassifierRequest{Questions: questions})
 

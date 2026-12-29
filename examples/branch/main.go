@@ -83,9 +83,7 @@ func main() {
 }
 
 func run(ctx context.Context, dir, providerName, modelID string) (err error) {
-	// The SDK's own retries are turned off: withRetries repeats the call
-	// instead, and the two would multiply.
-	model, err := provider.FromEnv(providerName, modelID, provider.WithMaxRetries(0))
+	model, err := provider.FromEnv(providerName, modelID)
 	if err != nil {
 		return err
 	}

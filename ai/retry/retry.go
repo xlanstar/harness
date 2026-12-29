@@ -12,10 +12,10 @@
 // been generated and billed, so a retry can pay twice, and a Classify call
 // repeats all its questions.
 //
-// The official SDKs already repeat a request that fails before the reply
-// starts (connection errors, 408, 409, 429, 5xx), MaxRetries times
-// (ai/api). The two multiply: every attempt made here sends up to
-// MaxRetries+1 requests, so set the API's MaxRetries to 0 under a wrapper.
+// Nothing below repeats a call: the adapters of ai/api turn the retries of
+// their SDKs off, so one call is one attempt, and its RetryAfter and usage
+// are that attempt's. Whether and when to repeat it is decided here only,
+// alike for every provider, not by each SDK's own defaults.
 //
 // A failure that is an ai.APIError with a RetryAfter waits at least that
 // long, the service's own word on when it will take the request again.

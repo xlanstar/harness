@@ -314,13 +314,20 @@ func TestNoToolChoiceWithoutTools(t *testing.T) {
 // An error reply is an ai.APIError, with the wait the server asked for, and
 // so is an error event, without a status.
 func TestAPIError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(rateLimited))
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		rateLimited(w, r)
+	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, MaxRetries: new(0)}
+	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL}
 
 	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
 
 	checkRateLimited(t, err)
+	if requests.Load() != 1 {
+		t.Errorf("sent %d requests, want 1", requests.Load())
+	}
 
 	srv = serve(t, sse(`{"type":"error","code":"server_error","message":"boom"}`), nil, nil)
 	m.BaseURL = srv.URL

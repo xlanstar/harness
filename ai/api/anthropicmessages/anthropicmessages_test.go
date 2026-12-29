@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/cache"
 	"github.com/xlanstar/harness/ai/oauth"
@@ -496,7 +498,7 @@ func TestTransient(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x", MaxRetries: new(0)}
+			m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x"}
 			_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 			if err == nil || errors.Is(err, ai.ErrTransient) != tc.want || requests.Load() != 1 {
 				t.Fatalf("err = %v after %d requests, want transient %v", err, requests.Load(), tc.want)
@@ -513,7 +515,7 @@ func TestAPIError(t *testing.T) {
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`)
 	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x", MaxRetries: new(0)}
+	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x"}
 	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 	apiErr, ok := errors.AsType[*ai.APIError](err)
 	if !ok || !errors.Is(err, ai.ErrTransient) {
@@ -533,7 +535,8 @@ func TestAPIError(t *testing.T) {
 	}
 }
 
-func TestMaxRetries(t *testing.T) {
+// Options come after the adapter turned the SDK's retries off.
+func TestOptions_sdkRetries(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -541,7 +544,10 @@ func TestMaxRetries(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x", MaxRetries: new(1)}
+	m := &Model{
+		Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "x",
+		Options: []option.RequestOption{option.WithMaxRetries(1)},
+	}
 	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 	if !errors.Is(err, ai.ErrTransient) || requests.Load() != 2 {
 		t.Fatalf("err = %v after %d requests, want 2", err, requests.Load())

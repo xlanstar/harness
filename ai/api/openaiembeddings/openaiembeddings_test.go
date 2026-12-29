@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,16 +30,16 @@ func reply(model string, promptTokens int, vectors map[int][]float64) string {
 	return string(b)
 }
 
-// serve answers every request with status and body, and records the last
-// request's path and body.
-func serve(t *testing.T, status int, body string) (*Model, *string, *map[string]any) {
+// serve answers every request with status and body, and records the paths
+// of the requests and the body of the last one.
+func serve(t *testing.T, status int, body string) (*Model, *[]string, *map[string]any) {
 	t.Helper()
 	var (
-		path string
-		sent map[string]any
+		paths []string
+		sent  map[string]any
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path = r.URL.Path
+		paths = append(paths, r.URL.Path)
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &sent)
 		w.Header().Set("Content-Type", "application/json")
@@ -47,9 +48,8 @@ func serve(t *testing.T, status int, body string) (*Model, *string, *map[string]
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	var noRetries int
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "text-embedding-x", MaxRetries: &noRetries}
-	return m, &path, &sent
+	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, ID: "text-embedding-x"}
+	return m, &paths, &sent
 }
 
 func TestModel_Info(t *testing.T) {
@@ -66,7 +66,7 @@ func TestModel_Info(t *testing.T) {
 func TestModel_Embed(t *testing.T) {
 	// The reply lists the vectors out of order: they are placed by index.
 	vectors := map[int][]float64{1: {0, 1}, 0: {0.5, -0.25}}
-	m, path, sent := serve(t, http.StatusOK, reply("text-embedding-x-2026", 4, vectors))
+	m, paths, sent := serve(t, http.StatusOK, reply("text-embedding-x-2026", 4, vectors))
 	m.Pricing = ai.Pricing{Input: 0.02}
 	req := ai.EmbeddingRequest{Model: "ignored", Input: []string{"a cat", "a dog"}, Dimensions: 2}
 
@@ -75,8 +75,8 @@ func TestModel_Embed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if *path != "/embeddings" {
-		t.Errorf("path = %s", *path)
+	if !slices.Equal(*paths, []string{"/embeddings"}) {
+		t.Errorf("paths = %q", *paths)
 	}
 	want := map[string]any{"model": "text-embedding-x", "dimensions": 2.0, "encoding_format": "float"}
 	for k, v := range want {
@@ -145,7 +145,7 @@ func TestModel_Embed_errors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, path, _ := serve(t, tt.status, tt.body)
+			m, paths, _ := serve(t, tt.status, tt.body)
 
 			res, err := m.Embed(t.Context(), tt.req)
 
@@ -158,8 +158,12 @@ func TestModel_Embed_errors(t *testing.T) {
 			if isBilled := res.Usage.Input > 0; isBilled != tt.isBilled {
 				t.Errorf("usage = %+v, want billed %v", res.Usage, tt.isBilled)
 			}
-			if tt.status == 0 && *path != "" {
-				t.Error("an invalid request was sent")
+			wantSent := 1
+			if tt.status == 0 {
+				wantSent = 0 // an invalid request
+			}
+			if len(*paths) != wantSent {
+				t.Errorf("sent %d requests, want %d", len(*paths), wantSent)
 			}
 		})
 	}

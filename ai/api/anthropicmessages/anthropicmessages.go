@@ -47,13 +47,10 @@ type Model struct {
 	Cache         cache.Retention
 	Compat        Compat
 	HTTPClient    *http.Client
-	// MaxRetries is how many times the SDK retries a request that fails
-	// before the reply starts (connection errors, 408, 409, 429, 5xx); nil
-	// keeps the SDK's default of 2. A retrying wrapper multiplies it: each
-	// of its attempts makes up to MaxRetries+1 requests.
-	MaxRetries *int
-	// Options are extra SDK request options (headers, retries, middleware,
-	// extra body fields), applied after the fields above.
+	// Options are extra SDK request options (headers, middleware, extra
+	// body fields), applied after the fields above. The SDK's own retries
+	// are off, as package retry repeats calls; option.WithMaxRetries here
+	// turns them on, and the two multiply.
 	Options []option.RequestOption
 }
 
@@ -120,7 +117,7 @@ func (m *Model) service(authToken string) (sdk.MessageService, error) {
 	case m.BaseURL == "":
 		return sdk.MessageService{}, fmt.Errorf("%s: BaseURL is not set", m.Provider)
 	}
-	opts := []option.RequestOption{option.WithBaseURL(m.BaseURL)}
+	opts := []option.RequestOption{option.WithBaseURL(m.BaseURL), option.WithMaxRetries(0)}
 	if m.APIKey != "" {
 		// Not option.WithAPIKey: it sends the key as a bearer token, which
 		// would collide with Tokens' and which servers and gateways that
@@ -132,9 +129,6 @@ func (m *Model) service(authToken string) (sdk.MessageService, error) {
 	}
 	if m.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(m.HTTPClient))
-	}
-	if m.MaxRetries != nil {
-		opts = append(opts, option.WithMaxRetries(max(*m.MaxRetries, 0)))
 	}
 	return sdk.NewMessageService(append(opts, m.Options...)...), nil
 }
@@ -169,8 +163,8 @@ func (m *Model) Stream(ctx context.Context, req ai.ChatRequest) iter.Seq2[ai.Chu
 }
 
 // authToken returns the bearer token of a request, or "" for none. It is
-// not fetched in an SDK middleware, whose errors the SDK retries as
-// connection errors.
+// not fetched in an SDK middleware, whose errors the SDK would retry as
+// connection errors when Options turn its retries on.
 func (m *Model) authToken(ctx context.Context) (string, error) {
 	if m.Tokens == nil {
 		return "", nil

@@ -29,14 +29,14 @@ type Conn struct {
 	API                       string // pi's name of the API, for errors
 	Provider, APIKey, BaseURL string
 	HTTPClient                *http.Client
-	MaxRetries                *int // nil keeps the SDK's default
 	Options                   []option.RequestOption
 }
 
 // RequestOptions returns the SDK options of c, for a service built without
 // the SDK's environment defaults: nothing is read from the environment, so
 // a provider never receives another's key. It fails when the provider or
-// base URL is missing.
+// base URL is missing. The SDK's retries are off, so that a call is one
+// attempt; c.Options come last and may turn them on.
 func (c Conn) RequestOptions() ([]option.RequestOption, error) {
 	switch {
 	case c.Provider == "":
@@ -44,15 +44,12 @@ func (c Conn) RequestOptions() ([]option.RequestOption, error) {
 	case c.BaseURL == "":
 		return nil, fmt.Errorf("%s: BaseURL is not set", c.Provider)
 	}
-	opts := []option.RequestOption{option.WithBaseURL(c.BaseURL)}
+	opts := []option.RequestOption{option.WithBaseURL(c.BaseURL), option.WithMaxRetries(0)}
 	if c.APIKey != "" {
 		opts = append(opts, option.WithAPIKey(c.APIKey))
 	}
 	if c.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(c.HTTPClient))
-	}
-	if c.MaxRetries != nil {
-		opts = append(opts, option.WithMaxRetries(max(*c.MaxRetries, 0)))
 	}
 	return append(opts, c.Options...), nil
 }

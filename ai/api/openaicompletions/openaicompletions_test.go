@@ -224,7 +224,7 @@ func TestModel_Stream_errors(t *testing.T) {
 func TestAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(rateLimited))
 	defer srv.Close()
-	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, MaxRetries: new(0)}
+	m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL}
 
 	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
 
@@ -282,7 +282,7 @@ func TestTransient(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL, MaxRetries: new(0)}
+			m := &Model{Provider: testProvider, APIKey: "k", BaseURL: srv.URL}
 			_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{}))
 			if err == nil || errors.Is(err, ai.ErrTransient) != tc.want || requests.Load() != 1 {
 				t.Fatalf("err = %v after %d requests, want transient %v", err, requests.Load(), tc.want)

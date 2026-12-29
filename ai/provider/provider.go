@@ -44,6 +44,10 @@
 // models package catalog knows; WithInfo edits them for the models New,
 // FromEnv, ClassifierFromEnv, ImageFromEnv and EmbeddingFromEnv return.
 //
+// A call of any model is one attempt: the adapters turn their SDKs'
+// retries off. WithRetry repeats failed calls; production programs want it,
+// or their own package retry wrapper.
+//
 // The …FromEnv functions are for CLIs and operators: they read keys only
 // from the environment, never from flags, which would show them in ps. New
 // is for programs that hold keys themselves, e.g. one per tenant: the key
@@ -153,7 +157,7 @@ func New(name, id string, opts ...Option) (ai.ChatModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := chatModel(name, id, e, c)
+	m, err := chatModel(name, id, e)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +210,7 @@ func FromEnv(name, id string, opts ...Option) (ai.ChatModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := chatModel(name, id, e, c)
+	m, err := chatModel(name, id, e)
 	if err != nil {
 		return nil, err
 	}
@@ -324,24 +328,21 @@ func anthropicModel(e chatEndpoint, id string) *anthropicmessages.Model {
 
 // chatModel returns model id of provider name at e, for New and FromEnv
 // alike.
-func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) {
+func chatModel(name, id string, e chatEndpoint) (ai.ChatModel, error) {
 	switch name {
 	case Anthropic:
 		m := anthropicModel(e, cmp.Or(id, DefaultAnthropicModel))
-		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, anthropic.BaseURL), c.maxRetries
+		m.BaseURL = cmp.Or(e.baseURL, anthropic.BaseURL)
 		return m, nil
 	case OpenAI:
 		id = cmp.Or(id, DefaultOpenAIModel)
 		if e.baseURL != "" {
-			m := openai.NewCompatible(e.baseURL, e.apiKey, id)
-			m.MaxRetries = c.maxRetries
-			return m, nil
+			return openai.NewCompatible(e.baseURL, e.apiKey, id), nil
 		}
 		m := openai.New(e.apiKey, id)
 		if e.isExplicit {
 			m.Options = nil
 		}
-		m.MaxRetries = c.maxRetries
 		return m, nil
 	case OpenAICodex:
 		tokens := e.tokens
@@ -349,11 +350,11 @@ func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) 
 			tokens = oauth.StaticToken(e.apiKey)
 		}
 		m := openaicodex.New(tokens, cmp.Or(id, DefaultOpenAICodexModel))
-		m.BaseURL, m.MaxRetries = e.baseURL, c.maxRetries
+		m.BaseURL = e.baseURL
 		return m, nil
 	case OpenRouter:
 		m := openrouter.New(e.apiKey, cmp.Or(id, DefaultOpenRouterModel))
-		m.BaseURL, m.MaxRetries = e.baseURL, c.maxRetries
+		m.BaseURL = e.baseURL
 		return m, nil
 	case Azure:
 		if id == "" {
@@ -365,22 +366,21 @@ func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) 
 			// which the v1 API does not need.
 			m.Options = []option.RequestOption{option.WithHeader("api-key", e.apiKey)}
 		}
-		m.MaxRetries = c.maxRetries
 		return m, nil
 	case Bedrock:
 		m := bedrock.New(e.region, cmp.Or(id, DefaultBedrockModel))
-		m.APIKey, m.BaseURL, m.MaxRetries = e.apiKey, e.baseURL, c.maxRetries
+		m.APIKey, m.BaseURL = e.apiKey, e.baseURL
 		if e.isExplicit {
 			m.Config = &aws.Config{}
 		}
 		return m, nil
 	case Google:
 		m := google.New(e.apiKey, cmp.Or(id, DefaultGoogleModel))
-		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, google.BaseURL), c.maxRetries
+		m.BaseURL = cmp.Or(e.baseURL, google.BaseURL)
 		return m, nil
 	case DeepSeek:
 		m := deepseek.New(e.apiKey, cmp.Or(id, DefaultDeepSeekModel))
-		m.BaseURL, m.MaxRetries = cmp.Or(e.baseURL, deepseek.BaseURL), c.maxRetries
+		m.BaseURL = cmp.Or(e.baseURL, deepseek.BaseURL)
 		return m, nil
 	case TypeSafe:
 		return nil, servesNo(name, "chat")
@@ -396,8 +396,7 @@ func chatModel(name, id string, e chatEndpoint, c config) (ai.ChatModel, error) 
 // servers having no Decisions API, the model is a Chat Completions model
 // there that classifies from the logprobs of its answer
 // (openaicompletions.Classifier). TypeSafe and OpenRouter serve decision
-// models through System One, which does not retry: WithMaxRetries does not
-// apply to them, WithRetry does. An empty id selects the provider's
+// models through System One. An empty id selects the provider's
 // Default…ClassifierModel.
 //
 // ClassifierFromEnv does no I/O beyond reading the environment.
@@ -406,14 +405,14 @@ func ClassifierFromEnv(name, id string, opts ...Option) (ai.ClassifierModel, err
 	if err := c.checkEnvOnly("ClassifierFromEnv"); err != nil {
 		return nil, err
 	}
-	m, err := classifierFromEnv(name, id, c)
+	m, err := classifierFromEnv(name, id)
 	if err != nil {
 		return nil, err
 	}
 	return c.wrapClassifier(m), nil
 }
 
-func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
+func classifierFromEnv(name, id string) (ai.ClassifierModel, error) {
 	if name == "" {
 		var err error
 		if name, err = classifierProviderWithKey(); err != nil {
@@ -431,12 +430,10 @@ func classifierFromEnv(name, id string, c config) (ai.ClassifierModel, error) {
 			m := openai.NewCompatible(base, key, id)
 			// A chat constructor, but a classifier's reply starts only once
 			// the whole result is ready.
-			m.HTTPClient, m.MaxRetries = httpclient.New(ResultTimeout), c.maxRetries
+			m.HTTPClient = httpclient.New(ResultTimeout)
 			return &openaicompletions.Classifier{Model: m}, nil
 		}
-		m := openai.NewClassifier(key, id)
-		m.MaxRetries = c.maxRetries
-		return m, nil
+		return openai.NewClassifier(key, id), nil
 	case TypeSafe:
 		key, err := requireEnv("TYPESAFE_API_KEY")
 		if err != nil {
@@ -493,7 +490,6 @@ func ImageFromEnv(name, id string, opts ...Option) (ai.ImageModel, error) {
 		// another server.
 		m.BaseURL, m.Options = base, nil
 	}
-	m.MaxRetries = c.maxRetries
 	return c.wrapImage(m), nil
 }
 
@@ -520,7 +516,6 @@ func EmbeddingFromEnv(name, id string, opts ...Option) (ai.EmbeddingModel, error
 		// another server.
 		m.BaseURL, m.Options = base, nil
 	}
-	m.MaxRetries = c.maxRetries
 	return c.wrapEmbedding(m), nil
 }
 
@@ -552,9 +547,8 @@ func unknownProvider(name string) error {
 type Option func(*config)
 
 type config struct {
-	maxRetries *int
-	editInfo   func(*ai.ModelInfo)
-	retry      *retry.Policy
+	editInfo func(*ai.ModelInfo)
+	retry    *retry.Policy
 
 	apiKey, baseURL, region string
 	tokens                  oauth.TokenSource
@@ -567,9 +561,6 @@ func newConfig(opts []Option) config {
 	var c config
 	for _, o := range opts {
 		o(&c)
-	}
-	if c.retry != nil {
-		c.maxRetries = new(0)
 	}
 	return c
 }
@@ -653,19 +644,11 @@ func WithRegion(region string) Option {
 	return func(c *config) { c.region, c.hasNewOnlyOption = region, true }
 }
 
-// WithRetry repeats the model's failed calls under p (package retry) and
-// sets the SDK's MaxRetries to 0, as the two would multiply: it overrides
-// WithMaxRetries. It wraps every model, System One's too, after WithInfo,
-// so the model reports the edited info.
+// WithRetry repeats the model's failed calls under p (package retry);
+// without it a call is one attempt. It wraps the model after WithInfo, so
+// the model reports the edited info.
 func WithRetry(p retry.Policy) Option {
 	return func(c *config) { c.retry = &p }
-}
-
-// WithMaxRetries sets how many times the SDK repeats a request that fails
-// before the reply starts. Without it the SDK's default applies. WithRetry
-// overrides it. Models without an SDK (System One) never repeat a request.
-func WithMaxRetries(n int) Option {
-	return func(c *config) { c.maxRetries = &n }
 }
 
 // WithInfo edits the model's ModelInfo after the catalog filled it in

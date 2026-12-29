@@ -5,11 +5,12 @@
 // backend's LLM proxy, and the agent (chat) is a separate agent service.
 //
 //   - serve holds the provider keys and maps logical model names to
-//     provider models, failing over to the next one when a provider fails
-//     before answering (ai/fallback). It serves the four kinds of the
-//     protocol: chat (POST /v1/stream), classifier (POST /v1/classify),
-//     image (POST /v1/images) and embedding models (POST /v1/embeddings),
-//     and lists those a client may use on GET /v1/models. Each client has a
+//     provider models. A provider that fails before answering is retried
+//     briefly (ai/retry), then the call fails over to the next one
+//     (ai/fallback). It serves the four kinds of the protocol: chat
+//     (POST /v1/stream), classifier (POST /v1/classify), image
+//     (POST /v1/images) and embedding models (POST /v1/embeddings), and
+//     lists those a client may use on GET /v1/models. Each client has a
 //     token and an optional monthly token quota; every call is checked
 //     against the quota, forwarded, and recorded in an append-only ledger
 //     before its answer is sent (a chat reply's last chunk, another call's
@@ -124,6 +125,7 @@ import (
 	"github.com/xlanstar/harness/ai/fallback"
 	"github.com/xlanstar/harness/ai/provider"
 	"github.com/xlanstar/harness/ai/proxy"
+	"github.com/xlanstar/harness/ai/retry"
 	"github.com/xlanstar/harness/extension/compact"
 	"github.com/xlanstar/harness/extension/llmproxy"
 	"github.com/xlanstar/harness/session"
@@ -387,8 +389,7 @@ func allowedModels(names []string, routes map[string]*route) (map[string]bool, e
 func kindName(t ai.ModelType) string { return cmp.Or(string(t), "chat") }
 
 func newRoute(name string, kind ai.ModelType, targets []target, log *slog.Logger) (*route, error) {
-	// The SDKs retry each provider before answering; when that is not
-	// enough, failing over beats waiting on the same provider.
+	policy := func(t target) retry.Policy { return retryPolicy(name, t, log) }
 	shouldSwitch := func(from ai.ModelInfo, err error) bool {
 		log.Warn("failing over", "model", name, "provider", from.Provider, "upstream", from.ID, "err", err)
 		return true
@@ -396,28 +397,28 @@ func newRoute(name string, kind ai.ModelType, targets []target, log *slog.Logger
 	rt := &route{}
 	switch kind {
 	case ai.ModelTypeChat:
-		models, err := targetModels(targets, provider.FromEnv)
+		models, err := targetModels(targets, policy, provider.FromEnv)
 		if err != nil {
 			return nil, err
 		}
 		rt.chat = &fallback.Model{Models: models, ShouldSwitch: shouldSwitch}
 		rt.info = rt.chat.Info()
 	case ai.ModelTypeClassifier:
-		models, err := targetModels(targets, provider.ClassifierFromEnv)
+		models, err := targetModels(targets, policy, provider.ClassifierFromEnv)
 		if err != nil {
 			return nil, err
 		}
 		rt.classifier = &fallback.ClassifierModel{Models: models, ShouldSwitch: shouldSwitch}
 		rt.info = rt.classifier.Info()
 	case ai.ModelTypeImage:
-		models, err := targetModels(targets, provider.ImageFromEnv)
+		models, err := targetModels(targets, policy, provider.ImageFromEnv)
 		if err != nil {
 			return nil, err
 		}
 		rt.image = &fallback.ImageModel{Models: models, ShouldSwitch: shouldSwitch}
 		rt.info = rt.image.Info()
 	case ai.ModelTypeEmbedding:
-		models, err := targetModels(targets, provider.EmbeddingFromEnv)
+		models, err := targetModels(targets, policy, provider.EmbeddingFromEnv)
 		if err != nil {
 			return nil, err
 		}
@@ -436,15 +437,31 @@ func newRoute(name string, kind ai.ModelType, targets []target, log *slog.Logger
 	return rt, nil
 }
 
-// targetModels builds the models of targets with fromEnv, the provider
-// constructor of their kind.
+// retryPolicy rides out a short failure of t, which keeps its prompt
+// cache. It is brief because failing over beats waiting on the same
+// provider: one that asks for a longer wait than MaxDelay is left at once.
+func retryPolicy(model string, t target, log *slog.Logger) retry.Policy {
+	return retry.Policy{
+		MaxRetries: 2,
+		BaseDelay:  500 * time.Millisecond,
+		MaxDelay:   5 * time.Second,
+		OnRetry: func(_ context.Context, n int, delay time.Duration, err error) {
+			log.Warn("retrying", "model", model, "provider", t.Provider, "upstream", t.Model,
+				"retry", n, "delay", delay.String(), "err", err)
+		},
+	}
+}
+
+// targetModels builds the models of targets, each retried under its policy,
+// with fromEnv, the provider constructor of their kind.
 func targetModels[M any](
 	targets []target,
+	policy func(target) retry.Policy,
 	fromEnv func(name, id string, opts ...provider.Option) (M, error),
 ) ([]M, error) {
 	models := make([]M, 0, len(targets))
 	for _, t := range targets {
-		m, err := fromEnv(t.Provider, t.Model)
+		m, err := fromEnv(t.Provider, t.Model, provider.WithRetry(policy(t)))
 		if err != nil {
 			return nil, err
 		}

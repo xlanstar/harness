@@ -455,32 +455,19 @@ func TestModel_Stream_connectionError(t *testing.T) {
 	}
 }
 
-func TestModel_Stream_maxRetries(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		maxRetries *int
-		want       int32
-	}{
-		{name: "sdk default", want: 1},
-		{name: "one retry", maxRetries: new(1), want: 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var requests atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				requests.Add(1)
-				http.Error(w, `{"error":{"code":500,"message":"internal","status":"INTERNAL"}}`, http.StatusInternalServerError)
-			}))
-			defer srv.Close()
-			m := newModel(srv.URL)
-			m.MaxRetries = tc.maxRetries
-			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
-			if _, err := ai.Collect(m.Stream(t.Context(), req)); err == nil {
-				t.Fatal("no error")
-			}
-			if got := requests.Load(); got != tc.want {
-				t.Fatalf("requests = %d, want %d", got, tc.want)
-			}
-		})
+func TestModel_Stream_oneAttempt(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, `{"error":{"code":500,"message":"internal","status":"INTERNAL"}}`, http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("hi")}}
+
+	_, err := ai.Collect(newModel(srv.URL).Stream(t.Context(), req))
+
+	if !errors.Is(err, ai.ErrTransient) || requests.Load() != 1 {
+		t.Fatalf("err = %v after %d requests, want a transient error after 1", err, requests.Load())
 	}
 }
 

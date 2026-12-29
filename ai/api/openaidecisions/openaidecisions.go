@@ -44,12 +44,10 @@ type Model struct {
 	// Pricing prices the input, cache and output tokens the API reports.
 	Pricing    ai.Pricing
 	HTTPClient *http.Client
-	// MaxRetries is how many times the SDK retries a failed request
-	// (connection errors, 408, 409, 429, 5xx except 504); nil keeps the
-	// SDK's default of 2.
-	MaxRetries *int
-	// Options are extra SDK request options, applied after the fields
-	// above.
+	// Options are extra SDK request options (headers, middleware, extra
+	// body fields), applied after the fields above. The SDK's own retries
+	// are off, as package retry repeats calls; option.WithMaxRetries here
+	// turns them on, and the two multiply.
 	Options []option.RequestOption
 }
 
@@ -101,8 +99,7 @@ func (m *Model) Classify(ctx context.Context, req ai.ClassifierRequest) (ai.Clas
 func (m *Model) service() (sdk.DecisionService, error) {
 	opts, err := openaiwire.Conn{
 		API: "openai-decisions", Provider: m.Provider, APIKey: m.APIKey, BaseURL: m.BaseURL, HTTPClient: m.HTTPClient,
-		MaxRetries: m.MaxRetries,
-		Options:    append([]option.RequestOption{option.WithMiddleware(noGatewayTimeoutRetry)}, m.Options...),
+		Options: m.Options,
 	}.RequestOptions()
 	if err != nil {
 		return sdk.DecisionService{}, err
@@ -110,20 +107,10 @@ func (m *Model) service() (sdk.DecisionService, error) {
 	return sdk.NewDecisionService(opts...), nil
 }
 
-// noGatewayTimeoutRetry stops the SDK from retrying a 504: the gateway in
-// front of the API cuts requests at its time limit, which very large
-// inputs (above roughly 600k tokens) hit again on every try.
-func noGatewayTimeoutRetry(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
-	res, err := next(req)
-	if res != nil && res.StatusCode == http.StatusGatewayTimeout {
-		res.Header.Set("X-Should-Retry", "false")
-	}
-	return res, err
-}
-
 // wrapError explains a 504 instead of returning the gateway's HTML page,
 // and leaves it unmarked as transient so that retry policies do not repeat
-// it either.
+// it: the gateway in front of the API cuts requests at its time limit,
+// which very large inputs hit again on every try.
 func (m *Model) wrapError(err error) error {
 	if apiErr, ok := errors.AsType[*sdk.Error](err); ok && apiErr.StatusCode == http.StatusGatewayTimeout {
 		const msg = "the request timed out at the gateway; " +

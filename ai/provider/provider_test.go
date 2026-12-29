@@ -94,15 +94,20 @@ var codexToken = "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(
 	[]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct-1"}}`)) + ".sig"
 
 // The request goes to the WithBaseURL server with the WithAPIKey key, and
-// nothing from the environment.
+// nothing from the environment. Without WithRetry, a transient failure is
+// not repeated.
 func TestNew(t *testing.T) {
 	leakyEnv(t)
-	var got *http.Request
+	var (
+		got      *http.Request
+		requests atomic.Int32
+	)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r
+		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, `{"error":{"message":"bad request"}}`)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"message":"overloaded"}}`)
 	})
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
@@ -140,6 +145,7 @@ func TestNew(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got = nil
+			requests.Store(0)
 			opts := append([]provider.Option{provider.WithAPIKey("k"), provider.WithBaseURL(srv.URL)}, tc.opts...)
 			m, err := provider.New(tc.name, tc.id, opts...)
 			if err != nil {
@@ -150,11 +156,11 @@ func TestNew(t *testing.T) {
 				b.HTTPClient = tlsSrv.Client()
 			}
 			req := ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}
-			if _, err := ai.Collect(m.Stream(t.Context(), req)); err == nil {
-				t.Fatal("no error from a failing server")
+			if _, err := ai.Collect(m.Stream(t.Context(), req)); !errors.Is(err, ai.ErrTransient) {
+				t.Fatalf("err = %v, want a transient error", err)
 			}
-			if got == nil {
-				t.Fatal("no request reached the server")
+			if requests.Load() != 1 {
+				t.Fatalf("%d requests reached the server, want 1", requests.Load())
 			}
 			if got.URL.Path != tc.path || got.Header.Get(tc.header) != tc.key {
 				t.Errorf("request %s %v, want %s with %s: %s", got.URL, got.Header, tc.path, tc.header, tc.key)
@@ -561,62 +567,6 @@ func TestFromEnv_rejectsNewOptions(t *testing.T) {
 	}
 }
 
-func TestFromEnv_maxRetries(t *testing.T) {
-	env(t, "ANTHROPIC_API_KEY", "a", "OPENAI_API_KEY", "o", "OPENROUTER_API_KEY", "r",
-		"AZURE_OPENAI_API_KEY", "z", "AZURE_OPENAI_RESOURCE_NAME", "res", "GEMINI_API_KEY", "g", "DEEPSEEK_API_KEY", "d")
-	maxRetries := func(m ai.ChatModel) *int {
-		switch m := m.(type) {
-		case *anthropicmessages.Model:
-			return m.MaxRetries
-		case *openairesponses.Model:
-			return m.MaxRetries
-		case *openaicompletions.Model:
-			return m.MaxRetries
-		case *bedrockconverse.Model:
-			return m.MaxRetries
-		case *openrouter.Model:
-			return m.MaxRetries
-		case *googlegenai.Model:
-			return m.MaxRetries
-		case *openaicodex.Model:
-			return m.MaxRetries
-		}
-		t.Fatalf("unexpected model %T", m)
-		return nil
-	}
-	check := func(name string) {
-		t.Helper()
-		m, err := provider.FromEnv(name, "dep")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := maxRetries(m); n != nil {
-			t.Errorf("%s: MaxRetries = %d without the option, want nil (the SDK's default)", name, *n)
-		}
-		m, err = provider.FromEnv(name, "dep", provider.WithMaxRetries(0))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := maxRetries(m); n == nil || *n != 0 {
-			t.Errorf("%s: MaxRetries = %v, want 0", name, n)
-		}
-	}
-	for _, name := range []string{
-		provider.Anthropic,
-		provider.OpenAI,
-		provider.OpenRouter,
-		provider.Azure,
-		provider.Bedrock,
-		provider.Google,
-		provider.OpenAICodex,
-		provider.DeepSeek,
-	} {
-		check(name)
-	}
-	t.Setenv("OPENAI_BASE_URL", "http://localhost:1234/v1") // Chat Completions
-	check(provider.OpenAI)
-}
-
 func TestClassifierFromEnv(t *testing.T) {
 	env(t, "OPENAI_API_KEY", "o", "OPENAI_ORG_ID", "org", "ANTHROPIC_API_KEY", "a")
 
@@ -744,7 +694,7 @@ func TestEmbeddingFromEnv(t *testing.T) {
 	}
 	e := m.(*openaiembeddings.Model)
 	if e.APIKey != "o" || e.ID != provider.DefaultOpenAIEmbeddingModel || e.BaseURL != "https://api.openai.com/v1" ||
-		e.Provider != provider.OpenAI || len(e.Options) == 0 || e.MaxRetries != nil {
+		e.Provider != provider.OpenAI || len(e.Options) == 0 {
 		t.Fatalf("openai = %+v", e)
 	}
 	if info := m.Info(); info.Type != ai.ModelTypeEmbedding {
@@ -753,12 +703,12 @@ func TestEmbeddingFromEnv(t *testing.T) {
 	checkHeaderTimeout(t, e.HTTPClient, provider.ResultTimeout)
 
 	t.Setenv("OPENAI_BASE_URL", "http://localhost:1234/v1")
-	m, err = provider.EmbeddingFromEnv(provider.OpenAI, "nomic-embed", provider.WithMaxRetries(0))
+	m, err = provider.EmbeddingFromEnv(provider.OpenAI, "nomic-embed")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e := m.(*openaiembeddings.Model); e.ID != "nomic-embed" || e.BaseURL != "http://localhost:1234/v1" ||
-		e.Options != nil || e.MaxRetries == nil || *e.MaxRetries != 0 {
+		e.Options != nil {
 		t.Fatalf("compatible = %+v", e)
 	}
 
@@ -831,47 +781,6 @@ func TestClassifierAndImageFromEnvErrors(t *testing.T) {
 	}
 }
 
-func TestClassifierAndImageFromEnvMaxRetries(t *testing.T) {
-	env(t, "OPENAI_API_KEY", "o")
-	maxRetries := func(m any) *int {
-		switch m := m.(type) {
-		case *openaidecisions.Model:
-			return m.MaxRetries
-		case *openaicompletions.Classifier:
-			return m.Model.MaxRetries
-		case *openaiimages.Model:
-			return m.MaxRetries
-		}
-		t.Fatalf("unexpected model %T", m)
-		return nil
-	}
-	check := func() {
-		t.Helper()
-		for _, opts := range [][]provider.Option{nil, {provider.WithMaxRetries(0)}} {
-			c, err := provider.ClassifierFromEnv(provider.OpenAI, "", opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			i, err := provider.ImageFromEnv(provider.OpenAI, "", opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, m := range []any{c, i} {
-				n := maxRetries(m)
-				if opts == nil && n != nil {
-					t.Errorf("%T: MaxRetries = %d without the option, want nil (the SDK's default)", m, *n)
-				}
-				if opts != nil && (n == nil || *n != 0) {
-					t.Errorf("%T: MaxRetries = %v, want 0", m, n)
-				}
-			}
-		}
-	}
-	check()
-	t.Setenv("OPENAI_BASE_URL", "http://localhost:1234/v1") // Chat Completions classifier
-	check()
-}
-
 // usageStream is an Anthropic reply that used a million input tokens and
 // reports no cost.
 const usageStream = `event: message_start
@@ -925,11 +834,11 @@ func TestWithRetry(t *testing.T) {
 			t.Fatalf("requests = %d, want 2", got)
 		}
 	})
-	// WithRetry overrides WithMaxRetries: the SDK does not retry by itself.
+	// The SDK does not retry by itself.
 	t.Run("no sdk retries", func(t *testing.T) {
 		srv, n := countingServer(t, 100, "")
 		m, err := provider.New(provider.Anthropic, "claude-x", provider.WithAPIKey("k"), provider.WithBaseURL(srv.URL),
-			provider.WithRetry(fastRetry), provider.WithMaxRetries(3))
+			provider.WithRetry(fastRetry))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -976,7 +885,7 @@ func TestWithRetry_otherModels(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv, n := countingServer(t, 100, "")
 			env(t, "OPENAI_API_KEY", "o", "OPENAI_BASE_URL", srv.URL)
-			if err := call(provider.WithRetry(fastRetry), provider.WithMaxRetries(3)); !errors.Is(err, ai.ErrTransient) {
+			if err := call(provider.WithRetry(fastRetry)); !errors.Is(err, ai.ErrTransient) {
 				t.Fatalf("err = %v, want a transient error", err)
 			}
 			if got := n.Load(); got != 2 {

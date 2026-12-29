@@ -26,6 +26,7 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/smithy-go/auth/bearer"
@@ -61,15 +62,12 @@ type Model struct {
 	Compat     Compat
 	Pricing    ai.Pricing
 	HTTPClient *http.Client
-	// MaxRetries is how many times the SDK retries a request that fails
-	// before the reply starts (throttling, 5xx, connection errors); nil
-	// keeps the retryer of the AWS configuration (by default 2 retries). A
-	// retrying wrapper multiplies it: each of its attempts makes up to
-	// MaxRetries+1 requests.
-	MaxRetries *int
 	// Config is the AWS configuration. Default: config.LoadDefaultConfig.
+	// Its retry settings do not apply (see Options).
 	Config *aws.Config
-	// Options are extra client options, applied after the fields above.
+	// Options are extra client options, applied after the fields above. The
+	// SDK's own retries are off, as package retry repeats calls; setting
+	// Retryer or RetryMaxAttempts here turns them on, and the two multiply.
 	Options []func(*bedrockruntime.Options)
 	// AdditionalFields are model-specific request fields
 	// (additionalModelRequestFields), applied over the adapter's own.
@@ -141,9 +139,9 @@ func (m *Model) client(ctx context.Context) (*bedrockruntime.Client, error) {
 		if m.HTTPClient != nil {
 			o.HTTPClient = m.HTTPClient
 		}
-		if m.MaxRetries != nil {
-			o.RetryMaxAttempts = max(*m.MaxRetries, 0) + 1
-		}
+		// The limit is in the retryer, not in RetryMaxAttempts, which would
+		// also cap a Retryer that Options set.
+		o.Retryer, o.RetryMaxAttempts = retry.AddWithMaxAttempts(o.Retryer, 1), 0
 		if m.APIKey != "" {
 			o.BearerAuthTokenProvider = bearer.StaticTokenProvider{Token: bearer.Token{Value: m.APIKey}}
 			o.AuthSchemePreference = []string{"httpBearerAuth"}

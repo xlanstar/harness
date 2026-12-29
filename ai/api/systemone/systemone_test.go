@@ -464,7 +464,7 @@ func TestModel_Classify_errorReplies(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, _ := serve(t, tt.status, tt.body)
+			srv, x := serve(t, tt.status, tt.body)
 
 			res, err := newModel(srv.URL).Classify(t.Context(), ai.ClassifierRequest{Questions: questions})
 
@@ -476,6 +476,9 @@ func TestModel_Classify_errorReplies(t *testing.T) {
 			}
 			if res.Usage != (ai.Usage{}) {
 				t.Errorf("usage = %+v, want none", res.Usage)
+			}
+			if x.sent.Load() != 1 {
+				t.Errorf("sent %d requests, want 1", x.sent.Load())
 			}
 		})
 	}

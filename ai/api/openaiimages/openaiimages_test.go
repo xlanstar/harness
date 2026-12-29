@@ -238,17 +238,18 @@ func TestModel_Generate_errors(t *testing.T) {
 }
 
 func TestModel_Generate_transient(t *testing.T) {
+	var sent atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent.Add(1)
 		http.Error(w, `{"error":{"message":"overloaded"}}`, http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	var noRetries int
-	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-image-x", MaxRetries: &noRetries}
+	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-image-x"}
 
 	_, err := m.Generate(t.Context(), ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}})
 
-	if !errors.Is(err, ai.ErrTransient) {
-		t.Fatalf("err = %v, want ai.ErrTransient", err)
+	if !errors.Is(err, ai.ErrTransient) || sent.Load() != 1 {
+		t.Fatalf("err = %v after %d requests, want ai.ErrTransient after 1", err, sent.Load())
 	}
 }
 
@@ -256,8 +257,7 @@ func TestModel_Generate_transient(t *testing.T) {
 func TestModel_Generate_apiError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(rateLimited))
 	defer srv.Close()
-	var noRetries int
-	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-image-x", MaxRetries: &noRetries}
+	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-image-x"}
 
 	_, err := m.Generate(t.Context(), ai.ImageRequest{Input: []ai.Part{ai.TextPart("a cat")}})
 

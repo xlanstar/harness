@@ -117,13 +117,11 @@ type options struct {
 }
 
 func run(ctx context.Context, opts options) (err error) {
-	// The SDK's own retries are turned off: retry.Wrap repeats the call
-	// instead, and the two would multiply. The compactor uses the same
-	// wrapped model.
-	model, err := provider.FromEnv(opts.providerName, opts.modelID, provider.WithMaxRetries(0))
+	model, err := provider.FromEnv(opts.providerName, opts.modelID)
 	if err != nil {
 		return err
 	}
+	// The compactor uses the same wrapped model.
 	model = retry.Wrap(model, retry.Policy{
 		OnRetry: func(_ context.Context, n int, delay time.Duration, err error) {
 			logf("  (retry %d in %s: %v)\n", n, delay.Round(time.Second), err)

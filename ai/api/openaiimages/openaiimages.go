@@ -51,12 +51,10 @@ type Model struct {
 	// them as Pricing.Input.
 	ImageInputPrice float64
 	HTTPClient      *http.Client
-	// MaxRetries is how many times the SDK retries a failed request
-	// (connection errors, 408, 409, 429, 5xx); nil keeps the SDK's default
-	// of 2.
-	MaxRetries *int
-	// Options are extra SDK request options, applied after the fields
-	// above.
+	// Options are extra SDK request options (headers, middleware, extra
+	// body fields), applied after the fields above. The SDK's own retries
+	// are off, as package retry repeats calls; option.WithMaxRetries here
+	// turns them on, and the two multiply.
 	Options []option.RequestOption
 }
 
@@ -121,7 +119,7 @@ func (m *Model) wrapError(err error) error {
 func (m *Model) service() (sdk.ImageService, error) {
 	opts, err := openaiwire.Conn{
 		API: "openai-images", Provider: m.Provider, APIKey: m.APIKey, BaseURL: m.BaseURL, HTTPClient: m.HTTPClient,
-		MaxRetries: m.MaxRetries, Options: m.Options,
+		Options: m.Options,
 	}.RequestOptions()
 	if err != nil {
 		return sdk.ImageService{}, err

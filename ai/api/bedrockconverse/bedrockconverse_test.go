@@ -414,7 +414,7 @@ func TestAPIError(t *testing.T) {
 	defer srv.Close()
 	m := &Model{
 		Provider: testProvider, ID: "x", APIKey: "k", BaseURL: srv.URL, HTTPClient: srv.Client(),
-		Config: &aws.Config{Region: "us-east-1"}, MaxRetries: new(0),
+		Config: &aws.Config{Region: "us-east-1"},
 	}
 	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
 	apiErr, ok := errors.AsType[*ai.APIError](err)
@@ -440,27 +440,56 @@ func TestAPIError(t *testing.T) {
 	}
 }
 
+// A call is one attempt, whatever the AWS configuration says; only Options
+// turn the SDK's retries on.
 func TestRetries(t *testing.T) {
 	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "")
-	var requests atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("X-Amzn-Errortype", "ServiceUnavailableException")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `{"message":"busy"}`)
-	}))
-	defer srv.Close()
-	m := &Model{
-		Provider: testProvider, ID: "x", APIKey: "k", BaseURL: srv.URL, HTTPClient: srv.Client(),
-		Config: &aws.Config{Region: "us-east-1"}, MaxRetries: new(1),
-		Options: []func(*bedrockruntime.Options){func(o *bedrockruntime.Options) {
-			o.Retryer = retry.NewStandard(func(so *retry.StandardOptions) { so.Backoff = retry.BackoffDelayerFunc(noDelay) })
-		}},
+	standard := func() aws.Retryer {
+		return retry.NewStandard(func(so *retry.StandardOptions) { so.Backoff = retry.BackoffDelayerFunc(noDelay) })
 	}
-	_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
-	if !errors.Is(err, ai.ErrTransient) || requests.Load() != 2 {
-		t.Fatalf("err = %v after %d requests, want 2", err, requests.Load())
+	for _, tc := range []struct {
+		name    string
+		config  aws.Config
+		options func(*bedrockruntime.Options)
+		want    int
+	}{
+		{name: "sdk default", want: 1},
+		{name: "config max attempts", config: aws.Config{RetryMaxAttempts: 3}, want: 1},
+		{name: "config retryer", config: aws.Config{Retryer: standard}, want: 1},
+		{
+			name:    "options retryer",
+			options: func(o *bedrockruntime.Options) { o.Retryer = standard() },
+			want:    retry.DefaultMaxAttempts,
+		},
+		{
+			name:    "options max attempts",
+			config:  aws.Config{Retryer: standard},
+			options: func(o *bedrockruntime.Options) { o.RetryMaxAttempts = 2 },
+			want:    2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("X-Amzn-Errortype", "ServiceUnavailableException")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"message":"busy"}`)
+			}))
+			defer srv.Close()
+			tc.config.Region = "us-east-1"
+			m := &Model{
+				Provider: testProvider, ID: "x", APIKey: "k", BaseURL: srv.URL, HTTPClient: srv.Client(), Config: &tc.config,
+			}
+			if tc.options != nil {
+				m.Options = append(m.Options, tc.options)
+			}
+			_, err := ai.Collect(m.Stream(t.Context(), ai.ChatRequest{Messages: []ai.Message{ai.UserText("x")}}))
+			if !errors.Is(err, ai.ErrTransient) || int(requests.Load()) != tc.want {
+				t.Fatalf("err = %v after %d requests, want %d", err, requests.Load(), tc.want)
+			}
+		})
 	}
 }
 

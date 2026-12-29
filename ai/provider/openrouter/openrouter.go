@@ -61,8 +61,6 @@ type Model struct {
 	// "provider" field (https://openrouter.ai/docs/guides/routing/provider-selection).
 	Routing    map[string]any
 	HTTPClient *http.Client
-	// MaxRetries is passed to the API adapter; nil keeps the SDK's default.
-	MaxRetries *int
 }
 
 // New returns model id with defaults. The context window, output limit,
@@ -124,7 +122,7 @@ func (m *Model) MessagesModel() *anthropicmessages.Model {
 	a := &anthropicmessages.Model{
 		APIKey: m.apiKey(), BaseURL: strings.TrimSuffix(m.baseURL(), "/v1"), ID: m.ID, Provider: Provider,
 		ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, Pricing: m.Pricing, Cache: m.Cache,
-		HTTPClient: m.HTTPClient, MaxRetries: m.MaxRetries, Compat: anthropicmessages.Compat{ReportsCost: true},
+		HTTPClient: m.HTTPClient, Compat: anthropicmessages.Compat{ReportsCost: true},
 	}
 	if len(m.Routing) > 0 {
 		a.Options = append(a.Options, anthropicoption.WithJSONSet("provider", m.Routing))
@@ -142,7 +140,7 @@ func (m *Model) CompletionsModel() *openaicompletions.Model {
 		Reasoning: true, TextOnly: m.TextOnly, Compat: CompletionsCompat(m.ID), Cache: m.Cache, Pricing: m.Pricing,
 		// OpenRouter parses documents for models that cannot read them.
 		Documents:  true,
-		HTTPClient: m.HTTPClient, MaxRetries: m.MaxRetries,
+		HTTPClient: m.HTTPClient,
 	}
 	if len(m.Routing) > 0 {
 		c.Options = append(c.Options, openaioption.WithJSONSet("provider", m.Routing))

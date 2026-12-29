@@ -144,9 +144,7 @@ type options struct {
 }
 
 func run(ctx context.Context, opts options) (err error) {
-	// The SDK's own retries are turned off: retry.Wrap repeats the call
-	// instead, and the two would multiply.
-	model, err := provider.FromEnv(opts.providerName, opts.modelID, provider.WithMaxRetries(0))
+	model, err := provider.FromEnv(opts.providerName, opts.modelID)
 	if err != nil {
 		return err
 	}

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"math"
 	"net/http"
 
 	"google.golang.org/genai"
@@ -43,13 +42,6 @@ type Model struct {
 	Pricing    ai.Pricing
 	Compat     Compat
 	HTTPClient *http.Client
-	// MaxRetries is how many times the SDK retries a request that fails
-	// before the reply starts (connection errors, 408, 429, 5xx); nil keeps
-	// the SDK's default, which is not to retry. The SDK backs off on its
-	// own schedule and does not read Retry-After. A retrying wrapper
-	// multiplies it: each of its attempts makes up to MaxRetries+1
-	// requests.
-	MaxRetries *int
 }
 
 // Compat describes how a server departs from Google's Gemini API. The zero
@@ -115,11 +107,9 @@ func (m *Model) client(ctx context.Context) (*genai.Client, *replyRecorder, erro
 		rec.base = http.DefaultTransport
 	}
 	httpClient.Transport = rec
+	// Without RetryOptions the SDK makes one attempt; package retry repeats
+	// calls.
 	opts := genai.HTTPOptions{BaseURL: m.BaseURL, APIVersion: apiVersion}
-	if m.MaxRetries != nil && *m.MaxRetries > 0 {
-		attempts := int32(min(*m.MaxRetries, math.MaxInt32-1) + 1)
-		opts.RetryOptions = &genai.HTTPRetryOptions{Attempts: &attempts}
-	}
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey: m.APIKey, Backend: genai.BackendGeminiAPI, HTTPClient: httpClient, HTTPOptions: opts,
 	})

@@ -425,19 +425,20 @@ func TestClassifier_Classify_failureKeepsBilledUsage(t *testing.T) {
 }
 
 func TestClassifier_Classify_transient(t *testing.T) {
+	var sent atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent.Add(1)
 		http.Error(w, `{"error":{"message":"overloaded"}}`, http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	var noRetries int
-	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-x", MaxRetries: &noRetries}
+	m := &Model{Provider: testProvider, BaseURL: srv.URL, ID: "gpt-x"}
 	req := ai.ClassifierRequest{Questions: map[string]ai.ClassifierQuestion{
 		"q": ai.BoolQuestion{Instructions: "spam?", True: "spam", False: "not spam"},
 	}}
 
 	_, err := (&Classifier{Model: m}).Classify(t.Context(), req)
 
-	if !errors.Is(err, ai.ErrTransient) {
-		t.Fatalf("err = %v, want ai.ErrTransient", err)
+	if !errors.Is(err, ai.ErrTransient) || sent.Load() != 1 {
+		t.Fatalf("err = %v after %d requests, want ai.ErrTransient after 1", err, sent.Load())
 	}
 }

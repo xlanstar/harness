@@ -18,6 +18,7 @@ import (
 	"github.com/xlanstar/harness/agent"
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/provider"
+	"github.com/xlanstar/harness/ai/retry"
 	"github.com/xlanstar/harness/session"
 	"github.com/xlanstar/harness/session/memstore"
 )
@@ -36,7 +37,7 @@ func run(ctx context.Context, prompt string) error {
 	if prompt == "" {
 		return errors.New("usage: hello <message>")
 	}
-	model, err := provider.FromEnv("", "")
+	model, err := provider.FromEnv("", "", provider.WithRetry(retry.Policy{}))
 	if err != nil {
 		return err
 	}

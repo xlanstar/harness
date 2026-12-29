@@ -63,13 +63,12 @@ type Model struct {
 	BaseURL       string
 	ContextWindow int
 	MaxOutput     int
-	// Reasoning, Efforts, Pricing, HTTPClient, MaxRetries and Options are
-	// those of openairesponses.Model.
+	// Reasoning, Efforts, Pricing, HTTPClient and Options are those of
+	// openairesponses.Model.
 	Reasoning  bool
 	Efforts    map[ai.Thinking]string
 	Pricing    ai.Pricing
 	HTTPClient *http.Client
-	MaxRetries *int
 	Options    []option.RequestOption
 }
 
@@ -157,7 +156,7 @@ func (m *Model) responsesModel(token, accountID string) *openairesponses.Model {
 	return &openairesponses.Model{
 		Provider: Provider, BaseURL: cmp.Or(m.BaseURL, BaseURL), APIKey: token, ID: m.ID,
 		ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, Reasoning: m.Reasoning, Efforts: m.Efforts,
-		Pricing: m.Pricing, Compat: compat, HTTPClient: m.HTTPClient, MaxRetries: m.MaxRetries,
+		Pricing: m.Pricing, Compat: compat, HTTPClient: m.HTTPClient,
 		Options: append(opts, m.Options...),
 	}
 }

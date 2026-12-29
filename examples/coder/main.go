@@ -242,9 +242,7 @@ func projectRoot(dir string) (string, error) {
 }
 
 func newModel(o options) (ai.ChatModel, error) {
-	// The SDK's own retries are turned off: retry.Wrap repeats the call
-	// instead, and the two would multiply.
-	model, err := provider.FromEnv(o.providerName, o.modelID, provider.WithMaxRetries(0))
+	model, err := provider.FromEnv(o.providerName, o.modelID)
 	if err != nil {
 		return nil, err
 	}
