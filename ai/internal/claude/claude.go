@@ -262,25 +262,13 @@ func ToolID(id string) string {
 	if id == "" {
 		return "_"
 	}
-	id = id[:min(len(id), 64)]
-	var valid int
-	for valid < len(id) && isToolIDByte(id[valid]) {
-		valid++
-	}
-	// IDs already in the form, as Claude's and most providers' are, are
-	// kept: copying them would allocate for every call on every request.
-	if valid == len(id) {
-		return id
-	}
-	b := []byte(id)
-	for i := valid; i < len(b); i++ {
-		if !isToolIDByte(b[i]) {
-			b[i] = '_'
-		}
-	}
-	return string(b)
+	return strings.Map(toToolIDChar, id[:min(len(id), 64)])
 }
 
-func isToolIDByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+func toToolIDChar(r rune) rune {
+	isSafe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-'
+	if isSafe {
+		return r
+	}
+	return '_'
 }

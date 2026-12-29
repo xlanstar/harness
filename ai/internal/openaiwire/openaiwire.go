@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 
 	sdk "github.com/openai/openai-go/v3"
@@ -139,23 +138,15 @@ func FunctionParameters(schema json.RawMessage) shared.FunctionParameters {
 	return p
 }
 
-// idUnsafeChar matches the characters tool call IDs may not hold.
-var idUnsafeChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
-
 // SanitizeID replaces the characters tool call IDs may not hold with "_".
-func SanitizeID(s string) string {
-	// Every request maps each call ID of its history, and they are mostly
-	// safe already: checking first spares the regexp and its copy.
-	if !strings.ContainsFunc(s, isIDUnsafe) {
-		return s
-	}
-	return idUnsafeChar.ReplaceAllString(s, "_")
-}
+func SanitizeID(s string) string { return strings.Map(toIDChar, s) }
 
-// isIDUnsafe reports whether idUnsafeChar matches r.
-func isIDUnsafe(r rune) bool {
+func toIDChar(r rune) rune {
 	isSafe := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-'
-	return !isSafe
+	if isSafe {
+		return r
+	}
+	return '_'
 }
 
 // maxCacheKeyLength is the longest prompt_cache_key OpenAI accepts.

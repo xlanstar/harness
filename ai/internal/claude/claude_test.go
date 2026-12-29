@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -184,6 +185,8 @@ func TestThinking_FitMaxTokens(t *testing.T) {
 	}
 }
 
+var acceptedToolID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
 func TestToolID(t *testing.T) {
 	for in, want := range map[string]string{
 		"toolu_01A-b":           "toolu_01A-b",
@@ -191,9 +194,18 @@ func TestToolID(t *testing.T) {
 		"":                      "_",
 		strings.Repeat("a", 70): strings.Repeat("a", 64),
 		strings.Repeat("b", 64): strings.Repeat("b", 64),
+		"讀檔_1":                  "___1",
+		"\xff\xfe":              "__",
+		// The cut at 64 bytes leaves two of the three bytes of 讀.
+		strings.Repeat("c", 62) + "讀1": strings.Repeat("c", 62) + "__",
+		strings.Repeat("讀", 30):        strings.Repeat("_", 21+1),
 	} {
-		if got := ToolID(in); got != want {
+		got := ToolID(in)
+		if got != want {
 			t.Errorf("ToolID(%q) = %q, want %q", in, got, want)
+		}
+		if !acceptedToolID.MatchString(got) {
+			t.Errorf("ToolID(%q) = %q, which the API rejects", in, got)
 		}
 	}
 	valid := "toolu_01A09q90qw90lq917835lq9-0123456789"
