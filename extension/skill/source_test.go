@@ -91,33 +91,6 @@ func TestFS(t *testing.T) {
 	}
 }
 
-func TestFSParse(t *testing.T) {
-	fsys := fstest.MapFS{
-		"a/SKILL.md": {Data: []byte("A skill\nbody")},
-		"b/SKILL.md": {Data: []byte("")},
-		"c/SKILL.md": {Data: []byte("no body")},
-	}
-	// A format without frontmatter: the first line is the description.
-	parse := func(data []byte) (skill.Skill, error) {
-		desc, body, _ := strings.Cut(string(data), "\n")
-		switch {
-		case desc == "":
-			return skill.Skill{}, errors.New("empty")
-		case body == "":
-			return skill.Skill{Description: desc}, nil
-		}
-		return skill.Skill{Description: desc, Body: skill.Text(body)}, nil
-	}
-	got, err := skill.FS{FS: fsys, Parse: parse}.Load(t.Context())
-	if len(got) != 1 || got[0].Name != "a" || got[0].Description != "A skill" || text(t, got[0]) != "body" {
-		t.Fatalf("got = %+v", got)
-	}
-	if err == nil || !strings.Contains(err.Error(), "b/SKILL.md: empty") ||
-		!strings.Contains(err.Error(), "c/SKILL.md: no body") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestLoad(t *testing.T) {
 	write := func(path, content string) {
 		t.Helper()

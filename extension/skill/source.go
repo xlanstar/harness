@@ -91,9 +91,6 @@ type FS struct {
 	// with its directory. Leave it empty when those tools cannot reach FS;
 	// the model then reads the skill's files through the skill tool only.
 	Mount string
-	// Parse parses a SKILL.md; nil means [Parse]. The Body it returns is
-	// given the skill's files unless it already implements FileReader.
-	Parse func(data []byte) (Skill, error)
 }
 
 var _ Source = FS{}
@@ -184,17 +181,13 @@ func isSkippedDir(name string) bool {
 // readSkill reads the skill in dir; isSkill is false when dir holds no
 // SKILL.md.
 func (f FS) readSkill(root, dir string) (sk Skill, isSkill bool, err error) {
-	parse := f.Parse
-	if parse == nil {
-		parse = Parse
-	}
 	file := path.Join(dir, FileName)
 	data, err := fs.ReadFile(f.FS, file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Skill{}, false, nil
 	}
 	if err == nil {
-		sk, err = parse(data)
+		sk, err = Parse(data)
 	}
 	if err == nil {
 		err = f.complete(&sk, root, dir)
@@ -205,12 +198,9 @@ func (f FS) readSkill(root, dir string) (sk Skill, isSkill bool, err error) {
 	return sk, true, nil
 }
 
-// complete fills in what parsing the SKILL.md in dir left empty (Name and
-// Dir) and gives the body the skill's files.
+// complete adds what the SKILL.md in dir does not hold: Dir, the files of
+// the body, and Name when it is missing.
 func (f FS) complete(sk *Skill, root, dir string) error {
-	if sk.Body == nil {
-		return errors.New("no body")
-	}
 	rel := "."
 	if dir != root {
 		rel = strings.TrimPrefix(dir, strings.TrimSuffix(root, "/")+"/")
@@ -218,7 +208,7 @@ func (f FS) complete(sk *Skill, root, dir string) error {
 			rel = dir
 		}
 	}
-	if sk.Dir == "" && f.Mount != "" {
+	if f.Mount != "" {
 		sk.Dir = filepath.Join(f.Mount, filepath.FromSlash(rel))
 	}
 	if sk.Name == "" {
@@ -230,13 +220,11 @@ func (f FS) complete(sk *Skill, root, dir string) error {
 			return errors.New("no name")
 		}
 	}
-	if _, ok := sk.Body.(FileReader); !ok {
-		files, err := fs.Sub(f.FS, dir)
-		if err != nil {
-			return err
-		}
-		sk.Body = &fsBody{Body: sk.Body, files: files}
+	files, err := fs.Sub(f.FS, dir)
+	if err != nil {
+		return err
 	}
+	sk.Body = &fsBody{Body: sk.Body, files: files}
 	return nil
 }
 

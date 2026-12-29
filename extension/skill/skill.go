@@ -30,7 +30,7 @@
 //	sess, err := session.Open(ctx, store, head, assistant{}, skills)
 //
 // [FS] reads the Agent Skills format, a directory holding a SKILL.md with
-// YAML frontmatter, from any fs.FS; set its Parse to read another format.
+// YAML frontmatter, from any fs.FS; another format is a Source of its own.
 // Skills is a plain slice, so it can also be built, filtered or sorted
 // directly.
 //

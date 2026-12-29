@@ -10,8 +10,8 @@ import (
 // Parse parses a SKILL.md: YAML frontmatter between "---" lines, then the
 // instructions, which become a [Text] body. It reads name, description and
 // disable-model-invocation and ignores other keys. Name may be empty ([FS]
-// uses the directory name); a missing description is an error. Wrap it to
-// read more keys or another format, and set it as [FS].Parse.
+// uses the directory name); a missing description is an error. A
+// [Source] of your own can use it for files stored elsewhere.
 //
 // Only the YAML a frontmatter needs is supported: top-level keys with plain,
 // quoted or block (| and >) scalar values.
