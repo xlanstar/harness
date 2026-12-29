@@ -2,7 +2,6 @@ package toolschema
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -14,12 +13,8 @@ func TestObject(t *testing.T) {
 		{name: "spaced object", schema: ` {"type":"object"} `, want: ` {"type":"object"} `},
 		{name: "escaped type", schema: `{"type":"\u006fbject"}`, want: `{"type":"\u006fbject"}`},
 		{name: "exponent", schema: `{"type":"object","maximum":1e300}`, want: `{"type":"object","maximum":1e300}`},
-		{name: "number beyond float64", schema: `{"type":"object","maximum":1e400}`, want: `{"type":"object"}`},
-		{
-			name:   "integer beyond float64",
-			schema: `{"type":"object","maximum":` + strings.Repeat("9", 400) + `}`,
-			want:   `{"type":"object"}`,
-		},
+		{name: "number beyond float64", schema: `{"type":"object","maximum":1e400}`, want: `{"type":"object","maximum":1e400}`},
+		{name: "untyped number beyond float64", schema: `{"maximum":1e400}`, want: `{"maximum":1e400,"type":"object"}`},
 		{name: "later type", schema: `{"type":"object","type":"string"}`, want: `{"type":"object"}`},
 		{name: "other case", schema: `{"TYPE":"object"}`, want: `{"TYPE":"object","type":"object"}`},
 		{
@@ -27,6 +22,13 @@ func TestObject(t *testing.T) {
 			schema: `{"properties":{"a":{"type":"string"}}}`,
 			want:   `{"properties":{"a":{"type":"string"}},"type":"object"}`,
 		},
+		{
+			name:   "untyped keeps nested key order",
+			schema: `{"properties":{"b":{"type":"string"},"a":{"type":"integer","minimum":1}}}`,
+			want:   `{"properties":{"b":{"type":"string"},"a":{"type":"integer","minimum":1}},"type":"object"}`,
+		},
+		{name: "null type", schema: `{"type":null}`, want: `{"type":"object"}`},
+		{name: "type list", schema: `{"type":["object","null"]}`, want: `{"type":"object"}`},
 		{name: "null", schema: `null`, want: `{"type":"object"}`},
 		{name: "array", schema: `[{"type":"object"}]`, want: `{"type":"object"}`},
 		{name: "truncated", schema: `{"type":"object"`, want: `{"type":"object"}`},
