@@ -534,7 +534,7 @@ Observer 的事件可能遺失；需要耐久的事件請從 Step 衍生（6.4�
 
 ### 9.9 執行環境
 
-工具只依賴介面，執行環境（本機、容器、SSH）注入到工具的建構子。官方的本機工具每個 package 只定義自己用到的 `Env` 介面；工具不限制路徑或指令，權限交給 Annotations 與 ToolGate。`Env` 可能已執行指令卻失敗時（例如連線在開始後中斷）要 wrap `ErrOutcomeUnknown`。`find`、`grep` 的 `Env` 一次交出整個搜尋，容器或遠端只要跑一次；本機實作是純 Go，不需安裝外部程式，測試不依賴主機。工具描述只談自己：工具可以單獨安裝，點名其他工具會在沒裝時誤導模型；執行環境的限制（例如沙箱沒有網路）由應用程式以 `bash.Tool.Note` 附加在描述後。只實作 `ExecSplit` 的環境以 `bash.Combined` 補上 `Exec`。
+工具只依賴介面，執行環境（本機、容器、SSH）注入到工具的建構子。官方的本機工具每個 package 只定義自己用到的 `Env` 介面；工具不限制路徑或指令，權限交給 Annotations 與 ToolGate。`Env` 可能已執行指令卻失敗時（例如連線在開始後中斷）要 wrap `ErrOutcomeUnknown`。`find`、`grep` 的 `Env` 一次交出整個搜尋，容器或遠端只要跑一次；本機實作是純 Go，不需安裝外部程式，測試不依賴主機。工具描述只談自己：工具可以單獨安裝，點名其他工具會在沒裝時誤導模型；執行環境的限制（例如沙箱沒有網路）由應用程式以 `bash.Tool.Note` 附加在描述後。`bash.Env` 只有一個 `Exec`，分開接收 stdout 與 stderr：分不開兩者的環境全部寫到 stdout，不必為此另立介面；兩個 writer 可能同時被寫入。
 
 ### 9.10 讓 Extension 被擴充
 

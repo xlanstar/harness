@@ -110,7 +110,7 @@ func TestProgress(t *testing.T) {
 // splitter writes "out" to stdout and "err" to stderr from two goroutines.
 type splitter struct{}
 
-func (splitter) ExecSplit(_ context.Context, _ string, stdout, stderr io.Writer) (int, error) {
+func (splitter) Exec(_ context.Context, _ string, stdout, stderr io.Writer) (int, error) {
 	var wg sync.WaitGroup
 	for _, w := range []struct {
 		to   io.Writer
@@ -126,24 +126,17 @@ func (splitter) ExecSplit(_ context.Context, _ string, stdout, stderr io.Writer)
 	return 0, nil
 }
 
-func TestCombined(t *testing.T) {
-	env := bash.Combined(splitter{})
-	var out strings.Builder
-	if code, err := env.Exec(t.Context(), "x", &out); code != 0 || err != nil {
-		t.Fatalf("Exec = %d, %v", code, err)
-	}
-	if got := out.String(); strings.Count(got, "out\n") != 100 || strings.Count(got, "err\n") != 100 {
-		t.Fatalf("Exec wrote %q, want both streams whole", got)
-	}
-	got, _ := results(t, bash.Tool{Env: env}, Call("1", "bash", `{"command":"x"}`))
-	if text := got["1"].Text(); !strings.Contains(text, "[stderr]\nerr") {
-		t.Fatalf("result = %q, want stderr apart: the tool uses ExecSplit", text)
+func TestTool_concurrentStreams(t *testing.T) {
+	got, _ := results(t, bash.Tool{Env: splitter{}}, Call("1", "bash", `{"command":"x"}`))
+	want := strings.Repeat("out\n", 100) + "[stderr]\n" + strings.TrimSuffix(strings.Repeat("err\n", 100), "\n")
+	if text := got["1"].Text(); text != want {
+		t.Fatalf("result = %q, want both streams whole", text)
 	}
 }
 
 func TestNote(t *testing.T) {
 	const note = "Commands run in a sandbox without network access."
-	_, tools := results(t, bash.Tool{Env: bash.Combined(splitter{}), Note: note}, Call("1", "bash", `{"command":"x"}`))
+	_, tools := results(t, bash.Tool{Env: splitter{}, Note: note}, Call("1", "bash", `{"command":"x"}`))
 	if desc := tools[0].Description; !strings.HasSuffix(desc, "programs.\n\n"+note) {
 		t.Fatalf("description = %q, want the note as its last paragraph", desc)
 	}

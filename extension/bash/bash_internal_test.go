@@ -129,19 +129,23 @@ func TestBash(t *testing.T) {
 	})
 }
 
-// fakeEnv writes out to the combined output and returns code and err.
+// fakeEnv writes out and errOut to stdout and stderr, and returns code and
+// err.
 type fakeEnv struct {
-	out  string
-	code int
-	err  error
+	out, errOut string
+	code        int
+	err         error
 }
 
-func (f fakeEnv) Exec(_ context.Context, _ string, w io.Writer) (int, error) {
-	_, _ = io.WriteString(w, f.out)
+func (f fakeEnv) Exec(_ context.Context, _ string, stdout, stderr io.Writer) (int, error) {
+	_, _ = io.WriteString(stdout, f.out)
+	_, _ = io.WriteString(stderr, f.errOut)
 	return f.code, f.err
 }
 
 func TestEnv(t *testing.T) {
+	const redirect = " Earlier output was dropped; redirect the output to a file and read it to see everything.]"
+	longOut := strings.Repeat("x\n", MaxLines+5)
 	tests := []struct {
 		name        string
 		env         fakeEnv
@@ -150,6 +154,15 @@ func TestEnv(t *testing.T) {
 		isAmbiguous bool
 	}{
 		{name: "combined output", env: fakeEnv{out: "out\nerr\n"}, text: "out\nerr"},
+		{name: "streams apart", env: fakeEnv{out: "out\n", errOut: "err\n"}, text: "out\n[stderr]\nerr"},
+		{
+			name: "long combined output does not name a stream", env: fakeEnv{out: longOut},
+			text: strings.Repeat("x\n", MaxLines) + "\n[Showing lines 6-2005 of 2005." + redirect,
+		},
+		{
+			name: "long stdout next to stderr", env: fakeEnv{out: longOut, errOut: "err\n"},
+			text: strings.Repeat("x\n", MaxLines-1) + "[stderr]\nerr\n\n[Showing stdout lines 7-2005 of 2005." + redirect,
+		},
 		{
 			name: "did not run", env: fakeEnv{err: errors.New("no container")},
 			text: "Command failed: no container", isError: true,

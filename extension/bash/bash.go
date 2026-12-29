@@ -5,10 +5,9 @@
 //	session.Open(ctx, store, "", bash.Tool{Dir: root, Timeout: 2 * time.Minute}, ...)
 //
 // Stderr follows stdout under a "[stderr]" line when the Env keeps them
-// apart (the local one does; Combined makes an Env of an ExecSplitter that
-// does). While a command runs, the tool reports the same bounded view of its
-// output with agent.Progress. Note tells the model about the environment,
-// for example a sandbox's limits.
+// apart (the local one does). While a command runs, the tool reports the
+// same bounded view of its output with agent.Progress. Note tells the model
+// about the environment, for example a sandbox's limits.
 //
 // The tool does not confine commands: they can do anything the user running
 // the agent can. It is annotated Destructive and OpenWorld, so a ToolGate
@@ -25,7 +24,6 @@ import (
 	"math"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/xlanstar/harness/agent"
@@ -44,7 +42,11 @@ const (
 // Env is where commands run. Implement it to run them in a container or
 // over SSH.
 type Env interface {
-	// Exec runs a shell command and writes its stdout and stderr to out.
+	// Exec runs a shell command and writes its output to stdout and
+	// stderr. An environment that cannot tell the streams apart writes
+	// everything to stdout. The two writers may be written concurrently
+	// with each other.
+	//
 	// A command that runs and fails is not an error: Exec returns its exit
 	// status (128+n when killed by signal n). When ctx is done the command
 	// and its children are killed and Exec returns promptly.
@@ -53,46 +55,7 @@ type Env interface {
 	// agent.ErrOutcomeUnknown: then the command may have run (for example
 	// the connection to a container broke after it started), and the
 	// result is ambiguous (see agent.IsAmbiguous).
-	Exec(ctx context.Context, command string, out io.Writer) (exitCode int, err error)
-}
-
-// SplitEnv is an Env that keeps stdout and stderr apart. The tool uses
-// ExecSplit when its Env implements it. Combined makes one of an
-// ExecSplitter.
-type SplitEnv interface {
-	Env
-	ExecSplitter
-}
-
-// ExecSplitter runs commands with stdout and stderr apart: a SplitEnv
-// without Exec.
-type ExecSplitter interface {
-	// ExecSplit is Exec with stdout and stderr written to separate
-	// writers, possibly concurrently.
-	ExecSplit(ctx context.Context, command string, stdout, stderr io.Writer) (exitCode int, err error)
-}
-
-// Combined returns the SplitEnv of e: the tool calls e.ExecSplit, and its
-// Exec runs e.ExecSplit with both streams written to out, one write at a
-// time.
-func Combined(e ExecSplitter) SplitEnv { return combined{ExecSplitter: e} }
-
-type combined struct{ ExecSplitter }
-
-func (c combined) Exec(ctx context.Context, command string, out io.Writer) (int, error) {
-	w := &lockedWriter{w: out} // ExecSplit may write both streams at once
-	return c.ExecSplit(ctx, command, w, w)
-}
-
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
-}
-
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
+	Exec(ctx context.Context, command string, stdout, stderr io.Writer) (exitCode int, err error)
 }
 
 // Tool is an Extension that adds the bash tool.
@@ -184,14 +147,7 @@ type local struct {
 	environ    []string
 }
 
-var _ SplitEnv = local{}
-
-func (l local) Exec(ctx context.Context, command string, out io.Writer) (int, error) {
-	// The same writer: os/exec uses one pipe, which keeps the order.
-	return l.ExecSplit(ctx, command, out, out)
-}
-
-func (l local) ExecSplit(ctx context.Context, command string, stdout, stderr io.Writer) (int, error) {
+func (l local) Exec(ctx context.Context, command string, stdout, stderr io.Writer) (int, error) {
 	dir, err := workdir.Resolve(l.dir, ".")
 	if err != nil {
 		return 0, err
@@ -236,8 +192,8 @@ type args struct {
 // Output is the Result.Data of a call, for programs. Output and Stderr are
 // the ends the model sees, without notes.
 type Output struct {
-	Output    string `json:"output"`           // stdout, with stderr when the Env does not split them
-	Stderr    string `json:"stderr,omitempty"` // stderr, when the Env splits them
+	Output    string `json:"output"`           // stdout, with stderr when the Env cannot tell them apart
+	Stderr    string `json:"stderr,omitempty"` // stderr, when the Env keeps it apart
 	Truncated bool   `json:"truncated"`
 	ExitCode  int    `json:"exitCode"`
 }
@@ -263,7 +219,9 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 				agent.Progress(ctx, agent.TextResult(text))
 			}
 		}}
-		code, err := out.exec(runCtx, env, in.Command, live.notify)
+		code, err := env.Exec(runCtx, in.Command,
+			&notifyWriter{w: out.stdout, notify: live.notify},
+			&notifyWriter{w: out.stderr, notify: live.notify})
 		live.stop() // the result replaces the last snapshot
 
 		v := out.view()
@@ -286,42 +244,33 @@ func run(env Env, t Tool) tool.Func[args, agent.Result] {
 	}
 }
 
-// output collects the output of a command in bounded memory. stderr is nil
-// when the Env does not split it from stdout.
+// output collects the output of a command in bounded memory.
 type output struct {
 	stdout, stderr *tail
+	// isSplit says that the Env is known to keep stderr apart. Of another
+	// Env without stderr output, stdout may hold both streams, so notes do
+	// not call it stdout.
+	isSplit bool
 }
 
 func newOutput(env Env) *output {
-	o := &output{stdout: &tail{max: MaxBytes}}
-	if _, ok := env.(SplitEnv); ok {
-		o.stderr = &tail{max: MaxBytes}
-	}
-	return o
-}
-
-func (o *output) exec(ctx context.Context, env Env, command string, onWrite func()) (int, error) {
-	stdout := &notifyWriter{w: o.stdout, notify: onWrite}
-	if o.stderr == nil {
-		return env.Exec(ctx, command, stdout)
-	}
-	stderr := &notifyWriter{w: o.stderr, notify: onWrite}
-	return env.(SplitEnv).ExecSplit(ctx, command, stdout, stderr)
+	_, isLocal := env.(local)
+	return &output{stdout: &tail{max: MaxBytes}, stderr: &tail{max: MaxBytes}, isSplit: isLocal}
 }
 
 // view returns the end of the output within MaxBytes and MaxLines. When
 // both streams are long, each gets half; one that needs less leaves the
 // rest to the other.
 func (o *output) view() view {
-	if o.stderr == nil {
-		body, shown := o.stdout.text("", window{bytes: MaxBytes, lines: MaxLines})
-		return view{stdout: body, note: droppedNote(shown)}
-	}
 	out, errs := o.stdout.size(), o.stderr.size()
+	stdoutName := "stdout "
+	if !o.isSplit && errs.bytes == 0 {
+		stdoutName = ""
+	}
 	var outWin, errWin window
 	outWin.bytes, errWin.bytes = share(out.bytes, errs.bytes, MaxBytes)
 	outWin.lines, errWin.lines = share(out.lines, errs.lines, MaxLines)
-	stdout, outShown := o.stdout.text("stdout ", outWin)
+	stdout, outShown := o.stdout.text(stdoutName, outWin)
 	stderr, errShown := o.stderr.text("stderr ", errWin)
 	return view{stdout: stdout, stderr: stderr, note: droppedNote(outShown, errShown)}
 }
