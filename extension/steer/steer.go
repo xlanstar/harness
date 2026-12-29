@@ -63,46 +63,11 @@
 //		...
 //	}
 //
-// An application that drives its sessions itself and ends a driver once
-// the messages are answered races with Push: a message pushed just after
-// the last Run looked would wait for a Run nobody starts. SealIfEmpty ends
-// the Queue only when nothing waits, in one step; Push then returns
-// ErrSealed, and PushReopen adds the message and reopens the Queue in one
-// step, telling exactly one pusher to start the next driver. Seal the
-// Queue right after creating it, so that the first message starts a
-// driver:
-//
-//	q := &steer.Queue{}
-//	q.Seal()
-//
-//	// Anywhere, any goroutine:
-//	if startDriver, err := q.PushReopen(m); err == nil && startDriver {
-//		go driveUntilAnswered(q, sess)
-//	}
-//
-//	// driveUntilAnswered:
-//	for {
-//		isStopped := false // suspended, aborted or failed: another Run would not answer
-//		for ev, err := range steer.Drive(ctx, q, sess, ack) {
-//			show(ev, err)
-//			switch {
-//			case err != nil, ev.Reason == session.ReasonSuspended,
-//				ev.Reason == session.ReasonAborted, ev.Reason == session.ReasonError:
-//				isStopped = true
-//			}
-//		}
-//		if isStopped {
-//			q.Seal() // the next PushReopen starts a driver; the messages left wait for it
-//			return
-//		}
-//		if q.SealIfEmpty() {
-//			return
-//		}
-//	}
-//
-// A driver started for another reason (a Resume, messages Restore put
-// back) calls Reopen first and runs only if it reports the Queue was
-// sealed: otherwise a driver is running already. Runs does all of this.
+// An interactive program keeps its driver for as long as it runs, waiting
+// on Ready as above. A driver that ends once the messages are answered
+// races with Push: a message pushed just after the last Run looked would
+// wait for a Run nobody starts. Use Runs then, which checks and ends in one
+// step.
 //
 // To stop a run from another process, WatchAbort polls the application
 // (for example a flag in a database) and cancels the ctx of Run or Drive
@@ -135,9 +100,9 @@ var (
 	// ErrNotPending is returned by Edit for a message that is not waiting
 	// in the Queue: unknown, withdrawn, or already handed to the session.
 	ErrNotPending = errors.New("steer: message is not pending")
-	// ErrSealed is returned by Push while the Queue is sealed (Seal,
-	// SealIfEmpty): no Run will take the message. PushReopen adds it and
-	// reports whether to start a driver.
+	// ErrSealed is returned by Push on the Queue of a Runs while no run
+	// takes messages: one is opening or ending, or none is in progress.
+	// Runs.Push waits or starts a run instead.
 	ErrSealed = errors.New("steer: queue is sealed")
 )
 
@@ -169,7 +134,7 @@ type Queue struct {
 	pending  []Message // waiting, in arrival order
 	inflight []Message // returned by a hook, not yet seen on the Path
 	ready    chan struct{}
-	isSealed bool
+	isSealed bool // Push is refused; only Runs seals
 }
 
 // Journal keeps the messages of a Queue durable, for example as rows of a
@@ -221,7 +186,8 @@ func (q *Queue) Install(b *session.Builder) error {
 }
 
 // Push adds a message. A message whose ID is already waiting or being
-// delivered is ignored. It returns ErrSealed while the Queue is sealed.
+// delivered is ignored. On the Queue of a Runs it returns ErrSealed while no
+// run takes messages; use Runs.Push there.
 func (q *Queue) Push(m Message) error {
 	m, err := normalize(m)
 	if err != nil {
@@ -233,26 +199,6 @@ func (q *Queue) Push(m Message) error {
 		return ErrSealed
 	}
 	return q.addLocked(m)
-}
-
-// PushReopen adds a message as Push does, and reopens a sealed Queue in
-// the same step. It reports whether the Queue was sealed: of concurrent
-// callers, exactly one gets true, and starts the driver that answers the
-// message; the others' messages wait for that driver. On error the Queue
-// stays as it was.
-func (q *Queue) PushReopen(m Message) (wasSealed bool, err error) {
-	m, err = normalize(m)
-	if err != nil {
-		return false, err
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if err := q.addLocked(m); err != nil {
-		return false, err
-	}
-	wasSealed = q.isSealed
-	q.isSealed = false
-	return wasSealed, nil
 }
 
 func (q *Queue) addLocked(m Message) error {
@@ -273,7 +219,7 @@ func (q *Queue) addLocked(m Message) error {
 // messages in the given order: the order the Journal recorded them in. It
 // does not record them again, and skips those whose ID is already waiting
 // or being delivered. A message that is not valid fails Restore, which
-// then adds none of them. A sealed Queue takes them too.
+// then adds none of them.
 func (q *Queue) Restore(msgs []Message) error {
 	normalized := make([]Message, len(msgs))
 	for i, m := range msgs {
@@ -295,13 +241,11 @@ func (q *Queue) Restore(msgs []Message) error {
 	return nil
 }
 
-// SealIfEmpty seals the Queue if no message waits, and reports whether it
-// did: one step, so no Push falls between the check and the seal. A driver
-// calls it to decide between ending and running again: true, end (Push
-// returns ErrSealed from then on); false, messages wait for another Run.
-// Messages a hook already handed to the session do not count: the
-// conversation has them.
-func (q *Queue) SealIfEmpty() bool {
+// sealIfEmpty seals the Queue if no message waits, and reports whether it
+// did: one step, so no Push falls between the check and the seal. Messages
+// a hook already handed to the session do not count: the conversation has
+// them.
+func (q *Queue) sealIfEmpty() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.pending) > 0 {
@@ -311,27 +255,19 @@ func (q *Queue) SealIfEmpty() bool {
 	return true
 }
 
-// Seal makes Push return ErrSealed, whether messages wait or not, for
-// example while the application stops a Run; the waiting messages stay
-// (Clear removes them).
-func (q *Queue) Seal() {
+// seal makes Push return ErrSealed, whether messages wait or not; the
+// waiting messages stay.
+func (q *Queue) seal() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.isSealed = true
 }
 
-// Reopen lets Push add messages again after a seal, and reports whether
-// the Queue was sealed: of concurrent callers (PushReopen included),
-// exactly one gets true, so only one of them starts a driver. A driver the
-// application starts for another reason (a Resume, messages Restore put
-// back) calls it first, and leaves the messages to the driver already
-// running when it gets false.
-func (q *Queue) Reopen() (wasSealed bool) {
+// reopen lets Push add messages again after a seal.
+func (q *Queue) reopen() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	wasSealed = q.isSealed
 	q.isSealed = false
-	return wasSealed
 }
 
 func (q *Queue) isSealedNow() bool {

@@ -548,7 +548,7 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 - **`extension/validate`**（截斷、空回覆）：**寫入順序是為了恢復**。提醒先寫：它投影成 user 訊息，恢復時 Kernel 直接呼叫模型（6.1）；漏掉的 `EditContext` 由 `BeforeRun` 補上，內容定址讓 Path 與不中斷時相同。若先寫 `EditContext`，Path 停在沒有 tool call 的 assistant 之後，恢復即結束 Turn。
   - 不經 session 時，turn executor 在 `AfterIteration` 以它 context 的訊息（以這次的回覆結尾）呼叫 `Reply.Decide`：`OmitReply` 時把回覆移出 context，有 `Prompt` 就原文加成 user 訊息，再回傳 `Decision.Control`。計數只看訊息：提醒以全文相同的 user 訊息辨認，空回覆要已移出，所以以同樣的紀錄重建 Turn 得到同樣的決定；session 的 `Install` 把同一個 `Decision` 對應成原本的 Command。截斷的處理不另立選項：`MaxContinues` 已經選擇，預設 0 就是直接以 `ReasonLength` 結束；把截斷當成失敗的上游，由 executor 把 `End` 的 Reason 對應成失敗。
 - **`extension/steer`**：`Do(Send{ModeSteer | ModeFollowUp})` 送出後就無法撤回；Queue 把訊息留在自己手上，送出前都能撤回，由 hook 在安全點回傳，語意與 Kernel 的 Steer / FollowUp 相同。Queue 只在記憶體，Session 由應用程式傳入、Extension 不持有。`Drive` 重複 Flush 與 Run，直到 Run 結束後沒有等待的訊息；Run 以暫停、中止或模型錯誤結束時停下，因為再跑一次 Run 也答不了留下的訊息，只會空轉。
-  - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。`SealIfEmpty` 在同一個鎖內檢查並封住 Queue，之後 `Push` 回傳 `ErrSealed`；`PushReopen` 在同一個鎖內加入訊息並解封，回報解封前是否封住，同時送來的訊息只有一個得到 true、由它開始下一個驅動者。`Reopen` 同樣回報，給因其他原因（`Resume`、`Restore` 放回的訊息）開始的驅動者：得到 false 表示已有驅動者在跑。Queue 建立後就先封住，第一則訊息才會開始驅動者。伺服器用 `steer.Runs`（9.13），它把這些都做了。
+  - **結束與 `Push` 的競爭**：驅動者決定「結束還是再跑一次」時，剛好送來的訊息會停在沒有人會跑的 Queue 裡。互動程式的驅動者不結束：`Drive` 回傳後等 `Ready`。會結束的驅動者（伺服器）用 `steer.Runs`（9.13）：檢查與封住 Queue 在同一個鎖內，之後直接對那個 Queue `Push` 回傳 `ErrSealed`。封印不公開：正確使用它就是重寫一個 Runs，而對 Runs 的 Queue 呼叫會破壞它的判斷。
   - **耐久**：選用的 `Journal` 依序記錄每個變動（加入、修改、移除），重啟後以 `Restore` 依加入順序放回，所以 Journal 要保存順序（例如序號欄位）。它在 Queue 的鎖內呼叫，安全點的 hook 等著同一個鎖，所以 `Add` 應是本機的附加寫入（WAL、同一個資料庫的 outbox），不是網路往返。訊息從加入一直保留到出現在對話中為止，重送的訊息以 Send ID 去重，不會寫入兩次。它只讓訊息耐久，不讓多個 process 共用同一個 Queue：在某個 instance 送出的訊息只經由那個 instance 的 Queue 進入 Run。
   - **跨 process 中止**：取消只透過 `ctx`（第 5 章不變量 3），Kernel 也不為此開 goroutine。`WatchAbort` 在 Kernel 外定期詢問應用程式（例如讀資料庫裡另一個 instance 設的旗標），要中止時以 `session.AbortError` 取消傳給 `Run` 或 `Drive` 的 ctx，結果與 `Abort` 相同。
 
@@ -561,12 +561,12 @@ Extension 自己 export Go interface，其他套件實作它就能擴充，不�
 服務多個對話的應用程式（例如 HTTP 伺服器）都要同一套東西：每個對話同一時間一個 Run、一個 goroutine 以 `Drive` 驅動、一個 `live.Hub` 讓 client 跟上，執行中送來的訊息排進那個 Run，沒有 Run 就開始一個，加上停止、關閉與逾時。這些在每個應用程式手寫一次，都會遇到同樣的競爭（結束與送訊息、停止與開始），所以 `steer.Runs[K]` 在 Kernel 外提供它；Kernel 仍只在並行執行工具時開 goroutine、不持有 Session 的生命週期（第 10 章）。
 
 - **一個 key 一個 Run**：`Push` 在 Run 接受訊息時排進它的 Queue；Run 正在開啟或結束時等它；沒有 Run 時開始一個，訊息以閒置的 `Send` 寫入（有 call 等待 `Resume` 時回傳 `ErrPending`，與 `Do` 相同）。登記在鎖內完成、`Open` 在鎖外，所以同時送來的訊息只開始一個 Run，其餘排進它。`Start` 以應用程式給的輸入（`Resume`、`Checkout` 後的 `Send`）開始 Run，Run 接受訊息時回傳 `ErrRunning`。
-- **接不接受訊息就是 Queue 的封印**：Run 開啟中、結束中與 Run 之間 Queue 都封住；結束的判斷用 `SealIfEmpty`，與 `Push` 在同一個鎖內，不會留下沒人跑的訊息。
+- **接不接受訊息就是 Queue 的封印**：Run 開啟中、結束中與 Run 之間 Queue 都封住；「沒有等待的訊息就封住」與 `Push` 在同一個鎖內，不會留下沒人跑的訊息。
 - **Queue 跨 Run 保留**：Run 暫停時留下的訊息等下一個 Run（`Resume` 之後才送得進去），只屬於留下時的分支：下一個 Run 開在別的 head 時丟棄，應用程式換分支時以 `Drop` 丟棄。中止、模型錯誤與失敗的 Run 丟棄留下的訊息：它們是送給被中斷的那次工作的，留到之後的 Run 會在使用者沒預期的時候進入對話。
 - **應用程式的事交給 hook**：`Open` 開 Session（同時取得跨 instance 的 lease，例如資料庫的租約；失敗就不開始），`Ended` 在下一個 Run 能開始之前釋放它，選用的 `WatchAbort` 讓另一個 instance 停止 Run，`MaxDuration` 以 `AbortError` 中止過長的 Run。`Stop` 中止並等它結束，`Close` 拒絕新的 Run、中止全部並等待。`Open` 與輸入的 ctx 也隨 Run 的停止取消，所以等待 lease 的 `Open` 不會拖住 `Stop`、`Close`。應用程式每個 Run 的狀態以 `*Run` 為 key：`Ended` 收到 `*Run`，而 `Current` 可能在新 Run 的 `Open` 完成前就回傳它。
 - **開始失敗也結束 Run**：`Open` 或輸入失敗（例如有 call 等待 `Resume` 時的 `ErrPending`）、甚至 panic 時，Run 一樣解除登記、關閉 Hub，否則這個 key 會一直被佔住；panic 與 Tool、Compact 的一樣轉成錯誤，由 `Push`、`Start` 回傳。
 - **Hub 的結束事件**是最後一個 `EventDone`，或 Reason 為 `steer.ReasonFailed`、帶錯誤的 `EventDone`（`Drive` 回報的失敗，例如 `*StoreError`，或 `Open`、輸入的錯誤），應用程式依它的 Reason 與 `Err` 對應自己的結果；已在開啟時訂閱的 client 因此看得到開始失敗。開始時失敗的 Run 不丟棄等待的訊息：Session 沒有跑，訊息仍屬於原本的分支。
-- **Queue 由 Runs 擁有**：封印是 Runs 判斷「有沒有 Run 接受訊息」的依據，應用程式只能經由 `Push` 送訊息、列出、修改與撤回，不能 `Seal`、`Reopen`、`PushReopen`、`Flush`。Runs 建立的 Queue 沒有 `Journal`，`Open` 也不能 `Restore`：分支檢查會把放回的訊息當成別的分支留下的而丟棄，而清除在 Runs 的全域鎖內進行，慢的 Journal 會拖住所有對話。
+- **Queue 由 Runs 擁有**：封印是 Runs 判斷「有沒有 Run 接受訊息」的依據，所以不公開；應用程式只能經由 `Runs.Push` 送訊息、列出、修改與撤回，不能 `Flush`。Runs 建立的 Queue 沒有 `Journal`，`Open` 也不能 `Restore`：分支檢查會把放回的訊息當成別的分支留下的而丟棄，而清除在 Runs 的全域鎖內進行，慢的 Journal 會拖住所有對話。
 - 不做：保存 Head（目前位置仍由應用程式保存，第 10 章）、跨 instance 共用 Queue（9.11）、Runs 的訊息耐久（Journal）。
 
 ---

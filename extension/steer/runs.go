@@ -117,8 +117,8 @@ type Run struct {
 
 // Queue returns the Queue of the run's session, for Open to install. Push
 // messages with Runs.Push, which waits for an ending run; list, edit and
-// withdraw them here. Runs owns its seal and its messages' delivery: do
-// not call Seal, SealIfEmpty, Reopen, PushReopen, Flush or Restore on it.
+// withdraw them here. Runs owns its messages' delivery: do not call Flush
+// or Restore on it.
 func (r *Run) Queue() *Queue { return r.queue }
 
 // Hub returns the Hub that clients following the run subscribe to. It is
@@ -291,7 +291,7 @@ func (rs *Runs[K]) start(
 	}
 	rs.mu.Lock()
 	if runCtx.Err() == nil { // Stop seals the queue for good
-		c.queue.Reopen()
+		c.queue.reopen()
 	}
 	rs.mu.Unlock()
 	go rs.drive(runCtx, key, c, run, sess)
@@ -357,15 +357,15 @@ func (rs *Runs[K]) isOver(c *conversation, final agent.Event, head string) bool 
 	defer rs.mu.Unlock()
 	switch final.Reason {
 	case session.ReasonSuspended: // the messages wait for the next run, on this branch
-		c.queue.Seal()
+		c.queue.seal()
 		c.head = head
 		return true
 	case session.ReasonAborted, session.ReasonError, ReasonFailed:
-		c.queue.Seal()
+		c.queue.seal()
 		c.queue.Clear()
 		return true
 	}
-	return c.queue.SealIfEmpty()
+	return c.queue.sealIfEmpty()
 }
 
 // end unregisters run, after Ended if isOpened, then closes its Hub with
@@ -404,7 +404,7 @@ func (rs *Runs[K]) Current(key K) *Run {
 // Queue returns the Queue of key's messages: its run's, or the one holding
 // the messages a suspended run left; nil without either. List, edit and
 // withdraw messages with it; push them with Push. As with Run.Queue, do not
-// seal, reopen, flush or restore it.
+// flush or restore it.
 func (rs *Runs[K]) Queue(key K) *Queue {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -440,7 +440,7 @@ func (rs *Runs[K]) Stop(ctx context.Context, key K, reason string) error {
 		rs.mu.Unlock()
 		return nil
 	}
-	c.queue.Seal()
+	c.queue.seal()
 	c.queue.Clear()
 	run := c.run
 	if run == nil {
