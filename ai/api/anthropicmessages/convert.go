@@ -14,6 +14,7 @@ import (
 	"github.com/xlanstar/harness/ai"
 	"github.com/xlanstar/harness/ai/api/cache"
 	"github.com/xlanstar/harness/ai/internal/claude"
+	"github.com/xlanstar/harness/ai/internal/toolschema"
 	"github.com/xlanstar/harness/ai/internal/transcript"
 )
 
@@ -324,7 +325,7 @@ func toolParams(decls []ai.ToolDecl, names toolNames) []sdk.ToolUnionParam {
 	for _, t := range decls {
 		tool := &sdk.ToolParam{
 			Name:        names.wire(t.Name),
-			InputSchema: param.Override[sdk.ToolInputSchemaParam](objectSchema(t.Schema)),
+			InputSchema: param.Override[sdk.ToolInputSchemaParam](toolschema.Object(t.Schema)),
 			// Stream the arguments as they are generated rather than after
 			// the whole call, which matters for calls that carry documents.
 			EagerInputStreaming: sdk.Bool(true),
@@ -335,59 +336,6 @@ func toolParams(decls []ai.ToolDecl, names toolNames) []sdk.ToolUnionParam {
 		out = append(out, sdk.ToolUnionParam{OfTool: tool})
 	}
 	return out
-}
-
-// objectSchema returns raw as a tool input schema. The API requires a
-// top-level "type":"object", which schemas from other sources (MCP) may
-// omit; raw is passed through unchanged when it is already well formed.
-func objectSchema(raw json.RawMessage) json.RawMessage {
-	if isObjectSchema(raw) {
-		return raw
-	}
-	var schema map[string]any
-	if json.Unmarshal(raw, &schema) != nil || schema == nil {
-		return json.RawMessage(`{"type":"object"}`)
-	}
-	if schema["type"] == "object" {
-		return raw
-	}
-	schema["type"] = "object"
-	b, err := json.Marshal(schema)
-	if err != nil {
-		return json.RawMessage(`{"type":"object"}`)
-	}
-	return b
-}
-
-// isObjectSchema reports whether raw is a JSON object whose "type" is
-// "object" and which decoding into a map[string]any accepts, without that
-// decoding, which every request would repeat for every tool.
-func isObjectSchema(raw []byte) bool {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(raw, &top) != nil || string(top["type"]) != `"object"` {
-		return false
-	}
-	return !mayOverflowFloat64(raw)
-}
-
-// mayOverflowFloat64 reports whether raw may hold a number beyond float64,
-// which decoding into any rejects. Only an exponent or 309 integer digits
-// write one; digits in strings may report one that is not there.
-func mayOverflowFloat64(raw []byte) bool {
-	var digits int
-	for _, c := range raw {
-		switch {
-		case c >= '0' && c <= '9':
-			if digits++; digits >= 309 {
-				return true
-			}
-			continue
-		case (c == 'e' || c == 'E') && digits > 0:
-			return true
-		}
-		digits = 0
-	}
-	return false
 }
 
 func toolChoice(choice ai.ToolChoice, names toolNames) sdk.ToolChoiceUnionParam {
