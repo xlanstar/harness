@@ -44,10 +44,9 @@ type ExecutorOptions struct {
 	// the called name. Nil disables it: those calls get the "unknown tool"
 	// error result, and FallbackSpec is ignored.
 	//
-	// A registered tool the call may not reach (not active, ExposureDeferred
-	// not enabled, ExposureHidden for a nested call) still gets the
-	// "unknown tool" result: the fallback must not run what Active and
-	// Exposure withhold.
+	// A registered tool the model may not call (not active, or
+	// ExposureDeferred and not enabled) still gets the "unknown tool"
+	// result: the fallback must not run what Active withholds.
 	Fallback ToolFunc
 	// FallbackSpec is Call.Spec of the calls Fallback runs, with Name set to
 	// the called name. Its Schema validates their arguments (empty accepts
@@ -265,7 +264,7 @@ type CommitFunc func(ctx context.Context, f Fact) (string, error)
 type BatchEnv struct {
 	Commit    CommitFunc
 	Emit      func(Event)       // must be safe for concurrent use
-	Active    func(string) bool // registered tools the model may call; nil = all non-hidden
+	Active    func(string) bool // registered tools the model may call; nil = all
 	Iteration int
 	// MaxParallel limits the calls running at once, separately for the batch
 	// and for the nested calls of each call; 0 = unlimited. A call waiting
@@ -335,15 +334,12 @@ func (s *slot) result() Result {
 	return AbortedResult()
 }
 
-// callable looks up the spec of a new call. Active and Exposure only
-// restrict registered tools: the fallback's names are never declared.
+// callable looks up the spec of a new call. Active only restricts
+// registered tools: the fallback's names are never declared.
 func (e *Executor) callable(name string, active func(string) bool) (ToolSpec, bool) {
 	spec, ok := e.specs[name]
 	if !ok {
 		return e.fallbackSpecFor(name)
-	}
-	if spec.Exposure == ExposureHidden {
-		return spec, false
 	}
 	if active != nil && !active(name) {
 		return spec, false

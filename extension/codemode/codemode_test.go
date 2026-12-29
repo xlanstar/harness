@@ -49,10 +49,6 @@ var (
 		ToolSpec: agent.ToolSpec{Name: "fail-now", Description: "Always fails."},
 		Fn:       func(context.Context, json.RawMessage) agent.Result { return agent.ErrorResult("it broke") },
 	}
-	secret = Tool{
-		ToolSpec: agent.ToolSpec{Name: "secret", Exposure: agent.ExposureHidden},
-		Fn:       func(context.Context, json.RawMessage) agent.Result { return agent.TextResult("hidden") },
-	}
 	slow = Tool{
 		ToolSpec: agent.ToolSpec{Name: "slow", Exposure: agent.ExposureDeferred},
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
@@ -81,7 +77,7 @@ func runScripts(t *testing.T, extra []session.Extension, scripts ...string) (*se
 	exts := []session.Extension{
 		ext(func(b *session.Builder) error {
 			b.AddModel("m", m)
-			for _, tl := range []agent.Tool{echo(), add, fail, secret, slow} {
+			for _, tl := range []agent.Tool{echo(), add, fail, slow} {
 				b.AddTool(tl)
 			}
 			return nil
@@ -166,7 +162,7 @@ const r = await Promise.allSettled([
   tools.fail_now({}), tools["fail-now"]({}), tools.echo({ text: "forbidden" }), tools.echo({ text: 3 }),
 ]);
 for (const x of r) text(x.status + ": " + x.reason.message);
-text(typeof tools.secret + " " + typeof tools.codemode);
+text(typeof tools.missing + " " + typeof tools.codemode);
 `)
 	got := result(t, sess, 0).Text()
 	for _, w := range []string{
@@ -242,7 +238,7 @@ func TestDiscovery(t *testing.T) {
 text(ALL_TOOLS.map(t => t.name).join(","));
 text(searchTools("add numbers").map(t => t.name).join(","));
 text(describeTool("add").declaration);
-text(String(describeTool("secret")));`)
+text(String(describeTool("missing")));`)
 	got := m.Text()
 	for _, w := range []string{
 		"\necho,add,fail_now,slow\n", "\nadd\n", "add(args: { a: number; b: number; }): Promise<unknown>;", "\nundefined",

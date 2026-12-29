@@ -18,9 +18,9 @@
 // tools.<name>(args) goes through agent.ExecuteTool, so argument validation,
 // every ToolGate and every WrapTool apply exactly as for calls the model
 // makes, and the usage of nested calls is added to the codemode result.
-// Scripts can call every tool that is not ExposureHidden, including
-// ExposureDeferred tools (for example MCP tools kept out of the model's tool
-// list), but not codemode itself. A nested call cannot suspend: a gate that
+// Scripts can call every registered tool, including ExposureDeferred tools
+// (for example MCP tools kept out of the model's tool list), but not
+// codemode itself. A nested call cannot suspend: a gate that
 // would ask for approval blocks it instead.
 //
 // A call resolves to the tool's Result.Data when it has some (tools built

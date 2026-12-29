@@ -239,7 +239,6 @@ func TestExecutor_RunBatch_fallback(t *testing.T) {
 	noop := func(context.Context, json.RawMessage) Result { return TextResult("ok") }
 	tools := []Tool{
 		funcTool{spec: ToolSpec{Name: "inactive"}, fn: noop},
-		funcTool{spec: ToolSpec{Name: "hidden", Exposure: ExposureHidden}, fn: noop},
 		funcTool{spec: ToolSpec{Name: "outer"}, fn: func(ctx context.Context, args json.RawMessage) Result {
 			var in struct{ Call string }
 			_ = json.Unmarshal(args, &in)
@@ -313,13 +312,6 @@ func TestExecutor_RunBatch_fallback(t *testing.T) {
 			events: []string{"tool_done inactive"},
 		},
 		{
-			name:   "hidden registered tool",
-			call:   BatchCall{Call: call("hidden", `{}`)},
-			facts:  "R",
-			result: "unknown tool: hidden",
-			events: []string{"tool_done hidden"},
-		},
-		{
 			name:   "recovered started call with ReplaySafe",
 			replay: ReplaySafe,
 			call:   BatchCall{Call: call("remote", `{"x":1}`), Status: CallStarted, StartedID: "s-old"},
@@ -344,14 +336,6 @@ func TestExecutor_RunBatch_fallback(t *testing.T) {
 			events: []string{"tool_start outer", "tool_start remote", "tool_done remote", "tool_done outer"},
 		},
 		{
-			name:   "nested call to a hidden tool",
-			call:   BatchCall{Call: call("outer", `{"call":"hidden"}`)},
-			facts:  "S R",
-			result: "unknown tool: hidden | callable inactive,outer",
-			trace:  []string{"gate outer/outer", "wrap outer"},
-			events: []string{"tool_start outer", "tool_done hidden", "tool_done outer"},
-		},
-		{
 			name:              "without fallback",
 			isWithoutFallback: true,
 			call:              BatchCall{Call: call("remote", `{"x":1}`)},
@@ -367,7 +351,7 @@ func TestExecutor_RunBatch_fallback(t *testing.T) {
 				FallbackSpec: ToolSpec{
 					Name:     "ignored",
 					Schema:   json.RawMessage(`{"required":["x"]}`),
-					Exposure: ExposureHidden,
+					Exposure: ExposureDeferred,
 					Replay:   tt.replay,
 				},
 			}

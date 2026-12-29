@@ -127,7 +127,7 @@ Claude 訂閱的 token（`sk-ant-oat…`）走 Anthropic API 本身，以 bearer
 - **Gate** 依序執行，判決可以允許、阻擋（成為錯誤結果）、改寫參數（會再驗證一次）或暫停。Model 與 Tool 以 middleware 包住。
 - **Executor 選項**（`NewExecutorWith`；`NewExecutor` 就是不帶選項，行為不變）。兩者都只取代管線中固定的一步，不是新的 hook 點（第 10 章）：
   - `Fallback`（`ToolFunc`）執行**沒有註冊工具的名字**，照常經過驗證、Gate、`ToolStarted`、`WrapTool` 與事件，batch 與巢狀呼叫都是；錯誤文字也由它決定。`Call.Name` 是被呼叫的名字。`Call.Spec` 是 `FallbackSpec`，`Name` 換成這個名字：`Schema` 驗證參數（空的接受任何 JSON），`Annotations`、`Replay`、`Parallel` 是執行策略，恢復時也依這個 `Replay`（6.1）。`Name` 與 `Exposure` 不使用：fallback 不宣告給模型，`CallableTools` 也不列出。型別是 `ToolFunc` 而不是 `Tool`，因為 `Tool.Call` 拿不到被呼叫的名字。
-  - **已註冊、但這個 call 不能呼叫的工具**（不在作用中、`ExposureDeferred` 還沒啟用、巢狀呼叫的 `ExposureHidden`）**不交給 fallback**，仍是 unknown tool 結果。否則模型呼叫被停用的名字，就會落到不知道這些限制的 fallback，繞過 Active 與 Exposure 的限制。
+  - **已註冊、但這個 call 不能呼叫的工具**（不在作用中、`ExposureDeferred` 還沒啟用）**不交給 fallback**，仍是 unknown tool 結果。否則模型呼叫被停用的名字，就會落到不知道這些限制的 fallback，繞過 Active 與 Exposure 的限制。
   - `Validator`（`ArgsValidator`）取代內建的 JSON Schema 子集。batch 與巢狀呼叫、Gate 改寫參數後的再驗證都用它，錯誤成為同樣的 invalid arguments 結果。nil 沿用內建驗證（schema 解碼一次後快取）。並行的巢狀呼叫會同時呼叫它，所以它必須能被同時呼叫。完整 JSON Schema 的 adapter 需要第三方套件，Kernel 不新增依賴；需要時另放在子 package（例如 `agent/tool/jsonschema`，尚未提供）。
 - Kernel 會把 Model、Tool、Gate 的 panic 轉成錯誤（防禦性處理），但這仍然違反合約。服務常把 panic 當成程式錯誤處理（告警、讓 Turn 失敗），所以轉成的錯誤可以辨認，文字與以前相同：
   - Tool（包括巢狀呼叫）的 panic 是在 `Detail` 標記的錯誤結果，`IsPanicked` 判讀，標記方式與理由同下方的結果不明；與 aborted 結果一樣，新寫入的 panic 結果與升級前的 Step ID 不同，恢復不會重寫已記錄的結果。panic 穿過 `WrapTool`，middleware 收不到這個結果；要讓它結束 Turn（而不是交給模型繼續），Extension 在 `AfterIteration` 看到它就回傳 `End`，如同 `extension/uncertain` 處理結果不明（第 8 章）。
@@ -371,7 +371,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 
 ### 7.1 Loadout：指令與工具宣告
 
-- 指令由生效的 section 依註冊順序組成；工具宣告是作用中、且不是 `ExposureHidden` 的工具。
+- 指令由生效的 section 依註冊順序組成；工具宣告是作用中的工具。
 - 第一次呼叫模型時寫入完整的 `Loadout` Step（作為前綴）；之後只在內容變化時寫入**差異**，放在對話尾端。寫入 Path 讓恢復時可重現送出的內容；前綴不變，prompt cache 就不會失效。
 - **工具宣告位在 cache 的最前面**，工具清單一變，整段 cache 都失效。因此：
   - **停用保留宣告**：工具不再作用中（停用，或重新 `Open` 時已不存在）時，宣告留在原位，並在尾端附註它已停用；模型仍呼叫它時回傳 unknown tool 錯誤結果（已不存在的工具沒有註冊，設有 fallback 時交給 fallback，4.3）。重新啟用時同樣只附註。工具清單不變，cache 不失效。
@@ -387,7 +387,7 @@ Tool 或 ToolGate 需要等待外部事件時（使用者回答、人工審批�
 3. 套用 `ContextEdit`：同一個 Target 以最新的為準，原始內容仍留在 Store。
 4. `Custom`、`Config`、`ToolStarted` 等不進 context。
 
-歷史中可能出現目前已不存在的工具：原本的呼叫與結果保留；模型只能呼叫 Loadout 中宣告給它、且未停用的工具，其他名稱（包括 `ExposureHidden`、未啟用的 `ExposureDeferred` 與已停用的工具）一律視為 unknown tool。
+歷史中可能出現目前已不存在的工具：原本的呼叫與結果保留；模型只能呼叫 Loadout 中宣告給它、且未停用的工具，其他名稱（包括未啟用的 `ExposureDeferred` 與已停用的工具）一律視為 unknown tool。
 
 `ContextEdit` 的 Omit 不會破壞 tool call 與 result 的配對：作用在 tool result 上時改為 `[omitted]`，作用在帶 tool call 的 assistant 上時只保留 tool call；沒有 tool call 的 assistant 則整則不投影。
 
@@ -431,7 +431,7 @@ Kernel 提供的是 `Compact`（4.9）、兩個時機（`BeforeModel`，以及 o
 
 **並行**：Gate 永遠依原始順序逐一執行，審批不會同時跳出好幾個。可並行的工具是 `ReadOnly` 的，以及標示 `Parallel` 的（會寫入、但與其他呼叫互不影響）；不要為了並行把工具標成 `ReadOnly`，權限類 Extension 依 Annotations 判斷。同一批工具**全部可並行**才並行執行，否則整批依原始順序逐一執行。有並行上限時，`ToolStarted` 仍依原始順序寫入，但在呼叫真正開始前才寫：排隊中的呼叫在 crash 後是「還沒開始」，不會被誤記為 ambiguous。不論並行或逐一執行、有沒有上限，每個 `ToolStarted` 寫入前都檢查 ctx（有上限時，等名額的期間也看 ctx）：檢查到取消的 call 與之後的 call 都不寫入、不執行，得到 aborted 結果；寫入了 `ToolStarted` 的 call 一定進入 WrapTool，即使之後才取消，Path 上的 `ToolStarted` 才能代表「已開始」（6.1）。這些是 Loop 合約（10.1）。要「先記錄開始、再排隊」見 9.2。
 
-**Exposure**：註冊與宣告分開，可延後啟用。`ExposureDirect` 作用中時宣告；`ExposureDeferred` 啟用後才宣告（會讓 prompt cache 失效，7.1）；`ExposureHidden` 不宣告，也不能被巢狀呼叫。
+**Exposure**：註冊與宣告分開，可延後啟用。`ExposureDirect` 作用中時宣告；`ExposureDeferred` 啟用後才宣告（會讓 prompt cache 失效，7.1），但巢狀呼叫隨時可以呼叫它。沒有「隱藏」：模型與巢狀呼叫都不能呼叫的工具等於沒有註冊，不註冊即可。
 
 **Annotations** 是提示、不經驗證，語意與預設值與 MCP 相同。
 

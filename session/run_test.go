@@ -574,12 +574,10 @@ func TestNestedExecuteTool(t *testing.T) {
 		Fn: func(ctx context.Context, _ json.RawMessage) agent.Result {
 			a := agent.ExecuteTool(ctx, "inner", json.RawMessage(`{"x":"ok"}`))
 			b := agent.ExecuteTool(ctx, "inner", json.RawMessage(`{"x":"bad"}`))
-			c := agent.ExecuteTool(ctx, "hidden", nil)
+			c := agent.ExecuteTool(ctx, "missing", nil)
 			return agent.TextResult(strings.Join([]string{a.Text(), b.Text(), c.Text()}, "|"))
 		},
 	}
-	hidden := Echo("hidden")
-	hidden.ToolSpec.Exposure = agent.ExposureHidden
 	gate := ext(func(b *session.Builder) error {
 		b.ToolGate(func(ctx context.Context, call agent.Call) agent.Verdict {
 			if strings.Contains(string(call.Args), "bad") {
@@ -590,11 +588,11 @@ func TestNestedExecuteTool(t *testing.T) {
 		return nil
 	})
 	m := Script(Calls("", Call("c1", "outer", `{}`)), Reply("ok"))
-	sess := open(t, memstore.New(), model(m), tools(inner, outer, hidden), gate)
+	sess := open(t, memstore.New(), model(m), tools(inner, outer), gate)
 	do(t, sess, send("u", "go"))
 	evs := drain(t, sess)
 	got := sess.State().Messages[3].Text()
-	if got != `inner:{"x":"ok"}:c1/1|blocked|unknown tool: hidden` {
+	if got != `inner:{"x":"ok"}:c1/1|blocked|unknown tool: missing` {
 		t.Fatalf("outer result = %q", got)
 	}
 	if u := sess.State().Usage.Output; u != 7 {
