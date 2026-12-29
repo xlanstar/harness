@@ -213,28 +213,11 @@ func (t Tools) fetch(ctx context.Context, in fetchArgs) (agent.Result, error) {
 	}
 	var detail json.RawMessage
 	if !isRecorded {
-		if detail, err = fetchDetailJSON(in.URL, data); err != nil {
+		if detail, err = json.Marshal(fetchDetail{RequestedURL: in.URL, Page: page}); err != nil {
 			return agent.Result{}, err
 		}
 	}
 	return agent.Result{Content: agent.Text(text), Detail: detail, Data: data}, nil
-}
-
-// fetchDetailJSON returns the JSON of fetchDetail{requestedURL, page},
-// given pageJSON, the JSON of page: the page text, up to MaxBodyBytes, is
-// then escaped once for both Data and Detail. pageJSON is never "{}" (url
-// is not omitempty), so the requested URL is followed by a comma.
-func fetchDetailJSON(requestedURL string, pageJSON []byte) (json.RawMessage, error) {
-	requestedJSON, err := json.Marshal(requestedURL)
-	if err != nil {
-		return nil, err
-	}
-	const prefix = `{"requested":`
-	detail := make([]byte, 0, len(prefix)+len(requestedJSON)+len(pageJSON))
-	detail = append(detail, prefix...)
-	detail = append(detail, requestedJSON...)
-	detail = append(detail, ',')
-	return append(detail, pageJSON[1:]...), nil
 }
 
 // RecordedPage returns the latest page that web_fetch read from url (as
@@ -341,11 +324,8 @@ func findPassages(page Page, query string, maxBytes int) string {
 // indexFold returns the index of the first match of substr in s at or after
 // from, ignoring case, or -1.
 func indexFold(s, substr string, from int) int {
-	switch {
-	case substr == "":
+	if substr == "" {
 		return -1
-	case isASCII(substr):
-		return indexFoldASCII(s, substr, from)
 	}
 	for i := from; i+len(substr) <= len(s); {
 		if strings.EqualFold(s[i:i+len(substr)], substr) {
@@ -355,36 +335,6 @@ func indexFold(s, substr string, from int) int {
 		i += size
 	}
 	return -1
-}
-
-// indexFoldASCII is indexFold for an ASCII substr, about three times faster
-// on a long page: it skips bytes that do not start substr without decoding
-// runes. Only ASCII text can match: a rune that folds to an ASCII letter
-// (K, ſ) has more bytes than it, which leaves the text too few runes.
-func indexFoldASCII(s, substr string, from int) int {
-	first := asciiLower(substr[0])
-	for i := from; i+len(substr) <= len(s); i++ {
-		if asciiLower(s[i]) == first && strings.EqualFold(s[i:i+len(substr)], substr) {
-			return i
-		}
-	}
-	return -1
-}
-
-func isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
-func asciiLower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + 'a' - 'A'
-	}
-	return c
 }
 
 // runeStart moves i back to the start of the rune it falls in.

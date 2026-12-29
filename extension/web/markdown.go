@@ -154,7 +154,7 @@ func (w *markdownWriter) element(n *html.Node) {
 
 func (w *markdownWriter) link(n *html.Node) {
 	target := w.resolve(attr(n, "href"))
-	isLabeled := hasText(n)
+	isLabeled := strings.TrimSpace(textContent(n)) != ""
 	if target == "" || !isLabeled || w.isInsideLink {
 		w.children(n)
 		return
@@ -327,22 +327,6 @@ func firstElement(n *html.Node, a atom.Atom) *html.Node {
 		}
 	}
 	return nil
-}
-
-// hasText reports whether the text of n and its descendants is more than
-// whitespace, without joining it as textContent does. A rune split across
-// text nodes by invalid UTF-8 can only be read in the joined text.
-func hasText(n *html.Node) bool {
-	for d := range n.Descendants() {
-		switch {
-		case d.Type != html.TextNode:
-		case !utf8.ValidString(d.Data):
-			return strings.TrimSpace(textContent(n)) != ""
-		case strings.TrimSpace(d.Data) != "":
-			return true
-		}
-	}
-	return false
 }
 
 // textContent returns the text of n and its descendants, as is.

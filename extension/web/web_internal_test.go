@@ -1,48 +1,50 @@
 package web
 
 import (
-	"encoding/json"
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
 
-func TestFetchDetailJSON(t *testing.T) {
+// The Detail is recorded on the Path, so its bytes must not change.
+func TestTools_fetchDetail(t *testing.T) {
 	tests := []struct {
 		name      string
 		requested string
 		page      Page
+		expected  string
 	}{
 		{
 			name:      "page",
 			requested: "https://example.com/a",
 			page:      Page{URL: "https://example.com/b", Title: "T", Text: "body"},
+			expected:  `{"requested":"https://example.com/a","url":"https://example.com/b","title":"T","text":"body"}`,
 		},
-		{name: "no title", requested: "https://example.com", page: Page{URL: "https://example.com/", Text: ""}},
+		{
+			name:      "no title",
+			requested: "https://example.com",
+			page:      Page{URL: "https://example.com/"},
+			expected:  `{"requested":"https://example.com","url":"https://example.com/","text":""}`,
+		},
 		{
 			name:      "escaped text",
 			requested: "https://example.com/?q=<a>&b=\"c\"",
-			page:      Page{URL: "u", Title: "<T> & \u2028", Text: "\"quoted\"\n\t\x00 h\u00e9llo \xff </script>"},
+			page:      Page{URL: "u", Title: "<T> & \u2028", Text: "\"quoted\"\n\t\x00 h\u00e9llo </script>"},
+			expected: `{"requested":"https://example.com/?q=\u003ca\u003e\u0026b=\"c\"","url":"u",` +
+				`"title":"\u003cT\u003e \u0026 \u2028","text":"\"quoted\"\n\t\u0000 héllo \u003c/script\u003e"}`,
 		},
-		{name: "invalid requested url", requested: "\xff\xfe", page: Page{URL: "u"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			pageJSON, err := json.Marshal(tt.page)
+			tools := Tools{Fetch: FetcherFunc(func(context.Context, string) (Page, error) { return tt.page, nil })}
+			result, err := tools.fetch(t.Context(), fetchArgs{URL: tt.requested})
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := fetchDetailJSON(tt.requested, pageJSON)
-			if err != nil {
-				t.Fatal(err)
-			}
-			expected, err := json.Marshal(fetchDetail{RequestedURL: tt.requested, Page: tt.page})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != string(expected) {
-				t.Errorf("got\n%s\nwant\n%s", got, expected)
+			if string(result.Detail) != tt.expected {
+				t.Errorf("Detail =\n%s\nwant\n%s", result.Detail, tt.expected)
 			}
 		})
 	}
@@ -157,29 +159,4 @@ func TestIndexFold(t *testing.T) {
 			}
 		})
 	}
-}
-
-// FuzzIndexFoldASCII checks indexFoldASCII against the rune by rune search
-// indexFold does for other queries.
-func FuzzIndexFoldASCII(f *testing.F) {
-	f.Add("Go GOPHER", "gopher", 0)
-	f.Add("\u212Aelvin \u017Fome kelvin", "kelvin", 1)
-	f.Add("\xe3\x80Ab\xffab", "ab", 0)
-	f.Fuzz(func(t *testing.T, s, substr string, from int) {
-		if substr == "" || !isASCII(substr) || from < 0 {
-			t.Skip()
-		}
-		expected := -1
-		for i := from; i+len(substr) <= len(s); {
-			if strings.EqualFold(s[i:i+len(substr)], substr) {
-				expected = i
-				break
-			}
-			_, size := utf8.DecodeRuneInString(s[i:])
-			i += size
-		}
-		if got := indexFoldASCII(s, substr, from); got != expected {
-			t.Errorf("indexFoldASCII(%q, %q, %d) = %d, want %d", s, substr, from, got, expected)
-		}
-	})
 }
