@@ -56,7 +56,7 @@ type State struct {
 	compactionID          string // last Compaction step
 	usageAnchorID         string // last assistant message that reported usage
 	usageAnchorTokens     int    // context tokens reported by usageAnchorID
-	sendIDs               map[string]bool
+	sendIDs               []string
 	batch                 *agent.Batch     // unfinished calls of the last assistant message
 	endedIteration        *agent.Iteration // iteration that ended exactly at Head
 	lastRole              ai.Role          // role of the last conversation entry
@@ -143,7 +143,7 @@ func (s State) LastUserText() string { return s.lastUserText }
 
 // IsSent reports whether a Send with this ID wrote its message on the Path.
 // A Send an OnInput hook handled wrote nothing, so it is not reported.
-func (s State) IsSent(id string) bool { return id != "" && s.sendIDs[id] }
+func (s State) IsSent(id string) bool { return id != "" && slices.Contains(s.sendIDs, id) }
 
 // Outcome returns how the last turn ended: the body of the last Settled
 // step, while Settled. It reports false when nothing is settled (no Settled
@@ -222,7 +222,7 @@ type projector struct {
 	compactionID          string
 	usageAnchorID         string
 	usageAnchorTokens     int
-	sendIDs               map[string]bool
+	sendIDs               []string
 	calls                 map[string]*trackedCall // by call ID
 	callOrder             []*trackedCall          // every call, in order: an ID reused by a later message keeps both
 	lastAssistant         entry
@@ -251,7 +251,6 @@ func newProjector(defaults Defaults) *projector {
 		sections:       append([]Section(nil), defaults.Sections...),
 		tools:          append([]string(nil), defaults.Tools...),
 		contextEdits:   map[string]ContextEditBody{},
-		sendIDs:        map[string]bool{},
 		calls:          map[string]*trackedCall{},
 		isBetweenTurns: true,
 	}
@@ -445,7 +444,7 @@ func (p *projector) applyUserMessage(id string, body MessageBody) {
 	p.entries = append(p.entries, entry{id: id, msg: body.Msg})
 	p.lastUserText = body.Msg.Text()
 	if body.SendID != "" {
-		p.sendIDs[body.SendID] = true
+		p.sendIDs = append(p.sendIDs, body.SendID)
 	}
 	p.isSettled = false
 	p.failure = ""
@@ -718,14 +717,14 @@ func (p *projector) state() State {
 		entries:               slices.Clip(p.entries),
 		results:               slices.Clip(p.results), // append-only: the backing array can be shared
 		contextEdits:          make(map[string]ContextEditBody, len(p.contextEdits)),
-		customs:               append([]customRecord(nil), p.customs...),
+		customs:               slices.Clip(p.customs), // append-only, as results
 		lastUserText:          p.lastUserText,
 		lastAnswer:            p.lastAnswer,
 		summary:               p.summary,
 		compactionID:          p.compactionID,
 		usageAnchorID:         p.usageAnchorID,
 		usageAnchorTokens:     p.usageAnchorTokens,
-		sendIDs:               make(map[string]bool, len(p.sendIDs)),
+		sendIDs:               slices.Clip(p.sendIDs), // append-only, as results
 		isLastBatchTerminated: p.isLastBatchTerminated,
 		failure:               p.failure,
 	}
@@ -738,7 +737,6 @@ func (p *projector) state() State {
 	}
 	p.statesBuilt++
 	maps.Copy(st.contextEdits, p.contextEdits)
-	maps.Copy(st.sendIDs, p.sendIDs)
 	if p.loadout != nil {
 		loadout := p.loadout.clone()
 		st.loadout = &loadout

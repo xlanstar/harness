@@ -409,7 +409,7 @@ func (s *Session) setNextCause(cause Cause) {
 }
 
 func (s *Session) send(ctx context.Context, r *runner, send Send, from origin) (effect, error) {
-	if send.ID != "" && s.State().sendIDs[send.ID] {
+	if s.State().IsSent(send.ID) {
 		return effect{}, nil // already written
 	}
 	var hooks []InputFunc

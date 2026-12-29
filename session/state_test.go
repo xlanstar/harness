@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -175,6 +176,27 @@ func TestStateConversationKeptWhenResultInserted(t *testing.T) {
 			want,
 		)
 	}
+}
+
+// TestStateCustomAndSendsKept reads each State while later steps are
+// written: it keeps the custom steps and Sends it had.
+func TestStateCustomAndSendsKept(t *testing.T) {
+	const appends = 20 // enough for the shared arrays to grow in place
+	sess := open(t, memstore.New(), model(Script()))
+	var readers sync.WaitGroup
+	for i := range appends {
+		do(t, sess, session.AppendCustom{Type: "note"}, send(fmt.Sprint("u", i), "hi"))
+		st := sess.State()
+		readers.Go(func() {
+			if got := len(st.Custom("note")); got != i+1 {
+				t.Errorf("State %d has %d custom steps, want %d", i, got, i+1)
+			}
+			if !st.IsSent(fmt.Sprint("u", i)) || st.IsSent(fmt.Sprint("u", i+1)) {
+				t.Errorf("State %d does not report exactly the Sends up to u%d", i, i)
+			}
+		})
+	}
+	readers.Wait()
 }
 
 // TestStateMatchesReopenedAfterEveryAppend compares the State a session
