@@ -7,7 +7,7 @@
 // installs the tool middleware Truncator installs; its fields are the
 // options.
 //
-//	truncate := toolresult.Truncator{MaxBytes: 32 << 10, KeepTail: true}.Middleware()
+//	truncate := toolresult.Truncator{MaxBytes: 32 << 10}.Middleware()
 //	exec, err := agent.NewExecutor(tools, gates, []agent.ToolMiddleware{truncate})
 package toolresult
 
@@ -28,11 +28,17 @@ const (
 	DefaultMaxLines = 2000
 )
 
-// Truncator is a WrapTool extension that truncates large tool results.
+// tailShare is the part of the limits, one in tailShare, that the end of a
+// result may take. Tools put how they ended there: an exit status, a
+// summary, a note on their own truncation.
+const tailShare = 4
+
+// Truncator is a WrapTool extension that truncates large tool results. It
+// keeps their start and up to a quarter of the limits of their end, with a
+// note between them.
 type Truncator struct {
-	MaxBytes int  // default 50 KiB
-	MaxLines int  // default 2000
-	KeepTail bool // keep the end instead of the beginning (logs, command output)
+	MaxBytes int // default 50 KiB
+	MaxLines int // default 2000
 	// Save stores the full output and returns where it can be read (a path,
 	// a URL, a tool call). Optional.
 	Save func(ctx context.Context, call agent.Call, full string) (location string, err error)
@@ -63,13 +69,12 @@ func (t Truncator) Middleware() agent.ToolMiddleware {
 				return res
 			}
 			full := text(res.Content)
-			kept, info := t.cut(full, lines)
-			note := t.note(ctx, call, full, info)
-			text := kept + "\n" + note
-			if t.KeepTail {
-				text = note + "\n" + kept
+			head, tail, info := t.cut(full, lines)
+			kept := head + "\n" + t.note(ctx, call, full, info)
+			if tail != "" {
+				kept += "\n" + tail
 			}
-			parts := []ai.Part{ai.TextPart(text)}
+			parts := []ai.Part{ai.TextPart(kept)}
 			for _, p := range res.Content {
 				if p.Type != ai.PartText {
 					parts = append(parts, p)
@@ -150,82 +155,60 @@ func text(parts []ai.Part) string {
 	return parts[single].Text
 }
 
-// cut keeps the lines of s that fit in the limits, which s, of lines
-// lines, exceeds. The kept lines are a prefix (or, with KeepTail, a suffix)
-// of s, so they are sliced from it rather than split and joined again.
-func (t Truncator) cut(s string, lines int) (kept, info string) {
+// cut returns the first and the last lines of s that fit in the limits,
+// which s, of lines lines, exceeds. Both are slices of s rather than split
+// and joined again. The tail holds whole lines only, and the head gets what
+// it leaves; without room for the last line there is no tail.
+func (t Truncator) cut(s string, lines int) (head, tail, info string) {
 	maxBytes, maxLines := t.limits()
-	var start, end, keptLines int
-	if t.KeepTail {
-		start = len(s)
-		for start > 0 {
-			lineStart := strings.LastIndexByte(s[:start-1], '\n') + 1
-			if keptLines == maxLines || len(s)-lineStart > maxBytes {
-				if keptLines == 0 { // a single huge line: cut inside it
-					start = len(s) - len(clip(s[lineStart:], maxBytes, true))
-					keptLines++
-				}
-				break
-			}
-			start = lineStart
-			keptLines++
+	tailStart, tailLines := len(s), 0
+	for tailLines < maxLines/tailShare {
+		lineStart := strings.LastIndexByte(s[:tailStart-1], '\n') + 1
+		if len(s)-lineStart > maxBytes/tailShare {
+			break
 		}
-		end = len(s)
-	} else {
-		for end < len(s) {
-			lineEnd := len(s)
-			if i := strings.IndexByte(s[end:], '\n'); i >= 0 {
-				lineEnd = end + i + 1
-			}
-			if keptLines == maxLines || lineEnd > maxBytes {
-				if keptLines == 0 { // a single huge line: cut inside it
-					end = len(clip(s[:lineEnd], maxBytes, false))
-					keptLines++
-				}
-				break
-			}
-			end = lineEnd
-			keptLines++
+		tailStart = lineStart
+		tailLines++
+	}
+	maxBytes -= len(s) - tailStart
+	maxLines -= tailLines
+
+	var end, headLines int
+	for end < tailStart {
+		lineEnd := tailStart
+		if i := strings.IndexByte(s[end:tailStart], '\n'); i >= 0 {
+			lineEnd = end + i + 1
 		}
+		if headLines == maxLines || lineEnd > maxBytes {
+			if headLines == 0 { // a single huge line: cut inside it
+				end = len(clip(s[:lineEnd], maxBytes))
+				headLines++
+			}
+			break
+		}
+		end = lineEnd
+		headLines++
 	}
-	which := "first"
-	if t.KeepTail {
-		which = "last"
+	shown := fmt.Sprintf("first %d", headLines)
+	if tailLines > 0 {
+		shown += fmt.Sprintf(" and last %d", tailLines)
 	}
-	info = fmt.Sprintf("showing the %s %d of %d lines (%d of %d bytes)",
-		which, keptLines, lines, end-start, len(s))
-	return strings.TrimSuffix(s[start:end], "\n"), info
+	info = fmt.Sprintf("showing the %s of %d lines (%d of %d bytes)", shown, lines, end+len(s)-tailStart, len(s))
+	return strings.TrimSuffix(s[:end], "\n"), s[tailStart:], info
 }
 
 // clip cuts s to at most maxBytes without splitting a UTF-8 sequence. Only
 // the rune the cut goes through is dropped: invalid bytes elsewhere are
 // output too, and dropping them could empty the result.
-func clip(s string, maxBytes int, keepTail bool) string {
-	cut := maxBytes
-	if keepTail {
-		cut = len(s) - maxBytes
-	}
-	start, end, isSplit := runeAcross(s, cut)
-	if keepTail {
-		if isSplit {
-			cut = end
+func clip(s string, maxBytes int) string {
+	for start := maxBytes - 1; start >= 0 && start > maxBytes-utf8.UTFMax; start-- {
+		if !utf8.RuneStart(s[start]) {
+			continue
 		}
-		return s[cut:]
-	}
-	if isSplit {
-		cut = start
-	}
-	return s[:cut]
-}
-
-// runeAcross returns the bounds of the rune that ends with or goes through
-// s[cut-1], and whether it goes on past cut.
-func runeAcross(s string, cut int) (start, end int, isSplit bool) {
-	for start = cut - 1; start >= 0 && start > cut-utf8.UTFMax; start-- {
-		if utf8.RuneStart(s[start]) {
-			_, size := utf8.DecodeRuneInString(s[start:])
-			return start, start + size, start+size > cut
+		if _, size := utf8.DecodeRuneInString(s[start:]); start+size > maxBytes {
+			return s[:start]
 		}
+		break
 	}
-	return 0, 0, false
+	return s[:maxBytes]
 }

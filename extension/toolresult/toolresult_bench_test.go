@@ -15,20 +15,18 @@ import (
 func BenchmarkTruncator_Middleware(b *testing.B) {
 	line := strings.Repeat("x", 39) + "\n"
 	for _, tc := range []struct {
-		name     string
-		output   string
-		keepTail bool
+		name   string
+		output string
 	}{
-		{name: "untruncated", output: strings.Repeat(line, 1000), keepTail: false},
-		{name: "lines", output: strings.Repeat("x\n", 50_000), keepTail: false},
-		{name: "bytes", output: strings.Repeat(line, 1900), keepTail: false},
-		{name: "bytes/tail", output: strings.Repeat(line, 1900), keepTail: true},
-		{name: "one_line", output: strings.Repeat("x", 200_000), keepTail: false},
+		{name: "untruncated", output: strings.Repeat(line, 1000)},
+		{name: "lines", output: strings.Repeat("x\n", 50_000)},
+		{name: "bytes", output: strings.Repeat(line, 1900)},
+		{name: "one_line", output: strings.Repeat("x", 200_000)},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			result := agent.TextResult(tc.output)
 			next := func(context.Context, agent.Call) agent.Result { return result }
-			wrapped := toolresult.Truncator{KeepTail: tc.keepTail}.Middleware()(next)
+			wrapped := toolresult.Truncator{}.Middleware()(next)
 			call := agent.Call{ID: "c1", Name: "big"}
 			b.ReportAllocs()
 			for b.Loop() {

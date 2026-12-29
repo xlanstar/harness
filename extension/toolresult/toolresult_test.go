@@ -3,6 +3,7 @@ package toolresult_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -11,9 +12,11 @@ import (
 	"github.com/xlanstar/harness/agent/agenttest"
 	"github.com/xlanstar/harness/ai"
 	. "github.com/xlanstar/harness/ai/aitest"
+	"github.com/xlanstar/harness/extension/bash"
 	"github.com/xlanstar/harness/extension/toolresult"
 	"github.com/xlanstar/harness/session"
 	"github.com/xlanstar/harness/session/filestore"
+	"github.com/xlanstar/harness/session/memstore"
 	. "github.com/xlanstar/harness/session/sessiontest"
 )
 
@@ -49,7 +52,7 @@ func TestTruncator(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := sess.State().Messages[2].Text()
-	hasKeptTen := strings.Count(out, "line\n") == 10 && strings.Contains(out, "10 of 100 lines")
+	hasKeptTen := strings.Count(out, "line\n") == 10 && strings.Contains(out, "first 8 and last 2 of 100 lines")
 	if !hasKeptTen || !strings.Contains(out, "full output: /tmp/c1") || len(saved) != 500 {
 		t.Fatalf("truncated = %q", out)
 	}
@@ -73,7 +76,6 @@ func TestTruncator_Middleware_cutInsideALine(t *testing.T) {
 	tests := []struct {
 		name     string
 		output   string
-		keepTail bool
 		expected string
 	}{
 		{
@@ -87,15 +89,8 @@ func TestTruncator_Middleware_cutInsideALine(t *testing.T) {
 			expected: "\xff" + strings.Repeat("a", 9),
 		},
 		{
-			name:     "keep tail: rune split at the cut is dropped",
-			output:   strings.Repeat("a", 20) + "é" + strings.Repeat("a", 9),
-			keepTail: true,
-			expected: strings.Repeat("a", 9),
-		},
-		{
-			name:     "keep tail: stray continuation bytes are kept",
+			name:     "stray continuation bytes are kept",
 			output:   strings.Repeat("\x80", 20),
-			keepTail: true,
 			expected: strings.Repeat("\x80", 10),
 		},
 	}
@@ -103,18 +98,88 @@ func TestTruncator_Middleware_cutInsideALine(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			next := func(context.Context, agent.Call) agent.Result { return agent.TextResult(tt.output) }
-			tr := toolresult.Truncator{MaxBytes: 10, KeepTail: tt.keepTail}
+			tr := toolresult.Truncator{MaxBytes: 10}
 
 			got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Text()
 
 			kept, _, _ := strings.Cut(got, "\n[output truncated")
-			if tt.keepTail {
-				_, kept, _ = strings.Cut(got, "]\n")
-			}
 			if kept != tt.expected {
 				t.Errorf("kept %q, want %q (result %q)", kept, tt.expected, got)
 			}
 		})
+	}
+}
+
+func TestTruncator_Middleware_bothEnds(t *testing.T) {
+	tests := []struct {
+		name     string
+		output   string
+		expected string
+	}{
+		{
+			name:   "the head gets what a short tail leaves",
+			output: strings.Repeat("a\n", 30) + strings.Repeat("b", 9) + "\nend",
+			expected: strings.Repeat("a\n", 18) +
+				"[output truncated: showing the first 18 and last 1 of 32 lines (39 of 73 bytes)]\nend",
+		},
+		{
+			name:   "a huge first line leaves the tail",
+			output: strings.Repeat("a", 100) + "\n\nexit 1",
+			expected: strings.Repeat("a", 33) +
+				"\n[output truncated: showing the first 1 and last 2 of 3 lines (40 of 108 bytes)]\n\nexit 1",
+		},
+		{
+			name:   "no tail without room for the last line",
+			output: strings.Repeat("a\n", 30) + strings.Repeat("b", 11),
+			expected: strings.Repeat("a\n", 20) +
+				"[output truncated: showing the first 20 of 31 lines (40 of 71 bytes)]",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			next := func(context.Context, agent.Call) agent.Result { return agent.TextResult(tt.output) }
+			tr := toolresult.Truncator{MaxBytes: 40}
+
+			got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Text()
+
+			if got != tt.expected {
+				t.Errorf("result = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
+// failingEnv is a bash.Env whose command prints more than the tool keeps
+// and fails.
+type failingEnv struct{}
+
+func (failingEnv) Exec(_ context.Context, _ string, stdout, _ io.Writer) (int, error) {
+	_, err := io.WriteString(stdout, strings.Repeat("x\n", bash.MaxLines+5))
+	return 3, err
+}
+
+// TestTruncator_bash cuts a result the bash tool already cut to the same
+// limits: the exit status after the output is kept.
+func TestTruncator_bash(t *testing.T) {
+	m := Script(Calls("", Call("c1", "bash", `{"command":"x"}`)), Reply("ok"))
+	sess, err := session.Open(t.Context(), memstore.New(), "",
+		ext(func(b *session.Builder) error { b.AddModel("m", m); return nil }),
+		bash.Tool{Env: failingEnv{}},
+		toolresult.Truncator{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Do(t.Context(), session.Send{ID: "u", Msg: ai.UserText("go")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Drain(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	out := sess.State().Messages[2].Text()
+	if !strings.Contains(out, "[output truncated") || !strings.HasSuffix(out, "Command exited with code 3") {
+		t.Fatalf("result ends with %q, want it truncated with the exit status kept", out[max(0, len(out)-200):])
 	}
 }
 
@@ -131,8 +196,9 @@ func TestTruncator_Middleware_textParts(t *testing.T) {
 
 	got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Content
 
-	wantText := strings.Repeat("a\n", 6) + strings.Repeat("b\n", 4) +
-		"[output truncated: showing the first 10 of 12 lines (20 of 24 bytes)]"
+	wantText := strings.Repeat("a\n", 6) + strings.Repeat("b\n", 2) +
+		"[output truncated: showing the first 8 and last 2 of 12 lines (20 of 24 bytes)]\n" +
+		strings.Repeat("b\n", 2)
 	if len(got) != 2 || got[0].Text != wantText || got[1].Type != ai.PartImage {
 		t.Fatalf("content = %+v, want the text %q and the image", got, wantText)
 	}
@@ -159,10 +225,10 @@ func (executorHooks) BeforeSettle(context.Context) (agent.Control, error) {
 // truncated one.
 func TestTruncator_Middleware_turnExecutor(t *testing.T) {
 	big := Tool{ToolSpec: agent.ToolSpec{Name: "big"}, Fn: func(context.Context, json.RawMessage) agent.Result {
-		return agent.TextResult(strings.Repeat("line\n", 99) + "last\n")
+		return agent.TextResult("first\n" + strings.Repeat("line\n", 99))
 	}}
 	var saved string
-	tr := toolresult.Truncator{MaxLines: 10, KeepTail: true, Save: func(_ context.Context, call agent.Call, full string) (string, error) {
+	tr := toolresult.Truncator{MaxLines: 10, Save: func(_ context.Context, call agent.Call, full string) (string, error) {
 		saved = full
 		return "/tmp/" + call.ID, nil
 	}}
@@ -192,39 +258,40 @@ func TestTruncator_Middleware_turnExecutor(t *testing.T) {
 			out = ai.PartsText(f.Message.Content)
 		}
 	}
-	wantNote := "[output truncated: showing the last 10 of 100 lines (50 of 500 bytes); full output: /tmp/c1]"
-	if !strings.HasPrefix(out, wantNote+"\n") || !strings.HasSuffix(out, "line\nlast") || len(saved) != 500 {
+	want := "first\n" + strings.Repeat("line\n", 7) +
+		"[output truncated: showing the first 8 and last 2 of 100 lines (51 of 501 bytes); full output: /tmp/c1]\n" +
+		strings.Repeat("line\n", 2)
+	if out != want || len(saved) != 501 {
 		t.Fatalf("recorded result = %q, saved %d bytes", out, len(saved))
 	}
 }
 
 func FuzzTruncator_Middleware(f *testing.F) {
-	f.Add("aaaaaaaaaé", false)
-	f.Add("éaaaaaaaaaaa", true)
-	f.Add("\xff\x80\x80aaaaaaaaaa", false)
-	f.Add("line\nline\n世界世界世界", true)
-	f.Fuzz(func(t *testing.T, output string, keepTail bool) {
-		const maxBytes = 10
+	f.Add("aaaaaaaaaé")
+	f.Add("éaaaaaaaaaaa")
+	f.Add("\xff\x80\x80aaaaaaaaaa")
+	f.Add("line\nline\n世界世界世界")
+	f.Add("世界世界世界世界\nend")
+	f.Fuzz(func(t *testing.T, output string) {
+		const maxBytes = 16
 		next := func(context.Context, agent.Call) agent.Result { return agent.TextResult(output) }
-		tr := toolresult.Truncator{MaxBytes: maxBytes, MaxLines: 3, KeepTail: keepTail}
+		tr := toolresult.Truncator{MaxBytes: maxBytes, MaxLines: 4}
 
 		got := tr.Middleware()(next)(t.Context(), agent.Call{ID: "c1"}).Text()
 
-		kept, note, isTruncated := strings.Cut(got, "\n[output truncated")
-		if keepTail {
-			note, kept, isTruncated = strings.Cut(got, "]\n")
-		}
-		if !isTruncated {
-			if got != output {
-				t.Fatalf("untruncated result %q, want %q", got, output)
-			}
+		if got == output {
 			return
 		}
-		if len(kept) > maxBytes {
-			t.Fatalf("kept %d bytes, more than %d (%q)", len(kept), maxBytes, note)
+		head, rest, _ := strings.Cut(got, "\n[output truncated")
+		note, tail, _ := strings.Cut(rest, "]\n")
+		if len(head)+len(tail) > maxBytes {
+			t.Fatalf("kept %d bytes, more than %d (%q)", len(head)+len(tail), maxBytes, note)
 		}
-		if utf8.ValidString(output) && !utf8.ValidString(kept) {
-			t.Fatalf("kept %q is not valid UTF-8", kept)
+		if !strings.HasPrefix(output, head) || !strings.HasSuffix(output, tail) {
+			t.Fatalf("kept %q and %q, want the two ends of %q", head, tail, output)
+		}
+		if utf8.ValidString(output) && !utf8.ValidString(head+tail) {
+			t.Fatalf("kept %q and %q, not valid UTF-8", head, tail)
 		}
 	})
 }
